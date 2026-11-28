@@ -88,11 +88,9 @@ type folderStarters struct {
 	err     error
 }
 
-// folderInfo counts the files the starters care about. Names are the first
-// few code files or markers, to show that Wada sees the folder the user chose.
+// folderInfo counts the files the starters care about.
 type folderInfo struct {
 	Files, Code, Markers int
-	CodeNames            []string
 }
 
 // codeFolder reports whether the folder contains recognizable code or project markers.
@@ -141,16 +139,7 @@ func readFolder(ctx context.Context, dir string) (folderInfo, error) {
 			if codeMarkers[lower] {
 				info.Markers++
 			}
-			info.CodeNames = appendName(info.CodeNames, name)
 		}
 	}
 	return info, nil
-}
-
-// appendName keeps the first three names of a kind.
-func appendName(names []string, name string) []string {
-	if len(names) >= 3 {
-		return names
-	}
-	return append(names, name)
 }

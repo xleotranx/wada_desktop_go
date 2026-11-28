@@ -1,9 +1,6 @@
 package starters
 
 import (
-	"strconv"
-	"strings"
-
 	"github.com/egoist/mygo/ui"
 	onechat "github.com/oneo-me/onevra/source/components/chat"
 	"github.com/oneo-me/onevra/source/icons/lucide"
@@ -12,12 +9,11 @@ import (
 
 // starter is one way to begin a new chat. Choosing it fills the draft.
 type starter struct {
-	ID      string
-	Title   string
-	Detail  string
-	Prompt  string
-	Icon    func() *ui.SVG
-	Primary bool
+	ID     string
+	Title  string
+	Detail string
+	Prompt string
+	Icon   func() *ui.SVG
 }
 
 // view draws the starters under the chat's composer. The chat only renders
@@ -40,19 +36,11 @@ func (p *Plugin) view(c *ui.Context) {
 	if len(list) == 0 {
 		return
 	}
-	ui.Column(c).FillWidth().AlignItems(ui.Center).Gap(9).MaxWidth(onechat.ContentWidth).Children(func() {
-		if names := p.folderNames(); names != "" {
-			ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
-				ui.Icon(c, lucide.Files()).FontSize(12).TextColor(pal.Faint).Shrink(0)
-				ui.Text(c, names).FontSize(11.5).TextColor(pal.Muted).SingleLine().Ellipsis("…")
-			})
+	ui.Row(c).FillWidth().Justify(ui.Center).Wrap().Gap(8).MaxWidth(onechat.ContentWidth).Children(func() {
+		for _, s := range list {
+			c.Key(s.ID)
+			p.starterPill(c, pal, s)
 		}
-		ui.Column(c).FillWidth().Gap(7).Children(func() {
-			for _, s := range list {
-				c.Key(s.ID)
-				p.starterButton(c, pal, s)
-			}
-		})
 	})
 }
 
@@ -69,32 +57,27 @@ func (p *Plugin) starterList() []starter {
 	}
 }
 
-func (p *Plugin) starterButton(c *ui.Context, pal native.Palette, s starter) {
-	b := ui.ButtonBase(c).Label(s.Title).FillWidth().Height(44).Padding(7, 12).Radius(10).
+func (p *Plugin) starterPill(c *ui.Context, pal native.Palette, s starter) {
+	b := ui.ButtonBase(c).Label(s.Title).Height(32).Padding(0, 12).Radius(16).
 		AlignItems(ui.Center).Cursor(ui.CursorPointer)
 	b.Border(1, pal.Hairline)
-	if s.Primary {
-		b.Border(1, pal.Orange.Alpha(.6))
-	}
-	switch {
-	case b.Hovered():
+	if b.Hovered() {
 		b.Background(pal.Hover)
-	case s.Primary:
-		b.Background(pal.Orange.Alpha(.08))
+	} else {
+		b.Background(pal.Raised)
+	}
+	if s.Detail != "" {
+		b.Tooltip(s.Detail)
 	}
 	b.OnClick(func() { p.useStarter(s) })
 	b.Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
+		ui.Row(c).AlignItems(ui.Center).Gap(7).Children(func() {
 			color := pal.Muted
-			if s.Primary {
-				color = pal.Orange
+			if b.Hovered() {
+				color = pal.Text
 			}
-			ui.Icon(c, s.Icon()).FontSize(15).TextColor(color).Shrink(0)
-			ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-				ui.Text(c, s.Title).FontSize(13).FontWeight(500).TextColor(pal.Text).SingleLine()
-				ui.Text(c, s.Detail).FontSize(11.5).TextColor(pal.Muted).SingleLine().Ellipsis("…")
-			})
-			ui.Icon(c, lucide.ArrowRight()).FontSize(13).TextColor(pal.Faint).Shrink(0)
+			ui.Icon(c, s.Icon()).FontSize(13.5).TextColor(color).Shrink(0)
+			ui.Text(c, s.Title).FontSize(12.5).FontWeight(500).TextColor(pal.Text).SingleLine()
 		})
 	})
 }
@@ -105,25 +88,12 @@ func (p *Plugin) useStarter(s starter) {
 	p.ctx.Invalidate()
 }
 
-// folderNames are the first few code files the starters came from.
-func (p *Plugin) folderNames() string {
-	names, total := p.folder.info.CodeNames, p.folder.info.Code
-	if len(names) == 0 {
-		return ""
-	}
-	line := strings.Join(names, "  ·  ")
-	if total > len(names) {
-		line += "  ·  +" + strconv.Itoa(total-len(names)) + " more"
-	}
-	return line
-}
-
 func codeStarters() []starter {
 	return []starter{
 		{ID: "explain", Title: "Explain this project", Detail: "What it does, how it is laid out, where to start.",
 			Prompt: "Give me a tour of this project: what it does, how it is laid out and where to start reading.",
-			Icon:   lucide.BookOpen, Primary: true},
-		{ID: "review", Title: "Review the changes", Detail: "Uncommitted work, for bugs and anything unclear.",
+			Icon:   lucide.BookOpen},
+		{ID: "review", Title: "Review changes", Detail: "Check uncommitted work for bugs and anything unclear.",
 			Prompt: "Review my uncommitted changes for bugs and anything unclear.",
 			Icon:   lucide.GitPullRequest},
 		{ID: "bug", Title: "Find a bug", Detail: "Reproduce one problem and point at the cause.",
@@ -134,9 +104,9 @@ func codeStarters() []starter {
 
 func emptyStarters() []starter {
 	return []starter{
-		{ID: "scaffold", Title: "Scaffold a new project", Detail: "Initialize a codebase in this folder.",
+		{ID: "scaffold", Title: "Scaffold a project", Detail: "Initialize a codebase in this folder.",
 			Prompt: "Help me scaffold a new project in this folder. Ask me about the language, stack, and layout before writing files.",
-			Icon:   lucide.NotebookPen, Primary: true},
+			Icon:   lucide.NotebookPen},
 		{ID: "look", Title: "Explore this folder", Detail: "See what is currently here.",
 			Prompt: "List what is in this folder and summarize its structure.",
 			Icon:   lucide.FolderSearch},
@@ -147,8 +117,8 @@ func fileStarters() []starter {
 	return []starter{
 		{ID: "look", Title: "Explore this folder", Detail: "Inspect the files and structure here.",
 			Prompt: "List what is in this folder and summarize its structure.",
-			Icon:   lucide.FolderSearch, Primary: true},
-		{ID: "review", Title: "Review the changes", Detail: "Uncommitted work, for bugs and anything unclear.",
+			Icon:   lucide.FolderSearch},
+		{ID: "review", Title: "Review changes", Detail: "Check uncommitted work for bugs and anything unclear.",
 			Prompt: "Review my uncommitted changes for bugs and anything unclear.",
 			Icon:   lucide.GitPullRequest},
 	}

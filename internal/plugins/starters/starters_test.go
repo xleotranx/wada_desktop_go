@@ -41,9 +41,14 @@ func TestAProjectOffersCodeStarters(t *testing.T) {
 	h.Flush()
 	tt := ui.NewTester(p.view, 700, 500)
 	tt.Frame()
-	for _, want := range []string{"Explain this project", "Review the changes", "Find a bug", "main.go", "go.mod"} {
+	for _, want := range []string{"Explain this project", "Review changes", "Find a bug"} {
 		if !tt.HasText(want) {
 			t.Fatalf("missing %q: %q", want, tt.Texts())
+		}
+	}
+	for _, clutter := range []string{"main.go", "go.mod", "What it does"} {
+		if tt.HasText(clutter) {
+			t.Fatalf("unexpected inline text %q: %q", clutter, tt.Texts())
 		}
 	}
 	if err := tt.Click("Explain this project"); err != nil {
@@ -60,7 +65,7 @@ func TestAnEmptyFolderOffersScaffoldAndExplore(t *testing.T) {
 	h.Flush()
 	tt := ui.NewTester(p.view, 700, 500)
 	tt.Frame()
-	if !tt.HasText("Scaffold a new project") || !tt.HasText("Explore this folder") {
+	if !tt.HasText("Scaffold a project") || !tt.HasText("Explore this folder") {
 		t.Fatalf("starters %q", tt.Texts())
 	}
 }
@@ -83,7 +88,7 @@ func TestNonCodeFilesOfferExploreStarters(t *testing.T) {
 	h.Flush()
 	tt := ui.NewTester(p.view, 700, 500)
 	tt.Frame()
-	if !tt.HasText("Explore this folder") || !tt.HasText("Review the changes") {
+	if !tt.HasText("Explore this folder") || !tt.HasText("Review changes") {
 		t.Fatalf("starters %q", tt.Texts())
 	}
 }
@@ -97,13 +102,13 @@ func TestChangingTheFolderChangesTheStarters(t *testing.T) {
 	h.Flush()
 	tt := ui.NewTester(p.view, 700, 500)
 	tt.Frame()
-	if !tt.HasText("Scaffold a new project") {
+	if !tt.HasText("Scaffold a project") {
 		t.Fatalf("empty: %q", tt.Texts())
 	}
 	ctl.SetDirectory(code)
 	h.Flush()
 	tt.Frame()
-	if !tt.HasText("Explain this project") || tt.HasText("Scaffold a new project") {
+	if !tt.HasText("Explain this project") || tt.HasText("Scaffold a project") {
 		t.Fatalf("code: %q", tt.Texts())
 	}
 }

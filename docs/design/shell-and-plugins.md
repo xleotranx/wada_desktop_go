@@ -180,8 +180,9 @@ The read counts the folder's top-level files, skipping hidden files, directories
 symlinks. Code is a source extension or a project marker such as `go.mod`,
 `package.json` or `Cargo.toml`. A folder with a marker or source files gets
 code starters; an empty folder gets scaffold/explore starters; any other folder
-gets general folder starters. The first three code names show above the list,
-with the rest counted. Choosing a starter fills the composer; the user sends it.
+gets general folder starters. Starters render as a centered wrapping row of
+compact pills with tooltip details; choosing one fills the composer for the user
+to edit or send.
 
 ## All chats
 

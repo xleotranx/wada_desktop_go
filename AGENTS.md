@@ -13,6 +13,9 @@ conversation.
 
 ## Before you start
 
+- Start from the latest `main`: `git fetch origin main` and base your work on
+  `origin/main`. Fetch again before pushing, and if `main` has moved, merge or
+  rebase onto it and rerun the checks rather than force-pushing.
 - Before nontrivial UI work, read
   [.agents/skills/mygo-maintenance/SKILL.md](.agents/skills/mygo-maintenance/SKILL.md).
 - Check MyGo APIs against the pinned module, particularly `ui/doc.go`:

@@ -11,11 +11,12 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync/atomic"
 	"time"
 
 	"github.com/MichaelKinsy/PiG/ai"
-	"github.com/MichaelKinsy/PiG/coding"
+	"github.com/MichaelKinsy/PiG/durable"
+	durableharness "github.com/MichaelKinsy/PiG/durable/harness"
+	"github.com/google/uuid"
 	"wada-desktop-go/internal/protocol"
 )
 
@@ -82,41 +83,82 @@ func (e *engine) create(ctx context.Context, req protocol.CreateSessionRequest, 
 	if mode == "" {
 		mode = modeAsk
 	}
-	c := &conversation{
-		rec:     record{Session: protocol.Session{Title: req.Title, Directory: dir, Updated: time.Now().UnixMilli()}, Mode: mode, Parent: parent, Policy: policy, Attachments: map[string]attachment{}},
-		allowed: map[string]bool{},
-	}
-	c.lifetime.RLock()
-	defer c.lifetime.RUnlock()
-	c.mu.Lock()
-	defer c.mu.Unlock()
+
 	model := e.resolveModel(req.Model)
+	var mref protocol.ModelRef
 	if model != nil {
-		c.rec.Session.Model = modelRef(model)
+		mref = modelRef(model)
+		mref.Variant = req.Model.Variant
 	} else if !req.Model.IsZero() {
 		return protocol.Session{}, errors.New("the selected model is not available")
 	}
-	if err = e.openLocked(c); err != nil {
-		return protocol.Session{}, err
+
+	sid := uuid.NewString()
+	rec := record{
+		Session: protocol.Session{
+			ID:        sid,
+			Title:     req.Title,
+			Directory: dir,
+			Model:     mref,
+			Updated:   time.Now().UnixMilli(),
+		},
+		Mode:        mode,
+		Parent:      parent,
+		Policy:      policy,
+		Attachments: map[string]attachment{},
+		Allowed:     map[string]bool{},
 	}
-	c.rec.Session.ID = c.session.ID()
-	c.rec.Path = c.session.Path()
-	e.mu.Lock()
-	e.sessions[c.rec.Session.ID] = c
-	e.mu.Unlock()
-	if req.Title != "" {
-		if err = c.session.SetName(req.Title); err != nil {
-			return c.rec.Session, err
-		}
+
+	agentChange := &durableharness.AgentChange{
+		Cwd: durableharness.SetTo(dir),
+	}
+	if model != nil {
+		agentChange.Model = durableharness.SetTo(durable.ModelRef{Provider: model.ProviderMeta.ProviderID, ModelId: model.ID})
 	}
 	if req.Model.Variant != "" {
-		if err = c.session.SetThinkingLevel(ai.ModelThinkingLevel(req.Model.Variant)); err != nil {
-			return c.rec.Session, err
-		}
-		c.rec.Session.Model.Variant = req.Model.Variant
+		agentChange.ThinkingLevel = durableharness.SetTo(ai.ModelThinkingLevel(req.Model.Variant))
 	}
-	err = e.saveLocked(c)
-	return c.rec.Session, err
+	if err := e.ensureChiefExtension(); err != nil {
+		return protocol.Session{}, err
+	}
+	if parent != "" && e.chiefExt != nil {
+		agentChange.Extensions = durableharness.SetTo(durableharness.ExtensionChange{
+			Edit: &durableharness.ExtensionEdit{Remove: []*durable.Extension{e.chiefExt}},
+		})
+	}
+
+	conv, err := e.harness.CreateConversation(ctx, durableharness.ConversationCreateOptions{
+		Agent: agentChange,
+		Init: func(tx durable.Tx, id durable.ConversationId) error {
+			return writeBlob(tx, metaDoc, rec, id)
+		},
+	})
+	if err != nil {
+		return protocol.Session{}, err
+	}
+
+	if err := e.saveIndex(ctx, func(idx *indexState) {
+		idx.Sessions[sid] = conv.Id()
+	}); err != nil {
+		return protocol.Session{}, err
+	}
+
+	c := &conversation{
+		convID: conv.Id(),
+		conv:   conv,
+		rec:    rec,
+	}
+	c.translator.session = sid
+
+	e.mu.Lock()
+	e.sessions[sid] = c
+	e.byConvID[conv.Id()] = c
+	e.mu.Unlock()
+
+	if err := e.attachObserver(ctx, c); err != nil {
+		return protocol.Session{}, err
+	}
+	return rec.Session, nil
 }
 
 func (r *Runtime) Sessions(ctx context.Context, q protocol.SessionQuery) (protocol.SessionPage, error) {
@@ -138,8 +180,9 @@ func (r *Runtime) Sessions(ctx context.Context, q protocol.SessionQuery) (protoc
 	for _, c := range all {
 		c.mu.Lock()
 		rec := c.rec
+		deleted := c.deleted
 		c.mu.Unlock()
-		if rec.Parent != "" {
+		if deleted || rec.Parent != "" {
 			continue
 		}
 		if q.Directory != "" && filepath.Clean(q.Directory) != rec.Session.Directory {
@@ -180,15 +223,10 @@ func (r *Runtime) Messages(ctx context.Context, id string) ([]protocol.Message, 
 	if err != nil {
 		return nil, err
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
 	if err = ctx.Err(); err != nil {
 		return nil, err
 	}
-	if err = e.openLocked(c); err != nil {
-		return nil, err
-	}
-	return storedMessages(c), nil
+	return e.storedMessages(ctx, c)
 }
 
 func (r *Runtime) Send(ctx context.Context, req protocol.SendRequest) (protocol.SendDisposition, error) {
@@ -205,35 +243,58 @@ func (r *Runtime) Send(ctx context.Context, req protocol.SendRequest) (protocol.
 		return "", err
 	}
 
+	if err := e.ensureChiefExtension(); err != nil {
+		return "", err
+	}
 	if req.Deliver == protocol.DeliverInterrupt {
-		if err := r.interrupt(ctx, c); err != nil {
+		if err := e.interrupt(ctx, c); err != nil {
 			return "", err
 		}
 	}
+
 	c.ops.Lock()
 	defer c.ops.Unlock()
-	c.mu.Lock()
-	if c.busy {
-		s := c.session
-		c.mu.Unlock()
-		return queueInput(ctx, s, req, text, images)
-	}
-	if err = e.openLocked(c); err != nil {
-		c.mu.Unlock()
+
+	busy, err := e.isBusy(ctx, c)
+	if err != nil {
 		return "", err
 	}
-	if req.Mode != "" {
-		c.rec.Mode = req.Mode
+	if busy {
+		if req.Deliver != protocol.DeliverSteer && req.Deliver != protocol.DeliverQueue {
+			return "", fmt.Errorf("%w: this conversation is already running", ErrNotSent)
+		}
+		if len(req.Files) > 0 || len(req.Skills) > 0 {
+			return "", fmt.Errorf("%w: a message for a running turn takes text only", ErrNotSent)
+		}
+		whenBusy := durable.WhenBusyFollowUp
+		if req.Deliver == protocol.DeliverSteer {
+			whenBusy = durable.WhenBusySteer
+		}
+		content := buildUserContent(text, images)
+		if _, err := c.conv.Submit(ctx, durable.SubmissionDraft{
+			Type:     durable.SubmissionTypeInput,
+			Content:  content,
+			WhenBusy: whenBusy,
+		}); err != nil {
+			return "", fmt.Errorf("%w: %v", ErrNotSent, err)
+		}
+		return protocol.SendQueued, nil
 	}
+
 	if len(req.Skills) > 0 {
-		skills := c.session.ResourceLoader().GetSkills().Skills
+		c.mu.Lock()
+		dir := c.rec.Session.Directory
+		c.mu.Unlock()
+		skills, err := r.Skills(ctx, dir)
+		if err != nil {
+			return "", fmt.Errorf("%w: could not load skills", ErrNotSent)
+		}
 		for _, ref := range req.Skills {
 			found := false
 			for _, sk := range skills {
-				if sk.FilePath == ref.ID {
-					body, readErr := os.ReadFile(sk.FilePath)
+				if sk.ID == ref.ID {
+					body, readErr := os.ReadFile(sk.ID)
 					if readErr != nil {
-						c.mu.Unlock()
 						return "", fmt.Errorf("%w: could not read skill", ErrNotSent)
 					}
 					text += "\n\n<skill name=" + strconv.Quote(sk.Name) + ">\n" + string(body) + "\n</skill>"
@@ -242,120 +303,91 @@ func (r *Runtime) Send(ctx context.Context, req protocol.SendRequest) (protocol.
 				}
 			}
 			if !found {
-				c.mu.Unlock()
 				return "", fmt.Errorf("%w: skill is no longer available", ErrNotSent)
 			}
 		}
 	}
+
+	// Count existing user messages to index attachments consistently.
+	existingMsgs, _ := e.storedMessages(ctx, c)
+	userCount := 0
+	for _, m := range existingMsgs {
+		if m.Role == protocol.RoleUser {
+			userCount++
+		}
+	}
+
+	c.mu.Lock()
+	if req.Mode != "" {
+		c.rec.Mode = req.Mode
+	}
 	if c.rec.Attachments == nil {
 		c.rec.Attachments = map[string]attachment{}
 	}
-	if c.rec.Session.Title == "" && len(c.session.UserMessagesForForking()) == 0 {
+	renamed := ""
+	if c.rec.Session.Title == "" && userCount == 0 {
 		title := strings.TrimSpace(strings.SplitN(req.Text, "\n", 2)[0])
 		runes := []rune(title)
 		if len(runes) > 80 {
 			title = string(runes[:80]) + "…"
 		}
 		if title != "" {
-			if err = c.session.SetName(title); err != nil {
-				c.mu.Unlock()
-				return "", fmt.Errorf("%w: could not name the conversation", ErrNotSent)
-			}
 			c.rec.Session.Title = title
+			renamed = title
 		}
 	}
-	index := strconv.Itoa(len(c.session.UserMessagesForForking()))
 	files := slices.Clone(req.Files)
 	for i := range files {
 		files[i].Data = nil
 	}
-	c.rec.Attachments[index] = attachment{Text: req.Text, Files: files}
-	if err = e.saveLocked(c); err != nil {
-		c.mu.Unlock()
+	c.rec.Attachments[strconv.Itoa(userCount)] = attachment{Text: req.Text, Files: files}
+	rec := cloneRecord(c.rec)
+	c.mu.Unlock()
+
+	if err := e.saveMeta(ctx, c, rec); err != nil {
 		return "", fmt.Errorf("%w: could not save prompt metadata", ErrNotSent)
 	}
-	turn, cancel := context.WithCancel(e.ctx)
-	c.cancel = cancel
-	c.busy = true
-	c.lifetime.RLock()
-	s := c.session
-	bind := !c.bound
-	c.mu.Unlock()
-	type receipt struct {
-		disposition protocol.SendDisposition
-		err         error
+	if renamed != "" {
+		e.emit(protocol.Event{Kind: protocol.EventSessionRenamed, Session: rec.Session.ID, Title: renamed})
 	}
-	admitted := make(chan receipt, 1)
-	if !e.spawn(func(context.Context) {
-		defer func() { c.lifetime.RUnlock(); e.trimIdle() }()
-		defer cancel()
-		c.translator.mu.Lock()
-		c.translator.managed = true
-		c.translator.mu.Unlock()
-		var started atomic.Bool
-		opts := &coding.PromptOptions{Images: images, PreflightResult: func(d coding.PromptDisposition) {
-			result := protocol.SendAccepted
-			if d == coding.DispositionStarted {
-				started.Store(true)
-			}
-			switch d {
-			case coding.DispositionStarted:
-				result = protocol.SendAccepted
-			case coding.DispositionQueued:
-				result = protocol.SendQueued
-			case coding.DispositionHandled:
-				result = protocol.SendHandled
-			}
-			select {
-			case admitted <- receipt{disposition: result}:
-			default:
-			}
-		}}
-		var runErr error
-		if bind {
-			runErr = s.BindExtensions(turn, coding.ExtensionBindings{UIContext: &dialogUI{UIContext: noopUI(), engine: e, conversation: c}})
-			if runErr == nil {
-				c.mu.Lock()
-				c.bound = true
-				c.mu.Unlock()
-			}
+
+	// Ensure conversation has a model configured if none was set at Create time.
+	if rec.Session.Model.IsZero() {
+		if m := e.resolveModel(protocol.ModelRef{}); m != nil {
+			_ = c.conv.Configure(ctx, durableharness.AgentChange{
+				Model: durableharness.SetTo(durable.ModelRef{Provider: m.ProviderMeta.ProviderID, ModelId: m.ID}),
+			})
+			c.mu.Lock()
+			c.rec.Session.Model = modelRef(m)
+			rec = c.rec
+			c.mu.Unlock()
+			_ = e.saveMeta(ctx, c, rec)
 		}
-		if runErr == nil {
-			runErr = s.Prompt(turn, text, opts)
-		}
-		select {
-		case admitted <- receipt{disposition: protocol.SendHandled, err: runErr}:
-		default:
-		}
-		c.ops.Lock()
-		c.mu.Lock()
-		c.busy = false
-		c.cancel = nil
-		c.rec.Session.Updated = time.Now().UnixMilli()
-		c.rec.Session.Model = sessionModel(s)
-		c.rec.Session.Cost = messageCost(s.Messages())
-		c.rec.HasMessages = len(s.UserMessagesForForking()) > 0
-		saveErr := e.saveLocked(c)
-		c.mu.Unlock()
-		e.finishTurn(c, started.Load(), turn.Err() != nil, runErr, saveErr)
-		c.ops.Unlock()
-	}) {
-		c.mu.Lock()
-		c.busy = false
-		c.cancel = nil
-		c.mu.Unlock()
-		cancel()
-		c.lifetime.RUnlock()
-		return "", ErrNotConnected
 	}
-	select {
-	case rec := <-admitted:
-		return rec.disposition, rec.err
-	case <-ctx.Done():
-		return "", ctx.Err()
-	case <-e.ctx.Done():
-		return "", ErrNotConnected
+
+	content := buildUserContent(text, images)
+	if _, err := c.conv.Submit(ctx, durable.SubmissionDraft{
+		Type:     durable.SubmissionTypeInput,
+		Content:  content,
+		WhenBusy: durable.WhenBusyReject,
+	}); err != nil {
+		return "", fmt.Errorf("%w: %v", ErrNotSent, err)
 	}
+	return protocol.SendAccepted, nil
+}
+
+func buildUserContent(text string, images []ai.ImageContent) ai.UserContent {
+	if len(images) == 0 {
+		return ai.UserText(text)
+	}
+	blocks := make([]ai.UserContentBlock, 0, len(images)+1)
+	if text != "" {
+		blocks = append(blocks, ai.TextContent{Text: text})
+	}
+	for _, img := range images {
+		blocks = append(blocks, img)
+	}
+	return ai.UserContentBlocks(blocks)
 }
 
 func promptContent(req protocol.SendRequest) (string, []ai.ImageContent, error) {
@@ -375,7 +407,7 @@ func promptContent(req protocol.SendRequest) (string, []ai.ImageContent, error) 
 }
 
 func (r *Runtime) Abort(ctx context.Context, id string) error {
-	_, c, release, err := r.acquireConversation(id)
+	e, c, release, err := r.acquireConversation(id)
 	defer release()
 	if err != nil {
 		return err
@@ -383,15 +415,8 @@ func (r *Runtime) Abort(ctx context.Context, id string) error {
 	if err = ctx.Err(); err != nil {
 		return err
 	}
-	c.mu.Lock()
-	if c.session != nil {
-		c.session.RequestAbort()
-	}
-	if c.cancel != nil {
-		c.cancel()
-	}
-	c.mu.Unlock()
-	return nil
+	e.clearSessionApprovals(ctx, id)
+	return c.conv.Abort(ctx, nil)
 }
 
 func (r *Runtime) Rename(ctx context.Context, id, title string) error {
@@ -402,23 +427,19 @@ func (r *Runtime) Rename(ctx context.Context, id, title string) error {
 	}
 	c.ops.Lock()
 	defer c.ops.Unlock()
-	c.mu.Lock()
-	if err = ctx.Err(); err == nil {
-		err = e.openLocked(c)
-	}
-	session := c.session
-	c.mu.Unlock()
-	if err != nil {
-		return err
-	}
-	if err = session.SetName(title); err != nil {
+	if err = ctx.Err(); err != nil {
 		return err
 	}
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	c.rec.Session.Title = title
 	c.rec.Session.Updated = time.Now().UnixMilli()
-	return e.saveLocked(c)
+	rec := c.rec
+	c.mu.Unlock()
+	if err := e.saveMeta(ctx, c, rec); err != nil {
+		return err
+	}
+	e.emit(protocol.Event{Kind: protocol.EventSessionRenamed, Session: id, Title: title})
+	return nil
 }
 
 func (r *Runtime) Delete(ctx context.Context, id string) error {
@@ -429,35 +450,42 @@ func (r *Runtime) Delete(ctx context.Context, id string) error {
 	}
 	c.ops.Lock()
 	defer c.ops.Unlock()
-	c.mu.Lock()
 	if err = ctx.Err(); err != nil {
-		c.mu.Unlock()
 		return err
 	}
-	if c.busy {
-		c.mu.Unlock()
+	busy, err := e.isBusy(ctx, c)
+	if err != nil {
+		return err
+	}
+	if busy {
 		return errors.New("stop the conversation before deleting it")
 	}
+
+	c.mu.Lock()
 	c.deleted = true
-	path := c.rec.Path
+	c.rec.Deleted = true
+	rec := c.rec
+	obs := c.obs
+	c.obs = nil
 	c.mu.Unlock()
-	// The metadata is what lists the conversation, so it goes first: once it
-	// is gone the conversation is deleted even if its transcript lingers.
-	if err = os.Remove(filepath.Join(e.root, "metadata", id+".json")); err != nil && !errors.Is(err, os.ErrNotExist) {
-		c.mu.Lock()
-		c.deleted = false
-		c.mu.Unlock()
+
+	if obs != nil {
+		obs.Detach()
+	}
+	_ = e.saveMeta(ctx, c, rec)
+	if err := e.saveIndex(ctx, func(idx *indexState) {
+		delete(idx.Sessions, id)
+	}); err != nil {
 		return err
 	}
-	e.forget(c)
-	c.closeResources()
-	if path != "" {
-		_ = os.Remove(path)
-	}
+	e.clearSessionApprovals(ctx, id)
 	e.removeBaselines(id)
+
 	e.mu.Lock()
 	delete(e.sessions, id)
+	delete(e.byConvID, c.convID)
 	e.mu.Unlock()
+
 	e.emit(protocol.Event{Kind: protocol.EventSessionDeleted, Session: id})
 	return nil
 }
@@ -506,36 +534,37 @@ func (r *Runtime) SetModel(ctx context.Context, id string, ref protocol.ModelRef
 	}
 	c.ops.Lock()
 	defer c.ops.Unlock()
-	c.mu.Lock()
-	if c.busy {
-		c.mu.Unlock()
-		return errors.New("stop the turn before changing its model")
+	if err = ctx.Err(); err != nil {
+		return err
 	}
-	if err = ctx.Err(); err == nil {
-		err = e.openLocked(c)
-	}
-	s := c.session
-	c.mu.Unlock()
+	busy, err := e.isBusy(ctx, c)
 	if err != nil {
 		return err
+	}
+	if busy {
+		return errors.New("stop the turn before changing its model")
 	}
 	m := e.resolveModel(ref)
 	if m == nil {
 		return errors.New("the selected model is not available")
 	}
-	if err = s.SetModel(m); err != nil {
-		return err
+	change := durableharness.AgentChange{
+		Model: durableharness.SetTo(durable.ModelRef{Provider: m.ProviderMeta.ProviderID, ModelId: m.ID}),
 	}
 	if ref.Variant != "" {
-		if err = s.SetThinkingLevel(ai.ModelThinkingLevel(ref.Variant)); err != nil {
-			return err
-		}
+		change.ThinkingLevel = durableharness.SetTo(ai.ModelThinkingLevel(ref.Variant))
 	}
+	if err := c.conv.Configure(ctx, change); err != nil {
+		return err
+	}
+	mref := modelRef(m)
+	mref.Variant = ref.Variant
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.rec.Session.Model = sessionModel(s)
-	err = e.saveLocked(c)
-	e.emit(protocol.Event{Kind: protocol.EventModelChanged, Session: id, Model: c.rec.Session.Model})
+	c.rec.Session.Model = mref
+	rec := c.rec
+	c.mu.Unlock()
+	err = e.saveMeta(ctx, c, rec)
+	e.emit(protocol.Event{Kind: protocol.EventModelChanged, Session: id, Model: mref})
 	return err
 }
 
@@ -547,47 +576,67 @@ func (r *Runtime) Rewind(ctx context.Context, id, msg string) (string, error) {
 	}
 	c.ops.Lock()
 	defer c.ops.Unlock()
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.busy {
-		return "", errors.New("stop the turn before editing its history")
-	}
 	if err = ctx.Err(); err != nil {
 		return "", err
 	}
-	if err = e.openLocked(c); err != nil {
+	busy, err := e.isBusy(ctx, c)
+	if err != nil {
 		return "", err
 	}
+	if busy {
+		return "", errors.New("stop the turn before editing its history")
+	}
+
+	rawID, err := strconv.ParseInt(msg, 10, 64)
+	if err != nil {
+		return "", fmt.Errorf("invalid message id %q", msg)
+	}
+	entryID := durable.EntryId(rawID)
+
+	c.mu.Lock()
 	copyRec := c.rec
 	copyRec.Attachments = maps.Clone(c.rec.Attachments)
-	copyRec.Path = c.session.Path()
-	fork := &conversation{rec: copyRec, allowed: map[string]bool{}}
-	fork.lifetime.RLock()
-	defer fork.lifetime.RUnlock()
-	if err = e.openLocked(fork); err != nil {
+	copyRec.Allowed = maps.Clone(c.rec.Allowed)
+	c.mu.Unlock()
+
+	forkSID := uuid.NewString()
+	copyRec.Session.ID = forkSID
+	copyRec.Session.Updated = time.Now().UnixMilli()
+
+	forkConv, err := c.conv.Fork(ctx, entryID, durableharness.ConversationCreateOptions{
+		Init: func(tx durable.Tx, cid durable.ConversationId) error {
+			return writeBlob(tx, metaDoc, copyRec, cid)
+		},
+	})
+	if err != nil {
 		return "", err
 	}
-	if err = fork.session.ForkToNewSession(msg); err != nil {
-		e.forget(fork)
-		fork.closeResources()
+
+	if err := e.copyBaselines(id, forkSID); err != nil {
 		return "", err
 	}
-	fork.rec.Session.ID = fork.session.ID()
-	fork.rec.Path = fork.session.Path()
-	fork.rec.HasMessages = len(fork.session.UserMessagesForForking()) > 0
-	fork.rec.Session.Updated = time.Now().UnixMilli()
-	fork.translator.mu.Lock()
-	fork.translator.session = fork.rec.Session.ID
-	fork.translator.mu.Unlock()
-	if err = e.copyBaselines(c.rec.Session.ID, fork.rec.Session.ID); err != nil {
-		e.forget(fork)
-		fork.closeResources()
+	if err := e.saveIndex(ctx, func(idx *indexState) {
+		idx.Sessions[forkSID] = forkConv.Id()
+	}); err != nil {
 		return "", err
 	}
+
+	fork := &conversation{
+		convID: forkConv.Id(),
+		conv:   forkConv,
+		rec:    copyRec,
+	}
+	fork.translator.session = forkSID
+
 	e.mu.Lock()
-	e.sessions[fork.rec.Session.ID] = fork
+	e.sessions[forkSID] = fork
+	e.byConvID[forkConv.Id()] = fork
 	e.mu.Unlock()
-	return fork.rec.Session.ID, e.saveLocked(fork)
+
+	if err := e.attachObserver(ctx, fork); err != nil {
+		return "", err
+	}
+	return forkSID, nil
 }
 
 // Generate asks the default model for a short piece of text outside any
@@ -621,62 +670,26 @@ func (r *Runtime) Generate(ctx context.Context, system, prompt string) (string, 
 	return strings.TrimSpace(b.String()), nil
 }
 
-// queueInput delivers a message to a running turn: steered into it, or
-// queued as the next turn. Files and skills go only with a turn of their
-// own.
-func queueInput(ctx context.Context, s *coding.Session, req protocol.SendRequest, text string, images []ai.ImageContent) (protocol.SendDisposition, error) {
-	if req.Deliver != protocol.DeliverSteer && req.Deliver != protocol.DeliverQueue {
-		return "", fmt.Errorf("%w: this conversation is already running", ErrNotSent)
-	}
-	if len(req.Files) > 0 || len(req.Skills) > 0 || s == nil {
-		return "", fmt.Errorf("%w: a message for a running turn takes text only", ErrNotSent)
-	}
-	var d coding.QueuedInputDisposition
-	var err error
-	if req.Deliver == protocol.DeliverSteer {
-		d, err = s.Steer(ctx, text, images, nil)
-	} else {
-		d, err = s.FollowUp(ctx, text, images, nil)
-	}
-	if err != nil {
-		return "", fmt.Errorf("%w: %v", ErrNotSent, err)
-	}
-	if d == coding.DispositionHandled {
-		return protocol.SendHandled, nil
-	}
-	return protocol.SendQueued, nil
-}
-
-// interruptWait bounds how long an interrupting send waits for the turn to
-// stop.
+// interruptWait bounds how long an interrupting send waits for the turn to stop.
 const interruptWait = 15 * time.Second
 
 // interrupt stops a running turn and waits for it to end.
-func (r *Runtime) interrupt(ctx context.Context, c *conversation) error {
-	c.mu.Lock()
-	busy := c.busy
-	if busy {
-		if c.session != nil {
-			c.session.RequestAbort()
-		}
-		if c.cancel != nil {
-			c.cancel()
-		}
+func (e *engine) interrupt(ctx context.Context, c *conversation) error {
+	busy, err := e.isBusy(ctx, c)
+	if err != nil || !busy {
+		return err
 	}
+	c.mu.Lock()
+	sid := c.rec.Session.ID
 	c.mu.Unlock()
-	deadline := time.Now().Add(interruptWait)
-	for busy {
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(50 * time.Millisecond):
-		}
-		c.mu.Lock()
-		busy = c.busy
-		c.mu.Unlock()
-		if busy && time.Now().After(deadline) {
+	e.clearSessionApprovals(ctx, sid)
+	ictx, cancel := context.WithTimeout(ctx, interruptWait)
+	defer cancel()
+	if err := c.conv.Abort(ictx, nil); err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
 			return fmt.Errorf("%w: the running turn didn't stop", ErrNotSent)
 		}
+		return err
 	}
 	return nil
 }

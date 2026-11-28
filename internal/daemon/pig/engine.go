@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,27 +11,78 @@ import (
 	"sync"
 	"time"
 
-	pa "github.com/MichaelKinsy/PiG/agent"
 	"github.com/MichaelKinsy/PiG/ai"
 	_ "github.com/MichaelKinsy/PiG/ai/all"
 	"github.com/MichaelKinsy/PiG/coding"
+	"github.com/MichaelKinsy/PiG/durable"
+	durableenv "github.com/MichaelKinsy/PiG/durable/env"
+	envnode "github.com/MichaelKinsy/PiG/durable/env/node"
+	durableharness "github.com/MichaelKinsy/PiG/durable/harness"
+	durablesqlite "github.com/MichaelKinsy/PiG/durable/storage/sqlite"
+	sqlitenode "github.com/MichaelKinsy/PiG/durable/storage/sqlite/node"
+	durabletools "github.com/MichaelKinsy/PiG/durable/tools"
 	"wada-desktop-go/internal/protocol"
 )
 
+type blobState struct {
+	JSON string `json:"json"`
+}
+
+var (
+	indexDoc = durable.DefineDoc(durable.DocDefinition[blobState]{
+		CommonDocDefinition: durable.CommonDocDefinition[blobState]{
+			Kind:           "wada.index",
+			Version:        1,
+			Initial:        func() blobState { return blobState{JSON: "{}"} },
+			CheckpointWhen: func(blobState, []durable.Op, durable.CheckpointInfo) bool { return false },
+		},
+		DocumentSemantics: durable.DocumentSemantics{Scope: durable.ScopeSession},
+	})
+
+	metaDoc = durable.DefineDoc(durable.DocDefinition[blobState]{
+		CommonDocDefinition: durable.CommonDocDefinition[blobState]{
+			Kind:           "wada.meta",
+			Version:        1,
+			Initial:        func() blobState { return blobState{JSON: "{}"} },
+			CheckpointWhen: func(blobState, []durable.Op, durable.CheckpointInfo) bool { return false },
+		},
+		DocumentSemantics: durable.DocumentSemantics{
+			Scope:   durable.ScopeConversation,
+			History: durable.HistoryLatest,
+			Fork:    durable.ForkCurrent,
+		},
+	})
+
+	approvalsDoc = durable.DefineDoc(durable.DocDefinition[blobState]{
+		CommonDocDefinition: durable.CommonDocDefinition[blobState]{
+			Kind:           "wada.approvals",
+			Version:        1,
+			Initial:        func() blobState { return blobState{JSON: "{}"} },
+			CheckpointWhen: func(blobState, []durable.Op, durable.CheckpointInfo) bool { return false },
+		},
+		DocumentSemantics: durable.DocumentSemantics{Scope: durable.ScopeSession},
+	})
+)
+
+type indexState struct {
+	Sessions map[string]durable.ConversationId `json:"sessions"`
+}
+
 type record struct {
-	Session      protocol.Session
-	Path         string
-	HasMessages  bool
-	ChangesError string
-	Mode         string
-	Parent       string
-	Policy       *protocol.ToolPolicy
-	Attachments  map[string]attachment
+	Session      protocol.Session      `json:"session"`
+	HasMessages  bool                  `json:"hasMessages,omitempty"`
+	ChangesError string                `json:"changesError,omitempty"`
+	Mode         string                `json:"mode"`
+	Parent       string                `json:"parent,omitempty"`
+	Policy       *protocol.ToolPolicy  `json:"policy,omitempty"`
+	Attachments  map[string]attachment `json:"attachments,omitempty"`
+	Allowed      map[string]bool       `json:"allowed,omitempty"`
+	Deleted      bool                  `json:"deleted,omitempty"`
 }
 
 type attachment struct {
-	Text  string
-	Files []protocol.File
+	Text  string          `json:"text"`
+	Files []protocol.File `json:"files,omitempty"`
 }
 
 type conversation struct {
@@ -41,26 +91,17 @@ type conversation struct {
 	captureMu  sync.Mutex
 	capture    *mutationCapture
 	mu         sync.Mutex
+	convID     durable.ConversationId
+	conv       durableharness.Conversation
+	obs        durable.Observation[durableharness.ConversationView]
 	rec        record
-	session    *coding.Session
-	services   *coding.AgentSessionServices
-	runtime    *coding.Runtime
-	loader     *coding.DefaultResourceLoader
-	cancel     context.CancelFunc
-	busy       bool
 	deleted    bool
-	bound      bool
-	pending    int
-	off        func()
-	allowed    map[string]bool
 	translator translator
 }
 
 var storageLocks sync.Map // storage root -> *sync.Mutex
 
 type engine struct {
-	liveMu        sync.Mutex
-	live          []*conversation
 	storageLock   *sync.Mutex
 	active        sync.WaitGroup
 	turns         sync.WaitGroup
@@ -70,20 +111,56 @@ type engine struct {
 	models        *coding.ModelRuntime
 	offModels     func()
 	services      *coding.AgentSessionServices
+	storage       *durablesqlite.SqliteStorage
+	reg           durableharness.Registry
+	harness       durableharness.Harness
+	rootConv      durableharness.Conversation
+	chiefExt      *durable.Extension
+	chiefInstalled bool
 	events        chan protocol.Event
+	eventMu       sync.Mutex
+	eventQueue    []protocol.Event
+	eventNotify   chan struct{}
+	eventClosed   bool
+	eventDone     chan struct{}
 	instructions  string
 	modelsChanged func()
 	chiefTools    func(contextFn func() ChiefContext) []Tool
 	mu            sync.Mutex
+	closed        bool
 	sessions      map[string]*conversation
-	approvals     map[string]*approvalWait
+	byConvID      map[durable.ConversationId]*conversation
 	dialogs       map[string]*interactionWait
-	sequence      uint64
 	loginsMu      sync.Mutex
 	logins        map[string]*providerLogin
 	dirLocksMu    sync.Mutex
 	dirLocks      map[string]*sync.Mutex
 	dirRepos      map[string]string
+}
+
+func writeBlob(tx durable.Tx, token durable.DocToken[blobState], v any, args ...any) error {
+	data, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	draft, err := durable.TxDoc[blobState](tx, token, args...)
+	if err != nil {
+		return err
+	}
+	return draft.Set("json", string(data))
+}
+
+func readBlob[T any](ctx context.Context, reader durable.DocumentReader, token durable.DocToken[blobState], args ...any) (T, bool, error) {
+	var zero T
+	snap, err := durable.Snapshot[blobState](ctx, reader, token, args...)
+	if err != nil || snap == nil || snap.JSON == "" || snap.JSON == "{}" {
+		return zero, false, err
+	}
+	var out T
+	if err := json.Unmarshal([]byte(snap.JSON), &out); err != nil {
+		return zero, false, err
+	}
+	return out, true, nil
 }
 
 // mutationLock is the lock for tracking changes under dir. It belongs to
@@ -122,7 +199,7 @@ func (e *engine) mutationLock(ctx context.Context, dir string) *sync.Mutex {
 	return l
 }
 
-func newEngine(ctx context.Context, root string, spawn func(func(context.Context)) bool) (*engine, error) {
+func newEngine(ctx context.Context, root, instructions string, chiefTools func(func() ChiefContext) []Tool, spawn func(func(context.Context)) bool) (*engine, error) {
 	root, err := filepath.Abs(root)
 	if err != nil {
 		return nil, err
@@ -139,9 +216,6 @@ func newEngine(ctx context.Context, root string, spawn func(func(context.Context
 	if err = ctx.Err(); err != nil {
 		return nil, err
 	}
-	if err = os.MkdirAll(filepath.Join(root, "metadata"), 0o700); err != nil {
-		return nil, err
-	}
 	if err = os.MkdirAll(filepath.Join(root, "baselines"), 0o700); err != nil {
 		return nil, err
 	}
@@ -149,64 +223,95 @@ func newEngine(ctx context.Context, root string, spawn func(func(context.Context
 	if err != nil {
 		return nil, err
 	}
-	svcs, err := coding.CreateAgentSessionServices(coding.CreateAgentSessionServicesOptions{CWD: home, AgentDir: filepath.Join(root, "agent"), ModelRuntimeSignal: ctx})
+	svcs, err := coding.CreateAgentSessionServices(coding.CreateAgentSessionServicesOptions{
+		CWD:                home,
+		AgentDir:           filepath.Join(root, "agent"),
+		ModelRuntimeSignal: ctx,
+	})
 	if err != nil {
 		return nil, err
 	}
-	e := &engine{
-		storageLock: storageLock,
-		ctx:         ctx,
-		root:        root,
-		spawn:       spawn,
-		models:      svcs.ModelRuntime(),
-		services:    svcs,
-		events:      make(chan protocol.Event, 256),
-		sessions:    map[string]*conversation{},
-		approvals:   map[string]*approvalWait{},
-		dialogs:     map[string]*interactionWait{},
-		logins:      map[string]*providerLogin{},
-		dirLocks:    map[string]*sync.Mutex{},
-	}
-	entries, err := os.ReadDir(filepath.Join(root, "metadata"))
+	dbPath := filepath.Join(root, "durable.sqlite")
+	store, err := sqlitenode.OpenNodeSqliteStorage(dbPath, sqlitenode.NodeSqliteStorageOptions{})
 	if err != nil {
 		svcs.Close()
 		return nil, err
 	}
-	for _, entry := range entries {
-		if filepath.Ext(entry.Name()) != ".json" {
-			continue
-		}
-		data, err := os.ReadFile(filepath.Join(root, "metadata", entry.Name()))
-		if err != nil {
-			svcs.Close()
-			return nil, err
-		}
-		var r record
-		if err = json.Unmarshal(data, &r); err != nil {
-			svcs.Close()
-			return nil, fmt.Errorf("invalid PiG conversation metadata: %s", entry.Name())
-		}
-		if !validID(r.Session.ID) || entry.Name() != r.Session.ID+".json" {
-			svcs.Close()
-			return nil, errors.New("invalid PiG session identity")
-		}
-		if !validMode(r.Mode) || (r.Parent != "" && !validID(r.Parent)) {
-			svcs.Close()
-			return nil, errors.New("invalid PiG session metadata")
-		}
-		if r.Path != "" {
-			rel, pathErr := filepath.Rel(filepath.Join(root, "sessions"), r.Path)
-			if pathErr != nil || !filepath.IsLocal(rel) {
-				svcs.Close()
-				return nil, errors.New("the transcript path leaves PiG storage")
-			}
-		}
-		conv := &conversation{rec: r, allowed: map[string]bool{}}
-		e.sessions[r.Session.ID] = conv
+
+	e := &engine{
+		storageLock:  storageLock,
+		ctx:          ctx,
+		root:         root,
+		spawn:        spawn,
+		models:       svcs.ModelRuntime(),
+		services:     svcs,
+		storage:      store,
+		events:       make(chan protocol.Event, 256),
+		eventNotify:  make(chan struct{}, 1),
+		eventDone:    make(chan struct{}),
+		instructions: instructions,
+		chiefTools:   chiefTools,
+		sessions:     map[string]*conversation{},
+		byConvID:     map[durable.ConversationId]*conversation{},
+		dialogs:      map[string]*interactionWait{},
+		logins:       map[string]*providerLogin{},
+		dirLocks:     map[string]*sync.Mutex{},
 	}
+	go e.pumpEvents()
+
+	reg := durableharness.CreateRegistry()
+	if err := reg.Install(durabletools.CodingTools); err != nil {
+		e.cleanupFailedInit()
+		return nil, err
+	}
+	untagged := false
+	sysPrompt := instructions
+	if sysPrompt == "" {
+		sysPrompt = "You are Wada, a focused software engineering assistant. Read the codebase before editing and verify your changes."
+	}
+	if err := reg.Install(&durable.Extension{
+		Name: "wada.system",
+		Sections: []*durable.PromptSection{{
+			Key: "wada-instructions",
+			Tag: &untagged,
+			Render: func(context.Context, durable.PromptInput) (*string, error) {
+				s := sysPrompt
+				return &s, nil
+			},
+		}},
+	}); err != nil {
+		e.cleanupFailedInit()
+		return nil, err
+	}
+	if err := reg.Install(e.approvalsExtension()); err != nil {
+		e.cleanupFailedInit()
+		return nil, err
+	}
+	e.reg = reg
+
+	h, err := durableharness.OpenHarness(ctx, store, durableharness.HarnessOptions{
+		Models:   e.models,
+		Registry: reg,
+		Env:      e.buildEnv,
+		Settings: e.harnessSettings,
+	})
+	if err != nil {
+		e.cleanupFailedInit()
+		return nil, err
+	}
+	e.harness = h
+
+	rootConv, err := h.Root(ctx, nil)
+	if err != nil {
+		_ = h.Close(context.Background())
+		e.cleanupFailedInit()
+		return nil, err
+	}
+	e.rootConv = rootConv
+
 	e.spawn = func(work func(context.Context)) bool {
 		e.mu.Lock()
-		if e.ctx.Err() != nil {
+		if e.closed || e.ctx.Err() != nil {
 			e.mu.Unlock()
 			return false
 		}
@@ -218,19 +323,206 @@ func newEngine(ctx context.Context, root string, spawn func(func(context.Context
 		}
 		return true
 	}
+
+	if err := e.loadConversations(ctx); err != nil {
+		_ = h.Close(context.Background())
+		e.cleanupFailedInit()
+		return nil, err
+	}
+
+	h.Resume()
 	succeeded = true
 	return e, nil
+}
+
+func (e *engine) cleanupFailedInit() {
+	e.stopEventPump()
+	if e.storage != nil {
+		_ = e.storage.Close(context.Background())
+	}
+	if e.services != nil {
+		e.services.Close()
+	}
+}
+
+func (e *engine) harnessSettings() *durableharness.HarnessSettings {
+	retryEnabled := false
+	partialMs := float64(30)
+	outputMs := float64(50)
+	return &durableharness.HarnessSettings{
+		ToolExecution: durable.ToolExecutionSequential,
+		Retry:         &durableharness.RetryPolicyPatch{Enabled: &retryEnabled},
+		Progress: &durableharness.ProgressPolicyPatch{
+			PartialIntervalMs: &partialMs,
+			OutputIntervalMs:  &outputMs,
+		},
+	}
+}
+
+func (e *engine) buildEnv(_ context.Context, target durableharness.EnvTarget) (durableenv.ExecutionEnv, error) {
+	cwd := ""
+	if target.Cwd != nil && *target.Cwd != "" {
+		cwd = *target.Cwd
+	}
+	if cwd == "" {
+		e.mu.Lock()
+		if c := e.byConvID[target.ConversationId]; c != nil {
+			c.mu.Lock()
+			cwd = c.rec.Session.Directory
+			c.mu.Unlock()
+		}
+		e.mu.Unlock()
+	}
+	if cwd == "" {
+		cwd, _ = os.UserHomeDir()
+	}
+	return envnode.NewNodeExecutionEnv(envnode.NodeExecutionEnvOptions{Cwd: cwd}), nil
+}
+
+func (e *engine) loadConversations(ctx context.Context) error {
+	idx, ok, err := readBlob[indexState](ctx, e.harness, indexDoc)
+	if err != nil {
+		return err
+	}
+	if !ok || len(idx.Sessions) == 0 {
+		return nil
+	}
+	for sid, cid := range idx.Sessions {
+		if !validID(sid) {
+			continue
+		}
+		conv, err := e.harness.Conversation(ctx, cid)
+		if err != nil || conv == nil {
+			continue
+		}
+		rec, hasMeta, err := readBlob[record](ctx, e.harness, metaDoc, cid)
+		if err != nil || !hasMeta || rec.Deleted {
+			continue
+		}
+		if rec.Session.ID == "" {
+			rec.Session.ID = sid
+		}
+		if rec.Attachments == nil {
+			rec.Attachments = map[string]attachment{}
+		}
+		if rec.Allowed == nil {
+			rec.Allowed = map[string]bool{}
+		}
+		c := &conversation{
+			convID: cid,
+			conv:   conv,
+			rec:    rec,
+		}
+		c.translator.session = sid
+		e.mu.Lock()
+		e.sessions[sid] = c
+		e.byConvID[cid] = c
+		e.mu.Unlock()
+		if err := e.attachObserver(ctx, c); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (e *engine) ensureChiefExtension() error {
+	e.mu.Lock()
+	if e.chiefInstalled || e.chiefTools == nil {
+		e.mu.Unlock()
+		return nil
+	}
+	e.mu.Unlock()
+
+	ext := e.chiefExtension()
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.chiefInstalled {
+		return nil
+	}
+	if ext != nil {
+		if err := e.reg.Install(ext); err != nil {
+			return err
+		}
+		e.chiefExt = ext
+	}
+	e.chiefInstalled = true
+	return nil
+}
+
+func (e *engine) chiefContextFor(convID durable.ConversationId) ChiefContext {
+	e.mu.Lock()
+	c := e.byConvID[convID]
+	e.mu.Unlock()
+	if c == nil {
+		return ChiefContext{}
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return ChiefContext{
+		SessionID:  c.rec.Session.ID,
+		Dir:        c.rec.Session.Directory,
+		FullAccess: c.rec.Mode == modeFull,
+	}
 }
 
 func validID(id string) bool {
 	return id != "" && id != "." && id != ".." && filepath.Base(id) == id && !filepath.IsAbs(id)
 }
 
+// emit enqueues an event without blocking the caller (required for durable
+// Watch/Observer Advance callbacks per PiG D224).
 func (e *engine) emit(ev protocol.Event) {
-	select {
-	case e.events <- ev:
-	case <-e.ctx.Done():
+	e.eventMu.Lock()
+	if e.eventClosed {
+		e.eventMu.Unlock()
+		return
 	}
+	e.eventQueue = append(e.eventQueue, ev)
+	e.eventMu.Unlock()
+	select {
+	case e.eventNotify <- struct{}{}:
+	default:
+	}
+}
+
+func (e *engine) pumpEvents() {
+	defer close(e.eventDone)
+	defer close(e.events)
+	for {
+		e.eventMu.Lock()
+		if len(e.eventQueue) == 0 {
+			if e.eventClosed {
+				e.eventMu.Unlock()
+				return
+			}
+			e.eventMu.Unlock()
+			select {
+			case <-e.eventNotify:
+				continue
+			case <-e.ctx.Done():
+				return
+			}
+		}
+		ev := e.eventQueue[0]
+		e.eventQueue = e.eventQueue[1:]
+		e.eventMu.Unlock()
+		select {
+		case e.events <- ev:
+		case <-e.ctx.Done():
+			return
+		}
+	}
+}
+
+func (e *engine) stopEventPump() {
+	e.eventMu.Lock()
+	e.eventClosed = true
+	e.eventMu.Unlock()
+	select {
+	case e.eventNotify <- struct{}{}:
+	default:
+	}
+	<-e.eventDone
 }
 
 func (e *engine) close() {
@@ -244,20 +536,64 @@ func (e *engine) close() {
 		delete(e.logins, id)
 	}
 	e.loginsMu.Unlock()
-	e.active.Wait()
-	e.turns.Wait()
+
 	e.mu.Lock()
+	e.closed = true
 	all := make([]*conversation, 0, len(e.sessions))
 	for _, c := range e.sessions {
 		all = append(all, c)
 	}
 	e.mu.Unlock()
 	for _, c := range all {
-		c.closeResources()
+		c.mu.Lock()
+		obs := c.obs
+		c.obs = nil
+		c.mu.Unlock()
+		if obs != nil {
+			obs.Detach()
+		}
 	}
-	e.live = nil
-	e.services.Close()
-	close(e.events)
+
+	e.active.Wait()
+	e.turns.Wait()
+
+	if e.harness != nil {
+		closeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		_ = e.harness.Close(closeCtx)
+		cancel()
+	}
+	if e.storage != nil {
+		_ = e.storage.Close(context.Background())
+	}
+	if e.services != nil {
+		e.services.Close()
+	}
+	e.stopEventPump()
+}
+
+func cloneRecord(r record) record {
+	out := r
+	if r.Attachments != nil {
+		out.Attachments = make(map[string]attachment, len(r.Attachments))
+		for k, v := range r.Attachments {
+			v.Files = append([]protocol.File(nil), v.Files...)
+			out.Attachments[k] = v
+		}
+	}
+	if r.Allowed != nil {
+		out.Allowed = make(map[string]bool, len(r.Allowed))
+		for k, v := range r.Allowed {
+			out.Allowed[k] = v
+		}
+	}
+	if r.Policy != nil {
+		p := protocol.ToolPolicy{
+			Allow: append([]protocol.ToolKind(nil), r.Policy.Allow...),
+			Deny:  append([]protocol.ToolKind(nil), r.Policy.Deny...),
+		}
+		out.Policy = &p
+	}
+	return out
 }
 
 func (e *engine) get(id string) (*conversation, error) {
@@ -270,130 +606,34 @@ func (e *engine) get(id string) (*conversation, error) {
 	return c, nil
 }
 
-func (e *engine) saveLocked(c *conversation) error {
-	data, err := json.Marshal(c.rec)
-	if err != nil {
-		return err
-	}
-	name := filepath.Join(e.root, "metadata", c.rec.Session.ID+".json")
-	f, err := os.CreateTemp(filepath.Dir(name), ".conversation-*")
-	if err != nil {
-		return err
-	}
-	tmp := f.Name()
-	defer os.Remove(tmp)
-	if _, err = f.Write(data); err == nil {
-		err = f.Sync()
-	}
-	closeErr := f.Close()
-	if err != nil {
-		return err
-	}
-	if closeErr != nil {
-		return closeErr
-	}
-	return os.Rename(tmp, name)
+func (e *engine) saveMeta(ctx context.Context, c *conversation, rec record) error {
+	_, err := c.conv.Commit(ctx, func(tx durable.Tx) (any, error) {
+		return nil, writeBlob(tx, metaDoc, rec, c.convID)
+	})
+	return err
 }
 
-func (e *engine) openLocked(c *conversation) error {
-	if c.deleted {
-		return errors.New("the conversation was deleted")
-	}
-	if c.session != nil {
-		e.touchLocked(c)
-		return nil
-	}
-	svcs, err := coding.CreateAgentSessionServices(coding.CreateAgentSessionServicesOptions{CWD: c.rec.Session.Directory, AgentDir: filepath.Join(e.root, "agent"), ModelRuntime: e.models, ProjectTrusted: new(false)})
-	if err != nil {
-		return err
-	}
-	_ = svcs.SettingsManager().SetRetryEnabled(false)
-	rt, err := coding.NewRuntime(coding.RuntimeOptions{Services: svcs, AbortContext: e.ctx})
-	if err != nil {
-		svcs.Close()
-		return err
-	}
-	model := e.models.GetModel(c.rec.Session.Model.Provider, c.rec.Session.Model.ID)
-	prompt := e.instructions
-	if prompt == "" {
-		prompt = "You are Wada, a focused software engineering assistant. Read the codebase before editing and verify your changes."
-	}
-	loader := coding.NewDefaultResourceLoader(coding.DefaultResourceLoaderOptions{
-		CWD: c.rec.Session.Directory, AgentDir: filepath.Join(e.root, "agent"), SettingsManager: svcs.SettingsManager(),
-		SystemPrompt: &prompt, AppendSystemPrompt: []string{}, NoContextFiles: true, NoExtensions: true,
-		NoPromptTemplates: true, NoThemes: true, NoSkills: true,
+func (e *engine) saveIndex(ctx context.Context, mutate func(idx *indexState)) error {
+	_, err := e.rootConv.Commit(ctx, func(tx durable.Tx) (any, error) {
+		idx := indexState{Sessions: map[string]durable.ConversationId{}}
+		draft, err := durable.TxDoc[blobState](tx, indexDoc)
+		if err != nil {
+			return nil, err
+		}
+		if s, ok := draft.Get("json").(string); ok && s != "" && s != "{}" {
+			_ = json.Unmarshal([]byte(s), &idx)
+		}
+		if idx.Sessions == nil {
+			idx.Sessions = map[string]durable.ConversationId{}
+		}
+		mutate(&idx)
+		data, err := json.Marshal(idx)
+		if err != nil {
+			return nil, err
+		}
+		return nil, draft.Set("json", string(data))
 	})
-	if err := loader.ReloadWith(e.ctx); err != nil {
-		svcs.Close()
-		_ = rt.Close()
-		return err
-	}
-	var tools []pa.AgentTool
-	if c.rec.Parent == "" && e.chiefTools != nil {
-		for _, t := range e.chiefTools(func() ChiefContext {
-			c.mu.Lock()
-			defer c.mu.Unlock()
-			return ChiefContext{SessionID: c.rec.Session.ID, Dir: c.rec.Session.Directory, FullAccess: c.rec.Mode == modeFull}
-		}) {
-			tools = append(tools, agentTool{t})
-		}
-	}
-	opts := coding.SessionStartOptions{
-		Model: model, ThinkingLevel: ai.ModelThinkingLevel(c.rec.Session.Model.Variant),
-		SessionID: c.rec.Session.ID, SessionDir: filepath.Join(e.root, "sessions"),
-		SystemPrompt: prompt, ResourceLoader: loader, SkipBuiltinTools: false, SkipExtensionTools: true,
-		BeforeToolCall: []pa.BeforeToolCallHook{e.toolHook(c)}, ExtraTools: tools,
-	}
-
-	retainedLoader := false
-	defer func() {
-		if !retainedLoader {
-			loader.Close()
-		}
-	}()
-	var s *coding.Session
-	if c.rec.Path != "" {
-		if _, err = os.Stat(c.rec.Path); err == nil {
-			s, err = rt.Open(c.rec.Path, opts)
-		} else if !errors.Is(err, os.ErrNotExist) {
-			_ = rt.Close()
-			svcs.Close()
-			return err
-		} else {
-			if c.rec.HasMessages {
-				_ = rt.Close()
-				svcs.Close()
-				return errors.New("the PiG transcript is missing")
-			}
-			err = nil
-		}
-	}
-	if s == nil && err == nil {
-		s, err = rt.New(opts)
-	}
-	if s == nil && errors.Is(err, os.ErrNotExist) {
-		err = errors.New("the PiG transcript is missing")
-	}
-	if err != nil {
-		_ = rt.Close()
-		svcs.Close()
-		return err
-	}
-	if c.rec.Session.ID != "" && c.rec.Session.ID != s.ID() {
-		_ = s.Close()
-		_ = rt.Close()
-		svcs.Close()
-		return errors.New("the transcript belongs to another conversation")
-	}
-	s.Agent().SetToolExecution(pa.ToolModeSequential)
-	c.rec.Path = s.Path()
-	c.session, c.services, c.runtime, c.loader = s, svcs, rt, loader
-	retainedLoader = true
-	c.translator.session = s.ID()
-	s.DiscardEvents()
-	c.off = s.Subscribe(func(ev pa.AgentEvent) { e.onEvent(c, ev) })
-	e.touchLocked(c)
-	return nil
+	return err
 }
 
 func (e *engine) resolveModel(ref protocol.ModelRef) *ai.Model {
@@ -413,4 +653,12 @@ func (e *engine) resolveModel(ref protocol.ModelRef) *ai.Model {
 		}
 	}
 	return nil
+}
+
+func (e *engine) isBusy(ctx context.Context, c *conversation) (bool, error) {
+	live, err := durable.Snapshot[durableharness.LiveState](ctx, e.harness, durableharness.LiveDoc, c.convID)
+	if err != nil || live == nil {
+		return false, err
+	}
+	return live.Run != nil, nil
 }

@@ -8,15 +8,31 @@ import (
 	"slices"
 	"strings"
 
-	pa "github.com/MichaelKinsy/PiG/agent"
-	"github.com/MichaelKinsy/PiG/coding/extension"
+	"github.com/MichaelKinsy/PiG/durable"
+	durableharness "github.com/MichaelKinsy/PiG/durable/harness"
+	"github.com/MichaelKinsy/PiG/schema"
 	"wada-desktop-go/internal/protocol"
 )
 
-type approvalWait struct {
-	session string
-	request protocol.Approval
-	done    chan protocol.Decision
+type approvalDecision struct {
+	Decision string `json:"decision"`
+}
+
+var approvalSignal = durable.DefineSignal(durable.SignalDefinition[approvalDecision]{
+	Name:    "wada.approval",
+	Version: 1,
+	Schema:  schema.Obj(schema.Properties{schema.Prop("decision", schema.Str())}),
+})
+
+type pendingApprovalRecord struct {
+	TaskID   durable.TaskId    `json:"taskId"`
+	Key      string            `json:"key"`
+	Session  string            `json:"session"`
+	Approval protocol.Approval `json:"approval"`
+}
+
+type approvalsState struct {
+	Pending map[string]pendingApprovalRecord `json:"pending"`
 }
 
 type interactionWait struct {
@@ -25,71 +41,171 @@ type interactionWait struct {
 	done    chan protocol.InteractionAnswer
 }
 
-func (e *engine) nextID() string {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	e.sequence++
-	return fmt.Sprintf("request-%d", e.sequence)
+func (e *engine) approvalsExtension() *durable.Extension {
+	return &durable.Extension{
+		Name: "wada.approvals",
+		Hooks: []durable.HookRegistration{
+			durableharness.Hook(durableharness.ToolTask, &durableharness.ToolHooks{
+				BeforeTool: e.beforeTool,
+				AfterTool:  e.afterTool,
+			}),
+		},
+	}
 }
 
-func (e *engine) toolHook(c *conversation) pa.BeforeToolCallHook {
-	return func(ctx context.Context, id, name string, args json.RawMessage) pa.ToolCallHookResult {
-		kind := toolKind(name)
-		key := actionKey(name, args)
-		c.mu.Lock()
-		choice := permissionFor(c.rec.Mode, c.rec.Policy, kind)
-		allowed := c.allowed[key]
-		sid := c.rec.Session.ID
-		c.mu.Unlock()
-		if choice == deny {
-			return pa.ToolCallHookResult{Block: true, Reason: "This tool is denied by the conversation policy."}
-		}
-		if choice == ask && !allowed {
-			aid := e.nextID()
-			approval := protocol.Approval{Session: sid, ID: aid, Kind: kind, Action: name, Resources: []string{string(args)}, Save: []string{key}}
-			wait := &approvalWait{session: sid, request: approval, done: make(chan protocol.Decision, 1)}
-			e.mu.Lock()
-			e.approvals[aid] = wait
-			e.mu.Unlock()
-			defer func() { e.mu.Lock(); delete(e.approvals, aid); e.mu.Unlock() }()
-			e.emit(protocol.Event{
-				Kind:     protocol.EventApprovalRequested,
-				Session:  sid,
-				Approval: &approval,
-			})
-			var decision protocol.Decision
-			select {
-			case decision = <-wait.done:
-			case <-ctx.Done():
-				return pa.ToolCallHookResult{Block: true, Reason: "The turn was stopped."}
-			case <-e.ctx.Done():
-				return pa.ToolCallHookResult{Block: true, Reason: "The agent stopped."}
-			}
-			if decision == protocol.DecisionReject {
-				return pa.ToolCallHookResult{Block: true, Reason: "The user rejected this action."}
-			}
-			if decision == protocol.DecisionAlways {
-				c.mu.Lock()
-				c.allowed[key] = true
-				c.mu.Unlock()
-			}
-		}
-		if err := ctx.Err(); err != nil {
-			return pa.ToolCallHookResult{Block: true, Reason: "The turn was stopped."}
-		}
-		if kind == protocol.ToolEdit || kind == protocol.ToolShell {
-			if err := e.beginMutation(ctx, c, id, name, args); err != nil {
-				if ctx.Err() != nil || e.ctx.Err() != nil {
-					return pa.ToolCallHookResult{Block: true, Reason: "The turn was stopped."}
-				}
-				c.mu.Lock()
-				c.rec.ChangesError = "Session changes are unavailable: " + err.Error()
-				_ = e.saveLocked(c)
-				c.mu.Unlock()
-			}
-		}
-		return pa.ToolCallHookResult{}
+func (e *engine) beforeTool(ctx context.Context, call durableharness.ToolHookCall, api durableharness.HookApi) (*durableharness.BeforeToolResult, error) {
+	e.mu.Lock()
+	c := e.byConvID[api.ConversationId()]
+	e.mu.Unlock()
+	if c == nil {
+		return nil, nil
 	}
+
+	argsJSON, _ := json.Marshal(call.Arguments)
+	kind := toolKind(call.Name)
+	key := actionKey(call.Name, argsJSON)
+
+	c.mu.Lock()
+	choice := permissionFor(c.rec.Mode, c.rec.Policy, kind)
+	allowed := c.rec.Allowed[key]
+	sid := c.rec.Session.ID
+	c.mu.Unlock()
+
+	if choice == deny {
+		msg := "This tool is denied by the conversation policy."
+		return &durableharness.BeforeToolResult{Block: &msg}, nil
+	}
+
+	if choice == ask && !allowed {
+		sigKey := call.ID
+		state, err := durable.ReadSignal(ctx, api, approvalSignal, sigKey)
+		if err != nil {
+			return nil, err
+		}
+		if state == nil {
+			aid := fmt.Sprintf("approval-%d-%s", api.TaskId(), call.ID)
+			approval := protocol.Approval{
+				Session:   sid,
+				ID:        aid,
+				Kind:      kind,
+				Action:    call.Name,
+				Resources: []string{string(argsJSON)},
+				Save:      []string{key},
+			}
+			added, err := e.addPendingApproval(ctx, pendingApprovalRecord{
+				TaskID:   api.TaskId(),
+				Key:      sigKey,
+				Session:  sid,
+				Approval: approval,
+			})
+			if err != nil {
+				return nil, err
+			}
+			if added {
+				e.emit(protocol.Event{
+					Kind:     protocol.EventApprovalRequested,
+					Session:  sid,
+					Approval: &approval,
+				})
+			}
+			return &durableharness.BeforeToolResult{
+				Sleep: &durableharness.GateSleep{
+					Signals: []durable.SignalKey{approvalSignal.Key(sigKey)},
+				},
+			}, nil
+		}
+
+		// Woke up with a decision.
+		decision := protocol.Decision(state.Value.Decision)
+		if decision == protocol.DecisionReject {
+			msg := "The user rejected this action."
+			return &durableharness.BeforeToolResult{Block: &msg}, nil
+		}
+		if decision == protocol.DecisionAlways {
+			c.mu.Lock()
+			if c.rec.Allowed == nil {
+				c.rec.Allowed = map[string]bool{}
+			}
+			c.rec.Allowed[key] = true
+			rec := cloneRecord(c.rec)
+			c.mu.Unlock()
+			_ = e.saveMeta(ctx, c, rec)
+		}
+	}
+
+	if err := ctx.Err(); err != nil {
+		msg := "The turn was stopped."
+		return &durableharness.BeforeToolResult{Block: &msg}, nil
+	}
+
+	if kind == protocol.ToolEdit || kind == protocol.ToolShell {
+		if err := e.beginMutation(ctx, c, call.ID, call.Name, argsJSON); err != nil {
+			if ctx.Err() != nil || e.ctx.Err() != nil {
+				msg := "The turn was stopped."
+				return &durableharness.BeforeToolResult{Block: &msg}, nil
+			}
+			c.mu.Lock()
+			c.rec.ChangesError = "Session changes are unavailable: " + err.Error()
+			rec := cloneRecord(c.rec)
+			c.mu.Unlock()
+			_ = e.saveMeta(ctx, c, rec)
+		}
+	}
+	return nil, nil
+}
+
+func (e *engine) afterTool(_ context.Context, call durableharness.ToolHookCall, _ durable.ToolExecutionResult, api durableharness.HookApi) (*durable.ToolExecutionResult, error) {
+	e.mu.Lock()
+	c := e.byConvID[api.ConversationId()]
+	e.mu.Unlock()
+	if c != nil {
+		e.finishMutation(c, call.ID)
+	}
+	return nil, nil
+}
+
+func (e *engine) updateApprovals(ctx context.Context, mutate func(st *approvalsState)) error {
+	_, err := e.rootConv.Commit(ctx, func(tx durable.Tx) (any, error) {
+		st := approvalsState{Pending: map[string]pendingApprovalRecord{}}
+		draft, err := durable.TxDoc[blobState](tx, approvalsDoc)
+		if err != nil {
+			return nil, err
+		}
+		if s, ok := draft.Get("json").(string); ok && s != "" && s != "{}" {
+			_ = json.Unmarshal([]byte(s), &st)
+		}
+		if st.Pending == nil {
+			st.Pending = map[string]pendingApprovalRecord{}
+		}
+		mutate(&st)
+		data, err := json.Marshal(st)
+		if err != nil {
+			return nil, err
+		}
+		return nil, draft.Set("json", string(data))
+	})
+	return err
+}
+
+func (e *engine) addPendingApproval(ctx context.Context, rec pendingApprovalRecord) (bool, error) {
+	added := false
+	err := e.updateApprovals(ctx, func(st *approvalsState) {
+		if _, exists := st.Pending[rec.Approval.ID]; !exists {
+			st.Pending[rec.Approval.ID] = rec
+			added = true
+		}
+	})
+	return added, err
+}
+
+func (e *engine) clearSessionApprovals(ctx context.Context, sid string) {
+	_ = e.updateApprovals(ctx, func(st *approvalsState) {
+		for id, rec := range st.Pending {
+			if rec.Session == sid {
+				delete(st.Pending, id)
+			}
+		}
+	})
 }
 
 func (r *Runtime) Reply(ctx context.Context, req protocol.ReplyRequest) error {
@@ -106,19 +222,25 @@ func (r *Runtime) Reply(ctx context.Context, req protocol.ReplyRequest) error {
 	default:
 		return errors.New("invalid approval decision")
 	}
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	w := e.approvals[req.Approval]
-	if w == nil || w.session != req.Session {
+
+	var target pendingApprovalRecord
+	found := false
+	if err := e.updateApprovals(ctx, func(st *approvalsState) {
+		if rec, ok := st.Pending[req.Approval]; ok && rec.Session == req.Session {
+			target = rec
+			found = true
+			delete(st.Pending, req.Approval)
+		}
+	}); err != nil {
+		return err
+	}
+	if !found {
 		return errors.New("this permission request is no longer pending")
 	}
-	select {
-	case w.done <- req.Decision:
-		delete(e.approvals, req.Approval)
-		return nil
-	default:
-		return errors.New("this permission request was already answered")
-	}
+	_, err = durableharness.Signal(ctx, e.harness, target.TaskID, approvalSignal, target.Key, approvalDecision{
+		Decision: string(req.Decision),
+	})
+	return err
 }
 
 func (r *Runtime) PendingApprovals(ctx context.Context) ([]protocol.PendingApproval, error) {
@@ -130,16 +252,36 @@ func (r *Runtime) PendingApprovals(ctx context.Context) ([]protocol.PendingAppro
 	if err = ctx.Err(); err != nil {
 		return nil, err
 	}
-	e.mu.Lock()
-	defer e.mu.Unlock()
+	st, ok, err := readBlob[approvalsState](ctx, e.harness, approvalsDoc)
+	if err != nil {
+		return nil, err
+	}
 	out := []protocol.PendingApproval{}
-	for _, w := range e.approvals {
-		ap := w.request
+	if !ok {
+		return out, nil
+	}
+	var stale []string
+	for id, rec := range st.Pending {
+		task, err := e.harness.GetTask(ctx, rec.TaskID)
+		if err == nil && (task == nil || task.State.Status == durable.TaskTerminal) {
+			stale = append(stale, id)
+			continue
+		}
+		ap := rec.Approval
 		ap.Resources = slices.Clone(ap.Resources)
 		ap.Save = slices.Clone(ap.Save)
-		out = append(out, protocol.PendingApproval{ShownIn: w.session, Approval: ap})
+		out = append(out, protocol.PendingApproval{ShownIn: rec.Session, Approval: ap})
 	}
-	slices.SortFunc(out, func(a, b protocol.PendingApproval) int { return strings.Compare(a.Approval.ID, b.Approval.ID) })
+	if len(stale) > 0 {
+		_ = e.updateApprovals(ctx, func(s *approvalsState) {
+			for _, id := range stale {
+				delete(s.Pending, id)
+			}
+		})
+	}
+	slices.SortFunc(out, func(a, b protocol.PendingApproval) int {
+		return strings.Compare(a.Approval.ID, b.Approval.ID)
+	})
 	return out, nil
 }
 
@@ -190,71 +332,4 @@ func (r *Runtime) AnswerInteraction(ctx context.Context, req protocol.Interactio
 	default:
 		return errors.New("this question was already answered")
 	}
-}
-
-func (e *engine) question(ctx context.Context, c *conversation, in protocol.Interaction) (protocol.InteractionAnswer, error) {
-	if err := ctx.Err(); err != nil {
-		return protocol.InteractionAnswer{}, err
-	}
-	c.mu.Lock()
-	sid := c.rec.Session.ID
-	in.Session = sid
-	c.pending++
-	c.mu.Unlock()
-	defer func() {
-		c.mu.Lock()
-		c.pending--
-		c.mu.Unlock()
-		e.spawn(func(context.Context) { e.trimIdle() })
-	}()
-	in.ID = e.nextID()
-	w := &interactionWait{session: sid, request: in, done: make(chan protocol.InteractionAnswer, 1)}
-	e.mu.Lock()
-	e.dialogs[in.ID] = w
-	e.mu.Unlock()
-	defer func() {
-		e.mu.Lock()
-		delete(e.dialogs, in.ID)
-		e.mu.Unlock()
-		settled := in
-		settled.Settled = true
-		e.emit(protocol.Event{Kind: protocol.EventInteractionRequested, Session: sid, Interaction: &settled})
-	}()
-	e.emit(protocol.Event{Kind: protocol.EventInteractionRequested, Session: sid, Interaction: &in})
-	select {
-	case answer := <-w.done:
-		if answer.Cancelled {
-			return answer, context.Canceled
-		}
-		return answer, nil
-	case <-ctx.Done():
-		return protocol.InteractionAnswer{}, ctx.Err()
-	case <-e.ctx.Done():
-		return protocol.InteractionAnswer{}, ErrNotConnected
-	}
-}
-
-func noopUI() extension.UIContext { return extension.NoopUIContext }
-
-type dialogUI struct {
-	extension.UIContext
-	engine       *engine
-	conversation *conversation
-}
-
-func (d *dialogUI) Confirm(ctx context.Context, title, message string, _ extension.ExtensionUIDialogOptions) (bool, error) {
-	a, e := d.engine.question(ctx, d.conversation, protocol.Interaction{Kind: protocol.InteractionConfirm, Title: title, Message: message})
-	return a.Confirmed, e
-}
-func (d *dialogUI) Select(ctx context.Context, title string, options []string, _ extension.ExtensionUIDialogOptions) (string, error) {
-	a, e := d.engine.question(ctx, d.conversation, protocol.Interaction{Kind: protocol.InteractionSelect, Title: title, Options: slices.Clone(options)})
-	return a.Value, e
-}
-func (d *dialogUI) Input(ctx context.Context, title, placeholder string, _ extension.ExtensionUIDialogOptions) (string, error) {
-	a, e := d.engine.question(ctx, d.conversation, protocol.Interaction{Kind: protocol.InteractionInput, Title: title, Placeholder: placeholder})
-	return a.Value, e
-}
-func (d *dialogUI) Editor(ctx context.Context, title, prefill string) (string, error) {
-	a, e := d.engine.question(ctx, d.conversation, protocol.Interaction{Kind: protocol.InteractionEditor, Title: title, Prefill: prefill})
-	return a.Value, e
 }

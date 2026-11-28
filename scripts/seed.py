@@ -10,9 +10,10 @@ change baselines (12 files of 64 KB per chat), image attachments (one
 chat), 100 KB tool outputs, and a 200 MB project of 5,000 files in the first
 folder.
 
-Writes project folders, Wada's settings database, and PiG transcripts with
-their Wada metadata. Run with WADA_DATA_DIR=ROOT/data. The embedded SDK
-reads these conversations without an agent executable or a model request.
+Writes project folders, Wada's settings database, and PiG durable SQLite
+conversations (pig/durable.sqlite). Run with WADA_DATA_DIR=ROOT/data. The
+embedded SDK reads these conversations without an agent executable or a model
+request.
 """
 
 import base64
@@ -21,6 +22,7 @@ import os
 import random
 import sqlite3
 import struct
+import subprocess
 import sys
 import time
 import uuid
@@ -32,12 +34,11 @@ args = [a for a in args if a != "--heavy"]
 if len(args) != 1:
     sys.exit("usage: seed.py [--heavy] ROOT")
 root = os.path.abspath(args[0])
+repo = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 projects = os.path.join(root, "projects")
 data = os.path.join(root, "data")
-pig = os.path.join(data, "pig")
-sessions = os.path.join(pig, "sessions")
-metadata = os.path.join(pig, "metadata")
-for d in (projects, sessions, metadata, data):
+pig_dir = os.path.join(data, "pig")
+for d in (projects, pig_dir, data):
     os.makedirs(d, exist_ok=True)
 
 rng = random.Random(7)
@@ -133,82 +134,82 @@ def entry_id():
     return uuid.uuid4().hex[:8]
 
 
-def iso(ms):
-    return time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(ms / 1000))
-
-
-def write_session(cwd, title, turns, updated_ms, image=None):
+def build_session(cwd, title, turns, updated_ms, image=None):
     sid = str(uuid.uuid4())
-    lines = [{"type": "session", "version": 3, "id": sid, "timestamp": iso(updated_ms - turns * 60000), "cwd": cwd}]
-    parent = None
-
-    def add(e):
-        nonlocal parent
-        e["id"] = entry_id()
-        e["parentId"] = parent
-        e.setdefault("timestamp", iso(updated_ms))
-        lines.append(e)
-        parent = e["id"]
-
-    add({"type": "model_change", "provider": "anthropic", "modelId": "claude-sonnet-5-5"})
-    add({"type": "session_info", "name": title})
+    messages = []
     tokens = 4000
     for t in range(turns):
+        ts = updated_ms - (turns - t) * 60000
         text = title if t == 0 else rng.choice(USER_LINES)
-        content = [{"type": "text", "text": text}]
+        user_msg = {"role": "user", "text": text, "timestampMs": ts}
         if t == 0 and image:
-            content.append({"type": "image", "data": b64(image), "mimeType": "image/png"})
-        add({"type": "message", "message": {"role": "user", "content": content}})
-        blocks = []
-        if rng.random() < 0.3:
-            blocks.append({"type": "thinking", "thinking": "Let me check the relevant files first."})
+            user_msg["imageMime"] = "image/png"
+            user_msg["imageData"] = b64(image)
+        messages.append(user_msg)
+
+        thinking = "Let me check the relevant files first." if rng.random() < 0.3 else ""
+        tool_calls = []
         tool_results = []
         for _ in range(rng.choice([0, 0, 1, 2, 3])):
             call = "call_" + entry_id()
             kind = rng.choice(["bash", "read", "edit", "grep"])
-            args = {"command": rng.choice(["go test ./...", "make check", "git status", "rg Sidebar internal/"])} \
+            call_args = {"command": rng.choice(["go test ./...", "make check", "git status", "rg Sidebar internal/"])} \
                 if kind == "bash" else {"path": rng.choice(["internal/plugins/tabs/strip.go", "main.go", "docs/design/shell-and-plugins.md"])}
-            blocks.append({"type": "toolCall", "id": call, "name": kind, "arguments": args})
+            tool_calls.append({"id": call, "name": kind, "arguments": call_args})
             out = "ok  \twada-desktop-go/internal/plugins/tabs\t0.41s\nPASS" if kind == "bash" else "(42 lines)"
             if heavy and kind == "read" and hrng.random() < .5:
                 out = code_text(100 << 10)
-            tool_results.append({"role": "toolResult", "toolCallId": call, "content": [{"type": "text", "text": out}],
-                                 "isError": False})
+            tool_results.append({
+                "role": "toolResult", "toolCallId": call, "toolName": kind,
+                "toolOutput": out, "isError": False, "timestampMs": ts,
+            })
+
         body = "\n\n".join(rng.sample(PARAGRAPHS, rng.randint(1, 3)))
-        blocks.append({"type": "text", "text": body})
         tokens += rng.randint(800, 6000)
-        usage = {"input": rng.randint(200, 2000), "output": rng.randint(200, 1500), "reasoning": 0,
-                 "cacheRead": tokens, "cacheWrite": rng.randint(0, 800),
-                 "cost": {"total": round(rng.uniform(0.002, 0.08), 4)}}
-        add({"type": "message", "message": {"role": "assistant", "content": blocks, "provider": "anthropic",
-                                            "model": "claude-sonnet-5-5", "usage": usage}})
-        for r in tool_results:
-            add({"type": "message", "message": r})
-    path = os.path.join(sessions, f"{sid}.jsonl")
-    with open(path, "w") as f:
-        for line in lines:
-            f.write(json.dumps(line) + "\n")
-    os.utime(path, (updated_ms / 1000, updated_ms / 1000))
-    attachments, baselines = {}, {}
+        messages.append({
+            "role": "assistant",
+            "text": body,
+            "thinking": thinking,
+            "toolCalls": tool_calls,
+            "provider": "anthropic",
+            "model": "claude-sonnet-5-5",
+            "input": rng.randint(200, 2000),
+            "output": rng.randint(200, 1500),
+            "cacheRead": tokens,
+            "cacheWrite": rng.randint(0, 800),
+            "cost": round(rng.uniform(0.002, 0.08), 4),
+            "timestampMs": ts,
+        })
+        messages.extend(tool_results)
+
+    attachments = {}
     if image:
-        attachments["0"] = {"Text": title, "Files": [{"Name": "screenshot.png", "MIME": "image/png", "Data": b64(image)}]}
+        attachments["0"] = {"text": title, "files": [{"name": "screenshot.png", "mime": "image/png", "data": b64(image)}]}
     if heavy:
+        baselines = {}
         for k in range(12):
             baselines[f"internal/pkg{k}/file{k}.go"] = {"Exists": True, "Data": b64(code_text(64 << 10).encode())}
-        baselines_dir = os.path.join(os.path.dirname(metadata), "baselines")
+        baselines_dir = os.path.join(pig_dir, "baselines")
         os.makedirs(baselines_dir, exist_ok=True)
         with open(os.path.join(baselines_dir, sid + ".json"), "w") as bf:
             json.dump(baselines, bf)
-    with open(os.path.join(metadata, sid + ".json"), "w") as f:
-        json.dump({"Session": {"ID": sid, "Title": title, "Directory": cwd,
-                   "Updated": updated_ms, "Model": {"Provider": "anthropic", "ID": "claude-sonnet-5-5"}},
-                   "Path": path, "HasMessages": True, "Mode": "ask", "Attachments": attachments}, f)
 
-    return sid
+    spec = {
+        "id": sid,
+        "title": title,
+        "directory": cwd,
+        "updatedMs": updated_ms,
+        "provider": "anthropic",
+        "model": "claude-sonnet-5-5",
+        "mode": "ask",
+        "attachments": attachments,
+        "messages": messages,
+    }
+    return sid, spec
 
 
 small_image = png(1600, 1000) if heavy else None
-folders, convs = [], []
+folders, convs, specs = [], [], []
 for i, (name, chats) in enumerate(FOLDERS):
     path = os.path.join(projects, name)
     os.makedirs(path, exist_ok=True)
@@ -219,8 +220,9 @@ for i, (name, chats) in enumerate(FOLDERS):
         updated = now_ms - (i * 7 + j) * 3600000 - rng.randint(0, 3000000)
         title = rng.choice(TOPICS) + ("" if j < len(TOPICS) else f" ({j})")
         image = small_image if heavy and len(convs) % 4 == 3 else None
-        sid = write_session(path, title, turns, updated, image)
-        convs.append((sid, path, title, updated - turns * 60000, updated))
+        sid, spec = build_session(path, title, turns, updated, image)
+        convs.append((sid, path, title, updated - turns * 60000, updated, len(spec["messages"])))
+        specs.append(spec)
 
 if heavy:
     # A large project in the first folder: 5,000 files of about 40 KB.
@@ -233,25 +235,25 @@ if heavy:
             with open(os.path.join(sub, f"file{k:03}.go"), "w") as f:
                 f.write(f"// pkg{d:02}/file{k:03}\n" + corpus[at:at + (40 << 10)])
     # The longest chat starts with a full-size Retina screenshot.
-    sid = max(convs, key=lambda c: os.path.getsize(os.path.join(sessions, c[0] + ".jsonl")))[0]
+    longest_spec = max(specs, key=lambda s: len(s["messages"]))
     shot = png(5120, 2880)
-    path = os.path.join(sessions, sid + ".jsonl")
-    with open(path) as f:
-        lines = [json.loads(line) for line in f]
-    first = next(e for e in lines if e["type"] == "message" and e["message"]["role"] == "user")
-    first["message"]["content"].append({"type": "image", "data": b64(shot), "mimeType": "image/png"})
-    stat = os.stat(path)
-    with open(path, "w") as f:
-        for line in lines:
-            f.write(json.dumps(line) + "\n")
-    os.utime(path, (stat.st_atime, stat.st_mtime))
-    meta = os.path.join(metadata, sid + ".json")
-    with open(meta) as f:
-        record = json.load(f)
-    record["Attachments"]["0"] = {"Text": first["message"]["content"][0]["text"],
-                                  "Files": [{"Name": "screenshot.png", "MIME": "image/png", "Data": b64(shot)}]}
-    with open(meta, "w") as f:
-        json.dump(record, f)
+    first = next(m for m in longest_spec["messages"] if m["role"] == "user")
+    first["imageMime"] = "image/png"
+    first["imageData"] = b64(shot)
+    longest_spec["attachments"]["0"] = {
+        "text": first["text"],
+        "files": [{"name": "screenshot.png", "mime": "image/png", "data": b64(shot)}],
+    }
+
+# Populate pig/durable.sqlite through the real PiG/durable runtime schema.
+env = dict(os.environ, GOWORK="off")
+subprocess.run(
+    ["go", "run", "./scripts/seed_pig", pig_dir],
+    cwd=repo,
+    env=env,
+    input=json.dumps(specs).encode(),
+    check=True,
+)
 
 # wadad adds a project for each chat's folder the first time it lists them.
 
@@ -273,6 +275,6 @@ st.executemany("INSERT INTO settings VALUES (?, ?, ?)", [
 ])
 st.commit()
 
-longest = max(convs, key=lambda c: os.path.getsize(os.path.join(sessions, c[0] + ".jsonl")))
+longest = max(convs, key=lambda c: c[5])
 print(f"{len(folders)} folders, {len(convs)} chats, {len(open_tabs)} open tabs; longest chat: {longest[2]!r}")
 print(f"WADA_DATA_DIR={data}")

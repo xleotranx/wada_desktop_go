@@ -119,7 +119,7 @@ Production settings and app records live under
 - `daemon-keypair.json`, `remote-token`, `password.hash`, `hosts.json`: E2EE relay identity keys, optional remote password hash, and saved remote host profiles.
 - `worktrees/`: the default location for new Git worktrees. Use `wadad --worktree-dir /absolute/path` or set `WADA_WORKTREE_DIR` in the daemon's environment to place new worktrees elsewhere on the host. Restored workspaces use their recorded locations.
 - `terminal-worker/`: detached PTY worker IPC descriptors.
-- `pig/sessions/`: conversation transcripts; `pig/metadata/`: app session metadata;
+- `pig/durable.sqlite`: durable conversation transcripts, metadata, and approval/task state;
   `pig/baselines/`: lazy on-disk session diff baselines; `pig/agent/`: provider credentials and configuration.
 
 New worktree branches use the `wada/` prefix by default. Set `wadad --branch-prefix`

@@ -34,7 +34,7 @@ type ChiefContext struct {
 	FullAccess bool
 }
 
-// Runtime owns a headless PiG engine and its lifecycle.
+// Runtime owns a headless PiG durable engine and its lifecycle.
 type Runtime struct {
 	origin string
 	cancel context.CancelFunc
@@ -43,7 +43,7 @@ type Runtime struct {
 	engine *engine
 }
 
-// New initializes a headless PiG runtime rooted at opts.Root.
+// New initializes a headless PiG durable runtime rooted at opts.Root.
 func New(ctx context.Context, opts Options) (*Runtime, error) {
 	absRoot, err := filepath.Abs(opts.Root)
 	if err != nil {
@@ -61,13 +61,12 @@ func New(ctx context.Context, opts Options) (*Runtime, error) {
 		go fn(rctx)
 		return true
 	}
-	e, err := newEngine(rctx, absRoot, spawn)
+	instructions := "You are Wada, a focused software engineering assistant and Chief Agent. Read the codebase before editing, make minimal verified changes, and use the selected workspace folder. For multi-part or parallel engineering tasks, you can also create workspaces in isolated Git worktrees and spawn/supervise worker agents in them (embedded PiG, Claude Code, Codex, or ACP harnesses) via your orchestration tools."
+	e, err := newEngine(rctx, absRoot, instructions, opts.ChiefTools, spawn)
 	if err != nil {
 		cancel()
 		return nil, err
 	}
-	e.instructions = "You are Wada, a focused software engineering assistant and Chief Agent. Read the codebase before editing, make minimal verified changes, and use the selected workspace folder. For multi-part or parallel engineering tasks, you can also create workspaces in isolated Git worktrees and spawn/supervise external CLI worker agents in them (such as Claude Code, Codex, or ACP harnesses) via your orchestration tools."
-	e.chiefTools = opts.ChiefTools
 	e.modelsChanged = func() {
 		e.emit(protocol.Event{Kind: protocol.EventModelsChanged})
 	}
@@ -122,5 +121,5 @@ func (r *Runtime) acquire() (*engine, func(), error) {
 		return nil, func() {}, ErrNotConnected
 	}
 	e.active.Add(1)
-	return e, func() { e.trimIdle(); e.active.Done() }, nil
+	return e, func() { e.active.Done() }, nil
 }

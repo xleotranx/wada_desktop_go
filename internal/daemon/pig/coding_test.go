@@ -9,7 +9,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -36,18 +35,21 @@ func TestCodingIdentityAndBuiltinToolsEnabled(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	prompt := c.session.SystemPrompt()
-	if !strings.Contains(prompt, "Wada") || !strings.Contains(prompt, "software engineering") {
-		t.Fatalf("unexpected coding system prompt: %q", prompt)
+	agent, err := c.conv.Agent(t.Context())
+	if err != nil {
+		t.Fatal(err)
 	}
-	names := c.session.ActiveToolNames()
+	var names []string
+	for _, tool := range agent.Tools {
+		names = append(names, tool.Name)
+	}
 	for _, name := range []string{"read", "bash", "edit", "write"} {
 		if !slices.Contains(names, name) {
 			t.Fatalf("missing built-in coding tool %s: %v", name, names)
 		}
 	}
-	if result := e.toolHook(c)(t.Context(), "read", "read", json.RawMessage(`{"path":"main.go"}`)); result.Block {
-		t.Fatalf("read was blocked in ask mode: %s", result.Reason)
+	if got := permissionFor(modeAsk, nil, toolKind("read")); got != permit {
+		t.Fatalf("read permission in ask mode = %v, want permit", got)
 	}
 	if got := permissionFor(modeAsk, nil, toolKind("bash")); got != ask {
 		t.Fatalf("bash permission in ask mode = %v, want ask", got)

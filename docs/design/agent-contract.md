@@ -108,31 +108,29 @@ New conversations without a folder use `<DataDir>/workspaces/inbox`; existing
 conversation directories remain as recorded. The daemon's PiG storage root is `<DataDir>/pig`:
 
 - `agent/`: SDK configuration and provider credentials, including `auth.json`;
-- `sessions/`: SDK-owned JSONL transcripts;
-- `metadata/`: atomic Wada records containing session identity, title, folder,
-  access mode, parent and child policy, and attachment display metadata;
+- `durable.sqlite`: PiG's durable store — each conversation's messages, tasks, live
+  run state and pending approvals, Wada's root index of conversation IDs, and a
+  per-conversation metadata document with session identity, title, folder, access
+  mode, parent and child policy, allowed tools and attachment display metadata;
 - `baselines/`: lazy on-disk original file contents used by session diffs.
 
 The origin is `pig <absolute storage root>`. Session IDs are meaningful only within
 that origin. Each daemon keeps its own projects and workspaces; the app's copy of them starts over when the origin changes. The plugin reads
 only its own session records; it does not import another backend's history.
 
-An open conversation owns a directory-specific Services container, Runtime and
-Session. The model/auth runtime is shared. The backend keeps the eight most
-recently used idle SDK owners; older owners release their session, runtime,
-services and subscription together. Service calls, running turns and pending
-extension dialogs protect their owner from eviction and can exceed that idle
-budget. A turn stays protected through metadata persistence and terminal event
-publication. Teardown runs outside the metadata and cache locks. A suspended
-extension dialog triggers idle reclamation on a separate worker when it ends,
-so SDK teardown can join the callback without blocking that same callback.
+The engine runs one durable harness over the shared model/auth runtime and loads
+every conversation the root index lists when it starts. Each conversation is an
+durable conversation document plus its Wada metadata document; a turn's busy state
+is that document's live state, not a field in memory, so a message sent to a
+running conversation is a follow-up or steer submission and an abort is the
+conversation's own abort. Approvals are recorded in the durable store as pending
+requests with a decision signal, so they survive a daemon restart and are dropped
+for conversations whose task is no longer running.
 
-Reopening reads the SDK transcript and restores Wada's identity, model, thinking
-level, access mode and attachment metadata. Extension bindings start afresh for
-the new SDK owner. Session logs can be deferred until the first message; `wadad`
-persists identity immediately and supplies it when reopening an empty
-conversation. Closing the desktop window leaves active `wadad` runs intact so
-re-attaching catches up the timeline. **Restart Daemon** restarts an attached
+Reopening reads the durable documents and restores Wada's identity, model,
+thinking level, access mode and attachment metadata. Closing the desktop window
+leaves active `wadad` runs intact so re-attaching catches up the timeline.
+**Restart Daemon** restarts an attached
 desktop-managed daemon and creates a new connection generation; generations increase
 across plugin activations. Old services return `ErrNotConnected`.
 
@@ -146,22 +144,25 @@ bounded backpressure: at most 64 events or 256 KiB per batch, collected for at m
 ## Sending and completion
 
 `Send` reports admission through `SendAccepted`, `SendQueued` or `SendHandled`;
-execution is observed through events. PiG's prompt preflight callback supplies the
-disposition. A turn owns its lifetime independently of navigation. Different
+execution is observed through events. The backend reads the conversation's durable
+live state to tell a free conversation from a running one, then submits the prompt
+with a busy policy that rejects a race it lost. A turn owns its lifetime independently of navigation. Different
 sessions can run independently.
 
 A message sent while a session's turn runs goes as its `Deliver` says; without
 one the backend refuses it with `ErrNotSent`. `DeliverSteer` hands it to PiG's
-`Steer`, before the turn's next model call; `DeliverQueue` to `FollowUp`, as the
-next turn once this one ends; both take text only and report `SendQueued`.
-`DeliverInterrupt` aborts the running turn, waits up to 15 seconds for it to
-end, then sends as a turn of its own. External harness workers can't be steered:
-a steer or a queue to a running worker is refused, an interrupt aborts its turn
-first, and a plain send goes to the harness as it is.
+durable steer submission, before the turn's next model call; `DeliverQueue` as a
+follow-up, the next turn once this one ends; both take text only and report
+`SendQueued`. `DeliverInterrupt` aborts the running turn, drops its pending
+approvals, waits up to 15 seconds for it to end, then sends as a turn of its own.
+External harness workers can't be steered: a steer or a queue to a running worker
+is refused, an interrupt aborts its turn first, and a plain send goes to the
+harness as it is.
 
-The first send binds extension UI and dispatches `session_start` outside the
-metadata lock. Later prompts reuse successful bindings for that SDK session;
-the SDK preserves the bindings and handles startup notifications on reload.
+Chief's tools are one durable extension (`wada.chief`) installed on the engine's
+root conversation, whose tool bodies resolve the calling conversation's
+`ChiefContext` from the tool call's conversation ID. A child conversation is created
+without it.
 
 Mutations are never automatically retried. SDK automatic turn retry is disabled.
 A failed mutation has an unknown outcome unless `Send` returns `ErrNotSent`, which
@@ -185,16 +186,19 @@ The composer uses the existing remembered mode selection. **Ask before changes**
 is the default: reads and searches run automatically;
 file edits, shell commands and web requests ask first. **Work independently** skips
 individual approvals for those operations while retaining session and policy boundaries.
-Pre-tool hooks wait for a matching session/request reply; stale, duplicate and invalid replies fail. Always
-grants apply only to that conversation and exact action. Stopping cancels waiters.
+Pre-tool hooks write a pending approval to the durable store and sleep on its
+decision signal; a reply records the decision and signals the task, and stale,
+duplicate and invalid replies fail. Always
+grants apply only to that conversation and exact action. Stopping drops the
+conversation's pending approvals, so waiting hooks never resume.
 
 A child gets a separate history and persisted parent/policy metadata. Deny wins
 over Allow; unlisted tool kinds ask. Its fixed policy takes precedence over ordinary
 chat modes. Children are excluded from backend top-level lists. Side chats live in
 a drawer beside their parent conversation, are not emitted on `chat.Started`, and do
 not appear in tabs or All chats.
-General SDK UI questions use the existing interaction contract,
-preserving empty answers, selections, confirmations and explicit cancellation.
+The interaction contract remains for SDK UI questions, but the durable engine binds
+no extension UI, so no conversation currently asks one.
 
 ## Projects and workspaces
 

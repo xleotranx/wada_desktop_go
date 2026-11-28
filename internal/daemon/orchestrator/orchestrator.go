@@ -151,7 +151,9 @@ func (o *Orchestrator) Close() error {
 	o.mu.Unlock()
 
 	for _, w := range workers {
-		_ = w.sess.Close()
+		if w.sess != nil {
+			_ = w.sess.Close()
+		}
 		o.notifyWaiters(w.id())
 	}
 
@@ -200,8 +202,69 @@ func (o *Orchestrator) pumpPiG(ch <-chan protocol.Event) {
 			if !ok {
 				return
 			}
+			o.handlePiGWorkerEvent(ev)
 			o.emit(ev)
 		}
+	}
+}
+
+func (o *Orchestrator) handlePiGWorkerEvent(ev protocol.Event) {
+	if ev.Session == "" {
+		return
+	}
+	w := o.getWorker(ev.Session)
+	if w == nil || w.sess != nil {
+		return
+	}
+	var (
+		workerUpdate *protocol.WorkerInfo
+		settled      bool
+	)
+	w.mu.Lock()
+	w.info.Updated = time.Now().UnixMilli()
+	switch ev.Kind {
+	case protocol.EventTurnStarted:
+		w.info.Status = protocol.WorkerRunning
+		w.info.LastError = ""
+		w.turnOpen = true
+		cp := w.info
+		workerUpdate = &cp
+	case protocol.EventApprovalRequested:
+		w.info.Status = protocol.WorkerWaitingApproval
+		cp := w.info
+		workerUpdate = &cp
+	case protocol.EventTurnSucceeded:
+		w.info.Status = protocol.WorkerCompleted
+		w.turnOpen = false
+		settled = true
+		cp := w.info
+		workerUpdate = &cp
+	case protocol.EventTurnInterrupted:
+		w.info.Status = protocol.WorkerStopped
+		w.turnOpen = false
+		settled = true
+		cp := w.info
+		workerUpdate = &cp
+	case protocol.EventTurnFailed:
+		w.info.Status = protocol.WorkerFailed
+		w.info.LastError = ev.Error
+		w.turnOpen = false
+		settled = true
+		cp := w.info
+		workerUpdate = &cp
+	case protocol.EventTextStarted, protocol.EventTextDelta, protocol.EventTextEnded,
+		protocol.EventToolStarted, protocol.EventToolCalled, protocol.EventToolFinished,
+		protocol.EventInteractionRequested, protocol.EventModelChanged, protocol.EventSessionRenamed,
+		protocol.EventSessionDeleted, protocol.EventModelsChanged, protocol.EventProviderAuth,
+		protocol.EventWorkerUpdated, protocol.EventTerminalUpdated, protocol.EventWorkspaceUpdated,
+		protocol.EventScheduleUpdated:
+	}
+	w.mu.Unlock()
+	if workerUpdate != nil {
+		o.emitWorker(*workerUpdate)
+	}
+	if settled {
+		o.notifyWaiters(ev.Session)
 	}
 }
 
@@ -458,10 +521,6 @@ type spawnWorkerArgs struct {
 }
 
 func (o *Orchestrator) spawnWorker(ctx context.Context, args spawnWorkerArgs) (protocol.WorkerInfo, error) {
-	prov, ok := o.registry.Get(args.Provider)
-	if !ok {
-		return protocol.WorkerInfo{}, fmt.Errorf("unknown harness provider %q", args.Provider)
-	}
 	dir := args.Directory
 	if dir == "" {
 		dir = args.WorktreePath
@@ -472,6 +531,52 @@ func (o *Orchestrator) spawnWorker(ctx context.Context, args spawnWorkerArgs) (p
 	mode := args.Mode
 	if mode == "" {
 		mode = "ask"
+	}
+	if args.Provider == "pig" {
+		name := strings.TrimSpace(args.Name)
+		if name == "" {
+			name = "PiG"
+		}
+		sess, err := o.pig.Spawn(ctx, protocol.SpawnRequest{
+			Parent:    args.ParentSession,
+			Name:      name,
+			Directory: dir,
+			Mode:      mode,
+		})
+		if err != nil {
+			return protocol.WorkerInfo{}, err
+		}
+		info := protocol.WorkerInfo{
+			ID:            sess.ID,
+			ParentSession: args.ParentSession,
+			Provider:      "pig",
+			Name:          name,
+			Directory:     dir,
+			Branch:        args.Branch,
+			WorktreePath:  args.WorktreePath,
+			Mode:          mode,
+			Status:        protocol.WorkerIdle,
+			Updated:       time.Now().UnixMilli(),
+		}
+		w := &managedWorker{info: info, profile: args.Profile}
+		o.mu.Lock()
+		if o.closed {
+			o.mu.Unlock()
+			_ = o.pig.Delete(ctx, sess.ID)
+			return protocol.WorkerInfo{}, errors.New("orchestrator is shutting down")
+		}
+		o.workers[sess.ID] = w
+		if args.Profile != nil {
+			o.firstPrompts[sess.ID] = *args.Profile
+		}
+		o.mu.Unlock()
+		o.emitWorker(info)
+		return info, nil
+	}
+
+	prov, ok := o.registry.Get(args.Provider)
+	if !ok {
+		return protocol.WorkerInfo{}, fmt.Errorf("unknown harness provider %q", args.Provider)
 	}
 	name := strings.TrimSpace(args.Name)
 	if name == "" {
@@ -739,7 +844,7 @@ func (o *Orchestrator) Create(ctx context.Context, req protocol.CreateSessionReq
 }
 
 func (o *Orchestrator) Messages(ctx context.Context, id string) ([]protocol.Message, error) {
-	if w := o.getWorker(id); w != nil {
+	if w := o.getWorker(id); w != nil && w.sess != nil {
 		w.mu.Lock()
 		defer w.mu.Unlock()
 		return slices.Clone(w.msgs), nil
@@ -748,7 +853,7 @@ func (o *Orchestrator) Messages(ctx context.Context, id string) ([]protocol.Mess
 }
 
 func (o *Orchestrator) Send(ctx context.Context, req protocol.SendRequest) (protocol.SendDisposition, error) {
-	if w := o.getWorker(req.Session); w != nil {
+	if w := o.getWorker(req.Session); w != nil && w.sess != nil {
 		if err := harnessCanTake(req); err != nil {
 			return "", fmt.Errorf("%w: %s %w", pig.ErrNotSent, w.snapshot().Provider, err)
 		}
@@ -795,6 +900,15 @@ func (o *Orchestrator) Send(ctx context.Context, req protocol.SendRequest) (prot
 			o.emitWorker(*restored)
 		}
 		return "", fmt.Errorf("%w: %w", pig.ErrNotSent, err)
+	}
+	if w := o.getWorker(req.Session); w != nil && w.sess == nil {
+		w.mu.Lock()
+		w.info.Status = protocol.WorkerRunning
+		w.info.LastError = ""
+		w.info.Updated = time.Now().UnixMilli()
+		running := w.info
+		w.mu.Unlock()
+		o.emitWorker(running)
 	}
 	o.mu.Lock()
 	prof, first := o.firstPrompts[req.Session]
@@ -877,14 +991,14 @@ func (o *Orchestrator) emitWorker(info protocol.WorkerInfo) {
 }
 
 func (o *Orchestrator) Abort(ctx context.Context, id string) error {
-	if w := o.getWorker(id); w != nil {
+	if w := o.getWorker(id); w != nil && w.sess != nil {
 		return w.sess.Abort(ctx)
 	}
 	return o.pig.Abort(ctx, id)
 }
 
 func (o *Orchestrator) Reply(ctx context.Context, req protocol.ReplyRequest) error {
-	if w := o.getWorker(req.Session); w != nil {
+	if w := o.getWorker(req.Session); w != nil && w.sess != nil {
 		if err := w.sess.Reply(ctx, req.Approval, req.Decision); err != nil {
 			return err
 		}
@@ -949,7 +1063,12 @@ func (o *Orchestrator) Delete(ctx context.Context, id string) error {
 // through its MCP tools.
 func (o *Orchestrator) removeWorker(w *managedWorker) {
 	id := w.id()
-	_ = w.sess.Close()
+	if w.sess != nil {
+		_ = w.sess.Close()
+	} else {
+		_ = o.pig.Abort(context.Background(), id)
+		_ = o.pig.Delete(context.Background(), id)
+	}
 	if w.mcpToken != "" {
 		o.mcp.Revoke(w.mcpToken)
 	}

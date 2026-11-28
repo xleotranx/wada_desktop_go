@@ -142,8 +142,8 @@ func (o *Orchestrator) ChiefTools(getCtx func() pig.ChiefContext) []pig.Tool {
 		},
 		{
 			Name:        "spawn_agent",
-			Label:       "Spawn external CLI worker",
-			Description: "Spawn a worker session backed by an external harness (e.g. claude, codex, opencode, gemini) in this conversation's folder, a folder inside it, or a workspace of its project (workspace_id, from create_workspace). A profile (from list_profiles) gives the harness, mode and the instructions the worker's first prompt begins with; provider and mode override it. Mode \"full\" runs without approvals and applies only when this conversation itself works without approvals.",
+			Label:       "Spawn worker agent",
+			Description: "Spawn a worker session backed by embedded PiG (\"pig\") or an external harness (e.g. claude, codex, opencode, gemini) in this conversation's folder, a folder inside it, or a workspace of its project (workspace_id, from create_workspace). A profile (from list_profiles) gives the harness, mode and the instructions the worker's first prompt begins with; provider and mode override it. Mode \"full\" runs without approvals and applies only when this conversation itself works without approvals.",
 			Parameters: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -176,11 +176,8 @@ func (o *Orchestrator) ChiefTools(getCtx func() pig.ChiefContext) []pig.Tool {
 					if err != nil {
 						return nil, err
 					}
-					if p.Provider == "" || p.Provider == "pig" {
-						return nil, fmt.Errorf("profile %q runs the embedded agent, not an external harness", p.Name)
-					}
 					prof = &p
-					in.Provider = cmp.Or(in.Provider, p.Provider)
+					in.Provider = cmp.Or(in.Provider, p.Provider, "pig")
 					in.Mode = cmp.Or(in.Mode, p.Mode)
 				}
 				if in.Provider == "" {
@@ -281,6 +278,72 @@ func (o *Orchestrator) ChiefTools(getCtx func() pig.ChiefContext) []pig.Tool {
 					results = append(results, info)
 				}
 				return results, nil
+			},
+		},
+		{
+			Name:        "list_agents",
+			Label:       "List worker agents",
+			Description: "List worker agents spawned under this conversation, with their statuses, providers, directories and branches.",
+			Parameters:  map[string]any{"type": "object", "properties": map[string]any{}, "additionalProperties": false},
+			Execute: func(ctx context.Context, _ json.RawMessage) (any, error) {
+				return o.Workers(ctx, getCtx().SessionID)
+			},
+		},
+		{
+			Name:        "read_agent_output",
+			Label:       "Read worker output",
+			Description: "Read a spawned worker agent's messages and latest assistant output (useful for research, review, and advisor workers).",
+			Parameters: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"worker_id": map[string]any{"type": "string"},
+					"limit":     map[string]any{"type": "integer", "description": "Maximum number of recent messages to return (default 10)"},
+				},
+				"required":             []string{"worker_id"},
+				"additionalProperties": false,
+			},
+			Execute: func(ctx context.Context, params json.RawMessage) (any, error) {
+				var in struct {
+					WorkerID string `json:"worker_id"`
+					Limit    int    `json:"limit"`
+				}
+				if err := json.Unmarshal(params, &in); err != nil {
+					return nil, err
+				}
+				parentID := getCtx().SessionID
+				w := o.getWorker(in.WorkerID)
+				if w == nil || w.snapshot().ParentSession != parentID {
+					return nil, fmt.Errorf("worker %q not found under this session", in.WorkerID)
+				}
+				msgs, err := o.Messages(ctx, in.WorkerID)
+				if err != nil {
+					return nil, err
+				}
+				limit := in.Limit
+				if limit <= 0 {
+					limit = 10
+				}
+				if len(msgs) > limit {
+					msgs = msgs[len(msgs)-limit:]
+				}
+				latestText := ""
+				for i := len(msgs) - 1; i >= 0; i-- {
+					if msgs[i].Role == protocol.RoleAssistant {
+						var b strings.Builder
+						for _, p := range msgs[i].Parts {
+							if p.Kind == protocol.PartText {
+								b.WriteString(p.Text)
+							}
+						}
+						latestText = strings.TrimSpace(b.String())
+						break
+					}
+				}
+				return map[string]any{
+					"worker":   w.snapshot(),
+					"output":   latestText,
+					"messages": msgs,
+				}, nil
 			},
 		},
 		{

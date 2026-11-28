@@ -3,9 +3,10 @@ package pig
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 
-	pa "github.com/MichaelKinsy/PiG/agent"
 	"github.com/MichaelKinsy/PiG/ai"
+	"github.com/MichaelKinsy/PiG/durable"
 )
 
 // Tool is a tool the runtime offers a top-level conversation's model, declared
@@ -20,26 +21,54 @@ type Tool struct {
 	Execute    func(ctx context.Context, params json.RawMessage) (any, error)
 }
 
-// agentTool adapts a Tool to PiG. Calls may run in parallel.
-type agentTool struct{ t Tool }
-
-func (a agentTool) Name() string                      { return a.t.Name }
-func (a agentTool) Label() string                     { return a.t.Label }
-func (agentTool) ExecutionMode() pa.ToolExecutionMode { return pa.ToolModeParallel }
-func (a agentTool) Schema() ai.ToolSchema {
-	return ai.ToolSchema{Name: a.t.Name, Description: a.t.Description, Parameters: a.t.Parameters}
-}
-
-func (a agentTool) Execute(ctx context.Context, _ string, params json.RawMessage, _ pa.ToolUpdateCallback) (pa.AgentToolResult, error) {
-	res, err := a.t.Execute(ctx, params)
-	if err != nil {
-		return pa.AgentToolResult{}, err
+// chiefExtension adapts Wada's ChiefTools into a durable.Extension whose tools
+// resolve the calling conversation's ChiefContext dynamically via api.ConversationId().
+func (e *engine) chiefExtension() *durable.Extension {
+	if e.chiefTools == nil {
+		return nil
 	}
-	data, err := json.MarshalIndent(res, "", "  ")
-	if err != nil {
-		return pa.AgentToolResult{}, err
+	sample := e.chiefTools(func() ChiefContext { return ChiefContext{} })
+	if len(sample) == 0 {
+		return nil
 	}
-	return pa.AgentToolResult{
-		Content: []ai.ToolResultMessageContent{ai.TextContent{Text: string(data)}},
-	}, nil
+	regs := make([]*durable.ToolRegistration, 0, len(sample))
+	for _, spec := range sample {
+		toolName := spec.Name
+		regs = append(regs, &durable.ToolRegistration{
+			Name:        spec.Name,
+			Description: spec.Description,
+			Parameters:  spec.Parameters,
+			Execute: func(ctx context.Context, args any, api durable.ToolExecutionApi) (durable.ToolExecutionResult, error) {
+				raw, err := json.Marshal(args)
+				if err != nil {
+					return durable.ToolExecutionResult{}, err
+				}
+				if len(raw) == 0 || string(raw) == "null" {
+					raw = json.RawMessage("{}")
+				}
+				convID := api.ConversationId()
+				tools := e.chiefTools(func() ChiefContext { return e.chiefContextFor(convID) })
+				for _, t := range tools {
+					if t.Name == toolName {
+						res, err := t.Execute(ctx, raw)
+						if err != nil {
+							return durable.ToolExecutionResult{}, err
+						}
+						data, err := json.MarshalIndent(res, "", "  ")
+						if err != nil {
+							return durable.ToolExecutionResult{}, err
+						}
+						return durable.ToolExecutionResult{
+							Output: []ai.ToolResultMessageContent{ai.TextContent{Text: string(data)}},
+						}, nil
+					}
+				}
+				return durable.ToolExecutionResult{}, fmt.Errorf("chief tool %q is not available", toolName)
+			},
+		})
+	}
+	return &durable.Extension{
+		Name:  "wada.chief",
+		Tools: regs,
+	}
 }

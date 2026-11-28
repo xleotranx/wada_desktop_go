@@ -167,7 +167,6 @@ func (e *engine) finishMutation(c *conversation, id string) {
 		defer capture.lock.Unlock()
 	}
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	root := capture.root
 	if root == "" {
 		root = c.rec.Session.Directory
@@ -175,16 +174,19 @@ func (e *engine) finishMutation(c *conversation, id string) {
 	base, err := directory(c.rec.Session.Directory)
 	if err != nil {
 		c.rec.ChangesError = "Session changes are unavailable: invalid conversation root"
+		c.mu.Unlock()
 		return
 	}
 	root, err = directory(root)
 	if err != nil {
 		c.rec.ChangesError = "Session changes are unavailable: invalid capture root"
+		c.mu.Unlock()
 		return
 	}
 	prefix, err := filepath.Rel(base, root)
 	if err != nil || !filepath.IsLocal(prefix) {
 		c.rec.ChangesError = "Session changes are unavailable: invalid project root"
+		c.mu.Unlock()
 		return
 	}
 	paths := map[string]bool{}
@@ -235,8 +237,12 @@ func (e *engine) finishMutation(c *conversation, id string) {
 			}
 		}
 	}
-	if err := e.saveLocked(c); err != nil {
+	rec := cloneRecord(c.rec)
+	c.mu.Unlock()
+	if err := e.saveMeta(e.ctx, c, rec); err != nil {
+		c.mu.Lock()
 		c.rec.ChangesError = "Session changes could not be saved"
+		c.mu.Unlock()
 	}
 }
 

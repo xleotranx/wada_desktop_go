@@ -124,9 +124,9 @@ schema migrations; schema 6). Future unsupported
 schemas are refused. Runtime, pairing, and isolation state under the data directory
 also includes `wadad.pid`, `wadad.lock`, `local-credential`, `wadad.log`,
 `daemon-keypair.json`, `remote-token`, `password.hash`, `hosts.json`, `worktrees/`,
-and `terminal-worker/`. Conversations' messages belong to PiG's JSONL transcripts in
-`pig/sessions/`; Wada's session metadata is in `pig/metadata/`, lazy session diff
-baselines in `pig/baselines/`, and provider credentials and configuration in `pig/agent/`.
+and `terminal-worker/`. Conversations' transcripts, metadata, and durable approval/task state live in
+`pig/durable.sqlite` (via `PiG/durable`); lazy session diff baselines live in
+`pig/baselines/`, and provider credentials and configuration in `pig/agent/`.
 The user's agent profiles are in `agents.json`.
 
 Window frame restoration uses `StateKey: "main"`. F12 / Alt+Cmd+I opens the

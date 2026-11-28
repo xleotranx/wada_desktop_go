@@ -389,8 +389,15 @@ func (s *screen) handleCSI(params string, cmd rune) {
 			s.grid[0] = blankRow(s.cols)
 		}
 	case 's':
+		if privateParams(params) {
+			return
+		}
 		s.savedCX, s.savedCY = s.cx, s.cy
 	case 'u':
+		// CSI > u, CSI < u and CSI ? u are the kitty keyboard protocol's.
+		if privateParams(params) {
+			return
+		}
 		s.cx, s.cy = clampInt(s.savedCX, 0, s.cols-1), clampInt(s.savedCY, 0, s.rows-1)
 	case 'm':
 		s.handleSGR(params)
@@ -684,6 +691,12 @@ func (s *screen) Lines() []string {
 
 func (s *screen) PlainText() string {
 	return strings.Join(s.Lines(), "\n")
+}
+
+// privateParams reports a CSI sequence whose parameters start with a private
+// marker, which changes what its final byte means.
+func privateParams(params string) bool {
+	return params != "" && strings.ContainsRune("?<=>", rune(params[0]))
 }
 
 func csiParam(params string, idx, def int) int {

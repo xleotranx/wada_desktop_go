@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"slices"
 	"sort"
 	"strings"
@@ -1066,8 +1067,11 @@ func (o *Orchestrator) removeWorker(w *managedWorker) {
 	if w.sess != nil {
 		_ = w.sess.Close()
 	} else {
-		_ = o.pig.Abort(context.Background(), id)
-		_ = o.pig.Delete(context.Background(), id)
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		if err := o.pig.AbortAndDelete(ctx, id); err != nil {
+			log.Printf("orchestrator: delete PiG worker %s: %v", id, err)
+		}
+		cancel()
 	}
 	if w.mcpToken != "" {
 		o.mcp.Revoke(w.mcpToken)

@@ -44,6 +44,11 @@ type Service struct {
 	emit func(protocol.Event)
 	now  func() time.Time
 
+	// saveMu makes each change, from checking the schedule to storing it,
+	// one at a time, so a run's result never brings back a deleted schedule
+	// or overwrites an update. It is taken before mu.
+	saveMu sync.Mutex
+
 	mu      sync.Mutex
 	list    map[string]*protocol.Schedule
 	running map[string]bool // runs in flight, by schedule
@@ -150,6 +155,8 @@ func (s *Service) Update(ctx context.Context, id string, spec protocol.ScheduleS
 	if err != nil {
 		return protocol.Schedule{}, err
 	}
+	s.saveMu.Lock()
+	defer s.saveMu.Unlock()
 	s.mu.Lock()
 	cur, ok := s.list[id]
 	if !ok {
@@ -174,6 +181,8 @@ func (s *Service) Update(ctx context.Context, id string, spec protocol.ScheduleS
 
 // Delete removes a schedule; a run in flight finishes.
 func (s *Service) Delete(ctx context.Context, id string) error {
+	s.saveMu.Lock()
+	defer s.saveMu.Unlock()
 	s.mu.Lock()
 	sc, ok := s.list[id]
 	s.mu.Unlock()
@@ -275,6 +284,8 @@ func (s *Service) runOnce(ctx context.Context, id string, spec protocol.Schedule
 		s.mu.Unlock()
 	}()
 	status, session, err := s.send(ctx, id, spec)
+	s.saveMu.Lock()
+	defer s.saveMu.Unlock()
 	s.mu.Lock()
 	sc, ok := s.list[id]
 	if !ok {

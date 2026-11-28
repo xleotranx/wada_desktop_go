@@ -223,24 +223,26 @@ func (r *Runtime) Reply(ctx context.Context, req protocol.ReplyRequest) error {
 		return errors.New("invalid approval decision")
 	}
 
-	var target pendingApprovalRecord
-	found := false
-	if err := e.updateApprovals(ctx, func(st *approvalsState) {
-		if rec, ok := st.Pending[req.Approval]; ok && rec.Session == req.Session {
-			target = rec
-			found = true
-			delete(st.Pending, req.Approval)
-		}
+	// The record stays until the signal is sent, so a failed reply leaves the
+	// request pending for the user to answer again.
+	e.replyMu.Lock()
+	defer e.replyMu.Unlock()
+	st, ok, err := readBlob[approvalsState](ctx, e.harness, approvalsDoc)
+	if err != nil {
+		return err
+	}
+	target, found := st.Pending[req.Approval]
+	if !ok || !found || target.Session != req.Session {
+		return errors.New("this permission request is no longer pending")
+	}
+	if _, err := durableharness.Signal(ctx, e.harness, target.TaskID, approvalSignal, target.Key, approvalDecision{
+		Decision: string(req.Decision),
 	}); err != nil {
 		return err
 	}
-	if !found {
-		return errors.New("this permission request is no longer pending")
-	}
-	_, err = durableharness.Signal(ctx, e.harness, target.TaskID, approvalSignal, target.Key, approvalDecision{
-		Decision: string(req.Decision),
+	return e.updateApprovals(context.WithoutCancel(ctx), func(st *approvalsState) {
+		delete(st.Pending, req.Approval)
 	})
-	return err
 }
 
 func (r *Runtime) PendingApprovals(ctx context.Context) ([]protocol.PendingApproval, error) {

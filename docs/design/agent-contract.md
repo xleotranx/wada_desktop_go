@@ -358,8 +358,9 @@ each time, with the SHA-256 of its bytes.
   `workspace.setup` and `workspace.service.start` refuse an untrusted file with
   `conflict`.
 - **Ports.** A workspace with services gets a block of ten ports, the lowest
-  from 41000 no other active workspace has, kept in `port_base`. Its services
-  take the block's ports in name order.
+  from 41000 no other active workspace has, kept in `port_base`. A restored
+  workspace keeps its block unless another active workspace has taken it, and
+  then gets the lowest free one. Its services take the block's ports in name order.
 - **Environment.** Setup and services run with `WADA_WORKSPACE`,
   `WADA_PROJECT_ROOT` (the project's root, where the main checkout's untracked
   files are), `WADA_PORT` (the block's first port) and `WADA_PORT_<NAME>` for each
@@ -374,9 +375,12 @@ each time, with the SHA-256 of its bytes.
   user's shell in the daemon itself, waits up to ten minutes and returns its
   output; the Chief Agent's `create_workspace` does so before it returns, and
   reports setup as run, failed with its output's end, not trusted, or none.
-- **Teardown.** Before archiving removes a worktree wadad made, a trusted
-  teardown runs the same way; one that fails refuses the archive with
-  `conflict` and its output, unless `force`. An untrusted teardown is skipped.
+- **Teardown.** Archiving first stops what runs in the workspace: its
+  conversations' turns and its terminals, services included. Then, before it
+  removes a worktree wadad made, a trusted teardown runs the same way; one that
+  fails refuses the archive with `conflict` and its output, unless `force`. An
+  untrusted teardown is skipped. Unsaved work is counted again after teardown,
+  and the worktree is removed only when nothing would be lost, or with `force`.
 - `workspace.config` returns the file's state: found, hash, trusted, a parse
   error, the setup with the last setup terminal in the workspace's directory, and
   each service with its port and last terminal. `workspace.service.stop` kills a

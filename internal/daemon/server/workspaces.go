@@ -113,11 +113,9 @@ func (s *Server) dispatchWorkspaces(ctx context.Context, method string, payload 
 		if rerr := decode(&req); rerr != nil {
 			return nil, rerr
 		}
-		w, _ := s.workspaces.Workspace(req.Workspace)
 		if err := s.workspaces.Archive(ctx, req.Workspace, req.Force); err != nil {
 			return nil, workspaceErr(err)
 		}
-		s.stopWorkIn(ctx, w)
 		return map[string]bool{"ok": true}, nil
 	case protocol.MethodWorkspaceRestore:
 		var req protocol.WorkspaceIDRequest
@@ -240,7 +238,7 @@ func workspaceErr(err error) *protocol.RPCError {
 	return &protocol.RPCError{Code: protocol.ErrCodeInvalid, Message: err.Error()}
 }
 
-// stopWorkIn ends what still runs in an archived workspace: its conversations'
+// stopWorkIn ends what still runs in a workspace being archived: its conversations'
 // turns and its terminals. Each is tried once; one that fails is left.
 func (s *Server) stopWorkIn(ctx context.Context, w protocol.WorkspaceInfo) {
 	if w.Directory == "" {

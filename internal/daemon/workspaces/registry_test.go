@@ -165,3 +165,34 @@ func TestRenames(t *testing.T) {
 		t.Fatalf("renaming a missing workspace = %v", err)
 	}
 }
+
+func TestARestoredWorkspaceGivesUpATakenPortBlock(t *testing.T) {
+	r := open(t, t.TempDir(), nil)
+	p, _, err := r.AddProject(t.Context(), filepath.Join(t.TempDir(), "app"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := r.addWorkspace(t.Context(), store.WorkspaceRow{Project: p.ID, Isolation: protocol.IsolationExisting, Dir: filepath.Join(t.TempDir(), "a")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if base, err := r.portBase(t.Context(), a.ID); err != nil || base != FirstPort {
+		t.Fatalf("a's ports = %d %v", base, err)
+	}
+	if _, err := r.setArchived(t.Context(), a.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	b, err := r.addWorkspace(t.Context(), store.WorkspaceRow{Project: p.ID, Isolation: protocol.IsolationExisting, Dir: filepath.Join(t.TempDir(), "b")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if base, err := r.portBase(t.Context(), b.ID); err != nil || base != FirstPort {
+		t.Fatalf("b's ports = %d %v", base, err)
+	}
+	if _, err := r.setArchived(t.Context(), a.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	if base, err := r.portBase(t.Context(), a.ID); err != nil || base != FirstPort+PortBlock {
+		t.Fatalf("restored a's ports = %d %v, want the next free block", base, err)
+	}
+}

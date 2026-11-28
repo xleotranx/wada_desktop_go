@@ -359,7 +359,7 @@ func (r *Runtime) Send(ctx context.Context, req protocol.SendRequest) (protocol.
 			})
 			c.mu.Lock()
 			c.rec.Session.Model = modelRef(m)
-			rec = c.rec
+			rec = cloneRecord(c.rec)
 			c.mu.Unlock()
 			_ = e.saveMeta(ctx, c, rec)
 		}
@@ -419,6 +419,39 @@ func (r *Runtime) Abort(ctx context.Context, id string) error {
 	return c.conv.Abort(ctx, nil)
 }
 
+// AbortAndDelete stops a conversation's turn, waits until it has settled and
+// deletes the conversation. A turn still going when ctx ends is reported.
+func (r *Runtime) AbortAndDelete(ctx context.Context, id string) error {
+	if err := r.Abort(ctx, id); err != nil {
+		return err
+	}
+	tick := time.NewTicker(50 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		busy, err := r.busy(ctx, id)
+		if err != nil {
+			return err
+		}
+		if !busy {
+			return r.Delete(ctx, id)
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("the conversation's turn did not stop: %w", ctx.Err())
+		case <-tick.C:
+		}
+	}
+}
+
+func (r *Runtime) busy(ctx context.Context, id string) (bool, error) {
+	e, c, release, err := r.acquireConversation(id)
+	defer release()
+	if err != nil {
+		return false, err
+	}
+	return e.isBusy(ctx, c)
+}
+
 func (r *Runtime) Rename(ctx context.Context, id, title string) error {
 	e, c, release, err := r.acquireConversation(id)
 	defer release()
@@ -433,7 +466,7 @@ func (r *Runtime) Rename(ctx context.Context, id, title string) error {
 	c.mu.Lock()
 	c.rec.Session.Title = title
 	c.rec.Session.Updated = time.Now().UnixMilli()
-	rec := c.rec
+	rec := cloneRecord(c.rec)
 	c.mu.Unlock()
 	if err := e.saveMeta(ctx, c, rec); err != nil {
 		return err
@@ -464,7 +497,7 @@ func (r *Runtime) Delete(ctx context.Context, id string) error {
 	c.mu.Lock()
 	c.deleted = true
 	c.rec.Deleted = true
-	rec := c.rec
+	rec := cloneRecord(c.rec)
 	obs := c.obs
 	c.obs = nil
 	c.mu.Unlock()
@@ -561,7 +594,7 @@ func (r *Runtime) SetModel(ctx context.Context, id string, ref protocol.ModelRef
 	mref.Variant = ref.Variant
 	c.mu.Lock()
 	c.rec.Session.Model = mref
-	rec := c.rec
+	rec := cloneRecord(c.rec)
 	c.mu.Unlock()
 	err = e.saveMeta(ctx, c, rec)
 	e.emit(protocol.Event{Kind: protocol.EventModelChanged, Session: id, Model: mref})

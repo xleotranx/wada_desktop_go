@@ -102,40 +102,43 @@ type conversation struct {
 var storageLocks sync.Map // storage root -> *sync.Mutex
 
 type engine struct {
-	storageLock   *sync.Mutex
-	active        sync.WaitGroup
-	turns         sync.WaitGroup
-	ctx           context.Context
-	root          string
-	spawn         func(func(context.Context)) bool
-	models        *coding.ModelRuntime
-	offModels     func()
-	services      *coding.AgentSessionServices
-	storage       *durablesqlite.SqliteStorage
-	reg           durableharness.Registry
-	harness       durableharness.Harness
-	rootConv      durableharness.Conversation
-	chiefExt      *durable.Extension
+	storageLock    *sync.Mutex
+	active         sync.WaitGroup
+	turns          sync.WaitGroup
+	ctx            context.Context
+	root           string
+	spawn          func(func(context.Context)) bool
+	models         *coding.ModelRuntime
+	offModels      func()
+	services       *coding.AgentSessionServices
+	storage        *durablesqlite.SqliteStorage
+	reg            durableharness.Registry
+	harness        durableharness.Harness
+	rootConv       durableharness.Conversation
+	chiefExt       *durable.Extension
 	chiefInstalled bool
-	events        chan protocol.Event
-	eventMu       sync.Mutex
-	eventQueue    []protocol.Event
-	eventNotify   chan struct{}
-	eventClosed   bool
-	eventDone     chan struct{}
-	instructions  string
-	modelsChanged func()
-	chiefTools    func(contextFn func() ChiefContext) []Tool
-	mu            sync.Mutex
-	closed        bool
-	sessions      map[string]*conversation
-	byConvID      map[durable.ConversationId]*conversation
-	dialogs       map[string]*interactionWait
-	loginsMu      sync.Mutex
-	logins        map[string]*providerLogin
-	dirLocksMu    sync.Mutex
-	dirLocks      map[string]*sync.Mutex
-	dirRepos      map[string]string
+	events         chan protocol.Event
+	eventMu        sync.Mutex
+	eventQueue     []protocol.Event
+	eventNotify    chan struct{}
+	eventClosed    bool
+	eventDone      chan struct{}
+	instructions   string
+	modelsChanged  func()
+	chiefTools     func(contextFn func() ChiefContext) []Tool
+	// replyMu makes approval replies one at a time, so one decision is
+	// signalled per request.
+	replyMu    sync.Mutex
+	mu         sync.Mutex
+	closed     bool
+	sessions   map[string]*conversation
+	byConvID   map[durable.ConversationId]*conversation
+	dialogs    map[string]*interactionWait
+	loginsMu   sync.Mutex
+	logins     map[string]*providerLogin
+	dirLocksMu sync.Mutex
+	dirLocks   map[string]*sync.Mutex
+	dirRepos   map[string]string
 }
 
 func writeBlob(tx durable.Tx, token durable.DocToken[blobState], v any, args ...any) error {

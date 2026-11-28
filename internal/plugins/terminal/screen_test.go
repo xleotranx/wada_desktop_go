@@ -173,3 +173,15 @@ func TestScreenTUIEditingAndPrivateModes(t *testing.T) {
 		t.Fatalf("modes after toggle = appCursor:%v cursorHidden:%v bracketedPaste:%v", s.appCursor, s.cursorHidden, s.bracketedPaste)
 	}
 }
+
+func TestScreenKittyKeyboardSequencesKeepTheCursor(t *testing.T) {
+	s := newScreen(10, 3)
+	s.Write([]byte("\x1b[s\x1b[2;3Hab\x1b[>1u\x1b[?u\x1b[<uX"))
+	if got := s.Line(1); got != "  abX" {
+		t.Fatalf("line = %q, want the cursor kept after the kitty sequences", got)
+	}
+	s.Write([]byte("\x1b[uY"))
+	if got := s.Line(0); got != "Y" {
+		t.Fatalf("line = %q, want CSI u to restore the saved cursor", got)
+	}
+}

@@ -294,14 +294,15 @@ func (r *Registry) portBase(ctx context.Context, id string) (int, error) {
 	if !ok || w.Archived != 0 {
 		return 0, ErrNotFound
 	}
-	if w.PortBase != 0 {
-		return w.PortBase, nil
-	}
 	used := map[int]bool{}
 	for _, x := range r.workspaces {
-		if x.Archived == 0 && x.PortBase != 0 {
+		if x.ID != id && x.Archived == 0 && x.PortBase != 0 {
 			used[x.PortBase] = true
 		}
+	}
+	// A restored workspace keeps its block only while no other has taken it.
+	if w.PortBase != 0 && !used[w.PortBase] {
+		return w.PortBase, nil
 	}
 	base := FirstPort
 	for used[base] {

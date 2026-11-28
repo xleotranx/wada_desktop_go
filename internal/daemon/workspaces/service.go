@@ -46,6 +46,17 @@ type Service struct {
 	*Registry
 	git *worktree.Manager
 	mu  sync.Mutex
+	// stopWork ends what runs in a workspace being archived; it is called
+	// with s.mu held, once archiving is going ahead.
+	stopWork func(context.Context, protocol.WorkspaceInfo)
+}
+
+// SetStopWork has Archive call stop, before teardown and before a worktree
+// is removed, to end the conversations' turns and terminals in the workspace.
+func (s *Service) SetStopWork(stop func(context.Context, protocol.WorkspaceInfo)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.stopWork = stop
 }
 
 // NewService serves r, making worktrees with git.
@@ -144,6 +155,7 @@ func (s *Service) Archive(ctx context.Context, id string, force bool) error {
 		return errors.New("workspaces: a project's own directory goes with the project; remove the project instead")
 	}
 	p, _ := s.Project(w.Project)
+	remove := false
 	if w.Owned && s.activeUsers(w.WorktreeRoot) <= 1 {
 		if _, err := os.Stat(w.WorktreeRoot); err == nil {
 			files, commits, err := s.git.Pending(ctx, w.WorktreeRoot, w.Branch, w.BaseRef)
@@ -153,12 +165,28 @@ func (s *Service) Archive(ctx context.Context, id string, force bool) error {
 			if files+commits > 0 && !force {
 				return &PendingError{Files: files, Commits: commits}
 			}
-			if out, err := s.teardown(ctx, id); err != nil && !force {
-				return &TeardownError{Output: out, Err: err}
-			}
-			if err := s.git.Remove(ctx, p.Root, w.WorktreeRoot, files > 0); err != nil {
-				return err
-			}
+			remove = true
+		}
+	}
+	// Nothing may still run in the directory while teardown runs and the
+	// worktree goes.
+	if s.stopWork != nil {
+		s.stopWork(ctx, w)
+	}
+	if remove {
+		if out, err := s.teardown(ctx, id); err != nil && !force {
+			return &TeardownError{Output: out, Err: err}
+		}
+		// Count again: the stopped work and teardown can have left files.
+		files, commits, err := s.git.Pending(ctx, w.WorktreeRoot, w.Branch, w.BaseRef)
+		if err != nil {
+			return err
+		}
+		if files+commits > 0 && !force {
+			return &PendingError{Files: files, Commits: commits}
+		}
+		if err := s.git.Remove(ctx, p.Root, w.WorktreeRoot, force || files > 0); err != nil {
+			return err
 		}
 	}
 	_, err := s.setArchived(ctx, id, true)
@@ -178,6 +206,10 @@ func (s *Service) Restore(ctx context.Context, id string) (protocol.WorkspaceInf
 	if p.Archived != 0 {
 		return protocol.WorkspaceInfo{}, errors.New("workspaces: its project is archived; add the project again first")
 	}
+	if x, ok := s.Active(w.Directory); ok {
+		return protocol.WorkspaceInfo{}, fmt.Errorf("workspaces: %s is already the workspace %s", x.Directory, x.ID)
+	}
+	recreated := false
 	if _, err := os.Stat(w.WorktreeRoot); w.WorktreeRoot != "" && err != nil {
 		if !w.Owned {
 			return protocol.WorkspaceInfo{}, fmt.Errorf("workspaces: the worktree %s is gone", w.WorktreeRoot)
@@ -185,8 +217,14 @@ func (s *Service) Restore(ctx context.Context, id string) (protocol.WorkspaceInf
 		if err := s.git.Recreate(ctx, p.Root, w.WorktreeRoot, w.Branch); err != nil {
 			return protocol.WorkspaceInfo{}, err
 		}
+		recreated = true
 	}
-	return s.setArchived(ctx, id, false)
+	restored, err := s.setArchived(ctx, id, false)
+	if err != nil && recreated {
+		// The worktree is this call's own, put back from its branch.
+		_ = s.git.Remove(ctx, p.Root, w.WorktreeRoot, true)
+	}
+	return restored, err
 }
 
 // Refs lists what an active project's repository offers a new workspace.

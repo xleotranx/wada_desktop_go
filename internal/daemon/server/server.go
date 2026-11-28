@@ -285,6 +285,7 @@ func New(ctx context.Context, cfg Config) (*Server, error) {
 		turns:        map[string]bool{},
 	}
 	svc.SetEmit(s.broadcastUpdate)
+	svc.SetStopWork(s.stopWorkIn)
 	sched, err := schedules.Open(ctx, st, scheduleRunner{s}, s.broadcastUpdate)
 	if err != nil {
 		cancel()

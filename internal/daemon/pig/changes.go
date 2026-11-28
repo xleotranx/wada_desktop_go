@@ -323,12 +323,17 @@ func fileDiff(ctx context.Context, path string, before, after []byte) (string, i
 	patch := string(data)
 	patch = strings.ReplaceAll(patch, a, "a/"+path)
 	patch = strings.ReplaceAll(patch, b, "b/"+path)
-	added, removed := 0, 0
+	// Only lines inside hunks count: a "---" or "+++" there is content, such
+	// as a removed "-- comment", not the file header.
+	added, removed, inHunk := 0, 0, false
 	for _, line := range strings.Split(patch, "\n") {
-		if strings.HasPrefix(line, "+") && !strings.HasPrefix(line, "+++") {
+		switch {
+		case strings.HasPrefix(line, "@@"):
+			inHunk = true
+		case !inHunk:
+		case strings.HasPrefix(line, "+"):
 			added++
-		}
-		if strings.HasPrefix(line, "-") && !strings.HasPrefix(line, "---") {
+		case strings.HasPrefix(line, "-"):
 			removed++
 		}
 	}

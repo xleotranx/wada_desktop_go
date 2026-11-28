@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -503,5 +504,117 @@ func TestTerminalOutputWaitsForTheAttachResponse(t *testing.T) {
 	}
 	if string(got) != "early" {
 		t.Fatalf("output = %q, want early", got)
+	}
+}
+
+// resyncTerminals hands out a new output channel and snapshot per attach and
+// counts detaches.
+type resyncTerminals struct {
+	exitingTerminals
+	mu       sync.Mutex
+	attaches []chan []byte
+	detached int
+}
+
+func (b *resyncTerminals) AttachTerminal(_ context.Context, _ string, req protocol.TerminalAttachRequest) (protocol.TerminalInfo, []byte, <-chan []byte, func(), error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	ch := make(chan []byte, 4)
+	b.attaches = append(b.attaches, ch)
+	snap := fmt.Sprintf("snap%d", len(b.attaches))
+	return protocol.TerminalInfo{ID: req.ID, Running: true}, []byte(snap), ch, func() {
+		b.mu.Lock()
+		b.detached++
+		b.mu.Unlock()
+	}, nil
+}
+
+func (b *resyncTerminals) attachment(i int) chan []byte {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if i < len(b.attaches) {
+		return b.attaches[i]
+	}
+	return nil
+}
+
+func TestLostTerminalOutputRedrawsFromAFreshSnapshot(t *testing.T) {
+	dataDir := t.TempDir()
+	backend := &resyncTerminals{}
+	startTestServer(t, dataDir, func(cfg *Config) {
+		backend.Runtime = cfg.Backend.(*pig.Runtime)
+		cfg.Backend = backend
+	})
+	c, err := client.DialLocal(t.Context(), dataDir, client.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	st, err := c.AttachTerminal(t.Context(), protocol.TerminalAttachRequest{ID: "term_1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if string(st.Snapshot()) != "snap1" {
+		t.Fatalf("snapshot = %q", st.Snapshot())
+	}
+	backend.attachment(0) <- []byte("a")
+	backend.attachment(0) <- nil // the backend lost output for this client
+
+	var got []byte
+	timeout := time.After(5 * time.Second)
+	for !strings.Contains(string(got), "snap2") {
+		select {
+		case chunk := <-st.Output():
+			got = append(got, chunk...)
+		case <-timeout:
+			t.Fatalf("no redraw after lost output; got %q", got)
+		}
+	}
+	next := backend.attachment(1)
+	next <- []byte("b")
+	for !strings.HasSuffix(string(got), "b") {
+		select {
+		case chunk := <-st.Output():
+			got = append(got, chunk...)
+		case <-timeout:
+			t.Fatalf("output after the redraw did not arrive; got %q", got)
+		}
+	}
+	if string(got) != "a\x1bcsnap2b" {
+		t.Fatalf("output = %q", got)
+	}
+	backend.mu.Lock()
+	detached := backend.detached
+	backend.mu.Unlock()
+	if detached != 1 {
+		t.Fatalf("detached %d attachments, want the lost one", detached)
+	}
+}
+
+func TestAnInterruptedCreationKeepsItsKeyUnknown(t *testing.T) {
+	srv, _, _, _ := startTestServer(t, t.TempDir())
+	calls := 0
+	create := func(err error) func() (string, any, error) {
+		return func() (string, any, error) { calls++; return "", nil, err }
+	}
+	existing := func(string) any { return nil }
+
+	_, rerr := srv.withCreationReceipt(t.Context(), "k_cancel", "session", "h", existing, create(context.Canceled))
+	if rerr == nil || rerr.Code != protocol.ErrCodeOutcomeUnknown {
+		t.Fatalf("interrupted creation = %+v", rerr)
+	}
+	_, rerr = srv.withCreationReceipt(t.Context(), "k_cancel", "session", "h", existing, create(nil))
+	if rerr == nil || rerr.Code != protocol.ErrCodeOutcomeUnknown || calls != 1 {
+		t.Fatalf("retry after an interrupted creation = %+v after %d calls", rerr, calls)
+	}
+
+	_, rerr = srv.withCreationReceipt(t.Context(), "k_refused", "session", "h", existing, create(errors.New("unknown access mode")))
+	if rerr == nil || rerr.Code != protocol.ErrCodeInternal {
+		t.Fatalf("refused creation = %+v", rerr)
+	}
+	if _, rerr = srv.withCreationReceipt(t.Context(), "k_refused", "session", "h", existing,
+		func() (string, any, error) { calls++; return "s_1", "made", nil }); rerr != nil || calls != 3 {
+		t.Fatalf("retry after a refusal = %+v after %d calls", rerr, calls)
 	}
 }

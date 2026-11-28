@@ -20,7 +20,7 @@ type starter struct {
 // its Starters entries for an empty new chat.
 func (p *Plugin) view(c *ui.Context) {
 	conv := p.chat.Current()
-	if conv.Session != "" || conv.Directory == "" {
+	if conv.Session != "" || conv.Directory == "" || p.folder.dir == "" {
 		return
 	}
 	pal := native.PaletteFor(c)

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -61,6 +62,25 @@ func claudeMCPConfig(m MCPServer) string {
 	return string(b)
 }
 
+// writeClaudeMCPConfig writes claudeMCPConfig to a new file only the user can
+// read and returns its path. The token goes in the file rather than on the
+// command line, where any process on the machine could read it.
+func writeClaudeMCPConfig(m MCPServer) (string, error) {
+	f, err := os.CreateTemp("", "wada-mcp-*.json")
+	if err != nil {
+		return "", err
+	}
+	_, err = f.WriteString(claudeMCPConfig(m))
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		_ = os.Remove(f.Name())
+		return "", err
+	}
+	return f.Name(), nil
+}
+
 type claudeSession struct {
 	id     string
 	proc   *ManagedProcess
@@ -78,6 +98,8 @@ type claudeSession struct {
 	nextReq   int
 	pending   map[string]claudePermission
 	closeOnce sync.Once
+	// mcpFile is the --mcp-config file, removed when the process ends.
+	mcpFile string
 }
 
 // claudePermission is a can_use_tool request waiting for the user's answer.
@@ -99,14 +121,22 @@ func (p *ClaudeProvider) Start(_ context.Context, opts SessionOptions) (Session,
 	} else {
 		args = claudeArgs(opts.Mode)
 	}
+	var mcpFile string
 	if opts.MCP != nil {
-		args = append(args, "--mcp-config", claudeMCPConfig(*opts.MCP))
+		var err error
+		if mcpFile, err = writeClaudeMCPConfig(*opts.MCP); err != nil {
+			return nil, err
+		}
+		args = append(args, "--mcp-config", mcpFile)
 	}
 
 	sctx, cancel := context.WithCancel(context.Background())
 	proc, err := StartProcess(sctx, opts.Directory, bin, args, opts.Env)
 	if err != nil {
 		cancel()
+		if mcpFile != "" {
+			_ = os.Remove(mcpFile)
+		}
 		return nil, err
 	}
 
@@ -117,6 +147,7 @@ func (p *ClaudeProvider) Start(_ context.Context, opts SessionOptions) (Session,
 		ctx:     sctx,
 		cancel:  cancel,
 		pending: map[string]claudePermission{},
+		mcpFile: mcpFile,
 	}
 
 	s.wg.Add(2)
@@ -219,6 +250,7 @@ func (s *claudeSession) Abort(ctx context.Context) error {
 	s.busy = false
 	s.stopping = false
 	s.closed = true
+	clear(s.pending)
 	s.mu.Unlock()
 	_ = s.proc.Kill()
 	if wasBusy {
@@ -294,10 +326,14 @@ func (s *claudeSession) Close() error {
 func (s *claudeSession) readLoop() {
 	defer func() {
 		_ = s.proc.Wait()
+		if s.mcpFile != "" {
+			_ = os.Remove(s.mcpFile)
+		}
 		s.mu.Lock()
 		wasBusy := s.busy
 		s.busy = false
 		closed := s.closed
+		clear(s.pending)
 		s.mu.Unlock()
 		if wasBusy && !closed {
 			s.emit(protocol.Event{Kind: protocol.EventTurnFailed, Error: "claude process exited unexpectedly"})
@@ -307,6 +343,9 @@ func (s *claudeSession) readLoop() {
 	scanner := bufio.NewScanner(s.proc.Stdout)
 	scanner.Buffer(make([]byte, 64<<10), 8<<20)
 	msgSeq := 0
+	// streamed is set once stream_event deltas carried the next message's
+	// text, so its assistant event only ends the text instead of repeating it.
+	streamed := false
 
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
@@ -351,6 +390,7 @@ func (s *claudeSession) readLoop() {
 		switch raw.Type {
 		case "stream_event":
 			if raw.Event.Type == "content_block_delta" && raw.Event.Delta.Type == "text_delta" && raw.Event.Delta.Text != "" {
+				streamed = true
 				s.emit(protocol.Event{
 					Kind: protocol.EventTextDelta,
 					Text: &protocol.TextEvent{
@@ -362,14 +402,18 @@ func (s *claudeSession) readLoop() {
 		case "assistant":
 			msgSeq++
 			msgID := fmt.Sprintf("claude_msg_%d", msgSeq)
+			wasStreamed := streamed
+			streamed = false
 			for _, block := range raw.Message.Content {
 				switch block.Type {
 				case "text":
 					if block.Text != "" {
-						s.emit(protocol.Event{
-							Kind: protocol.EventTextDelta,
-							Text: &protocol.TextEvent{Message: msgID, Delta: block.Text},
-						})
+						if !wasStreamed {
+							s.emit(protocol.Event{
+								Kind: protocol.EventTextDelta,
+								Text: &protocol.TextEvent{Message: msgID, Delta: block.Text},
+							})
+						}
 						s.emit(protocol.Event{
 							Kind: protocol.EventTextEnded,
 							Text: &protocol.TextEvent{Message: msgID, Text: block.Text},
@@ -444,6 +488,8 @@ func (s *claudeSession) readLoop() {
 			wasBusy, stopping := s.busy, s.stopping
 			s.busy = false
 			s.stopping = false
+			// The turn is over, and with it any approval it was waiting for.
+			clear(s.pending)
 			s.mu.Unlock()
 			switch {
 			case !wasBusy:

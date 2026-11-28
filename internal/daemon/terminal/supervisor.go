@@ -29,6 +29,9 @@ type supSub struct {
 	// waiting is set until the worker's attach response arrives: output read
 	// before it is already in the snapshot that response carries.
 	waiting bool
+	// lost is set once output was dropped for a full channel; the reader got
+	// a nil chunk and nothing more.
+	lost bool
 }
 
 // Supervisor manages a persistent IPC connection to the detached terminal worker,
@@ -165,6 +168,9 @@ func (s *Supervisor) Create(ctx context.Context, req protocol.TerminalCreateRequ
 	return out, s.call(ctx, "create", req, &out)
 }
 
+// Attach subscribes to a terminal's output after its snapshot. A reader that
+// falls behind gets a nil chunk and nothing more: it lost output, and attaches
+// again for a fresh snapshot.
 func (s *Supervisor) Attach(ctx context.Context, clientKey string, req protocol.TerminalAttachRequest) (protocol.TerminalInfo, []byte, <-chan []byte, func(), error) {
 	subKey := clientKey + ":" + uuid.NewString()
 	ch := make(chan []byte, 128)
@@ -473,6 +479,35 @@ func (s *Supervisor) spawnWorker() error {
 	return nil
 }
 
+// deliverOutput passes a terminal's output to its subscribers. One that fell
+// behind has its stale queue dropped for a nil chunk, which tells it to attach
+// again for a fresh snapshot, and gets nothing more.
+func (s *Supervisor) deliverOutput(termID string, data []byte) {
+	if len(data) == 0 {
+		return // a nil chunk means lost output to subscribers
+	}
+	s.subMu.Lock()
+	defer s.subMu.Unlock()
+	for _, sub := range s.subs[termID] {
+		if sub.closed || sub.waiting || sub.lost {
+			continue
+		}
+		select {
+		case sub.ch <- data:
+		default:
+			sub.lost = true
+			for drained := false; !drained; {
+				select {
+				case <-sub.ch:
+				default:
+					drained = true
+				}
+			}
+			sub.ch <- nil
+		}
+	}
+}
+
 func (s *Supervisor) readClientLoop(ic *ipcClient) {
 	defer ic.closeNow()
 	for {
@@ -495,16 +530,7 @@ func (s *Supervisor) readClientLoop(ic *ipcClient) {
 				ch <- f
 			}
 		case "output":
-			s.subMu.Lock()
-			for _, sub := range s.subs[f.TermID] {
-				if !sub.closed && !sub.waiting {
-					select {
-					case sub.ch <- f.Data:
-					default:
-					}
-				}
-			}
-			s.subMu.Unlock()
+			s.deliverOutput(f.TermID, f.Data)
 		case "updated":
 			if f.Info != nil {
 				cp := *f.Info

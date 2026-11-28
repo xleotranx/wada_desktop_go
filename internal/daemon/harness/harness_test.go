@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -26,6 +27,13 @@ func TestHelperProcess(t *testing.T) {
 		runHelperClaude()
 	case "claude-interrupt":
 		runHelperClaudeInterrupt()
+	case "claude-stream":
+		runHelperClaudeStream()
+	case "claude-env":
+		// Reports its HOME as the turn's error.
+		if bufio.NewScanner(os.Stdin).Scan() {
+			fmt.Printf(`{"type":"result","is_error":true,"result":%q}`+"\n", os.Getenv("HOME"))
+		}
 	case "acp-cancel":
 		runHelperACPCancel()
 	case "codex":
@@ -108,6 +116,20 @@ func runHelperClaude() {
 				fmt.Println(`{"type":"result","is_error":false}`)
 			}
 		}
+	}
+}
+
+// runHelperClaudeStream streams its reply as partial messages, then sends
+// the whole message, and leaves an approval open when the turn ends.
+func runHelperClaudeStream() {
+	sc := bufio.NewScanner(os.Stdin)
+	for sc.Scan() {
+		fmt.Println(`{"type":"control_request","request_id":"cr_stale","request":{"subtype":"can_use_tool","tool_name":"Edit","input":{"file_path":"a.go"}}}`)
+		fmt.Println(`{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"Hel"}}}`)
+		fmt.Println(`{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"lo."}}}`)
+		fmt.Println(`{"type":"assistant","message":{"content":[{"type":"text","text":"Hello."}]}}`)
+		fmt.Println(`{"type":"assistant","message":{"content":[{"type":"text","text":" Bye."}]}}`)
+		fmt.Println(`{"type":"result","is_error":false}`)
 	}
 }
 
@@ -294,6 +316,97 @@ func TestClaudeAdapterStreamingAndControlReply(t *testing.T) {
 	}
 	if gotText.String() != "Claude done." {
 		t.Fatalf("text = %q, want %q", gotText.String(), "Claude done.")
+	}
+}
+
+func TestClaudeStreamedTextIsNotRepeatedAndApprovalsEndWithTheTurn(t *testing.T) {
+	sess, err := NewClaudeProvider(ClaudeConfig{ID: "c"}).Start(t.Context(), helperOpts(t, "s_stream", "claude-stream"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sess.Close()
+	if err := sess.Send(t.Context(), "hi"); err != nil {
+		t.Fatal(err)
+	}
+	texts := map[string]string{}
+	deadline := time.After(5 * time.Second)
+	for done := false; !done; {
+		select {
+		case ev := <-sess.Events():
+			switch ev.Kind {
+			case protocol.EventTextDelta:
+				texts[ev.Text.Message] += ev.Text.Delta
+			case protocol.EventTurnSucceeded:
+				done = true
+			case protocol.EventTurnFailed:
+				t.Fatalf("turn failed: %s", ev.Error)
+			case protocol.EventTextStarted, protocol.EventTextEnded, protocol.EventToolStarted,
+				protocol.EventToolCalled, protocol.EventToolFinished, protocol.EventApprovalRequested,
+				protocol.EventInteractionRequested, protocol.EventTurnStarted, protocol.EventTurnInterrupted,
+				protocol.EventModelChanged, protocol.EventSessionRenamed, protocol.EventSessionDeleted,
+				protocol.EventModelsChanged, protocol.EventProviderAuth, protocol.EventWorkerUpdated,
+				protocol.EventTerminalUpdated, protocol.EventWorkspaceUpdated, protocol.EventScheduleUpdated:
+			}
+		case <-deadline:
+			t.Fatal("timed out waiting for the turn")
+		}
+	}
+	if texts["claude_msg_1"] != "Hello." || texts["claude_msg_2"] != " Bye." {
+		t.Fatalf("texts = %q", texts)
+	}
+	if err := sess.Reply(t.Context(), "cr_stale", protocol.DecisionOnce); err == nil {
+		t.Fatal("an approval of a finished turn could still be answered")
+	}
+}
+
+func TestHarnessProcessKeepsTheDaemonEnvironment(t *testing.T) {
+	opts := helperOpts(t, "s_env", "claude-env")
+	// Only the extra variables, as a profile's env arrives.
+	opts.Env = []string{"WADA_TEST_HARNESS=claude-env"}
+	sess, err := NewClaudeProvider(ClaudeConfig{ID: "c"}).Start(t.Context(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sess.Close()
+	if err := sess.Send(t.Context(), "hi"); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.After(5 * time.Second)
+	for {
+		select {
+		case ev := <-sess.Events():
+			if ev.Kind == protocol.EventTurnFailed {
+				if want := os.Getenv("HOME"); ev.Error != want {
+					t.Fatalf("HOME in the harness = %q, want %q", ev.Error, want)
+				}
+				return
+			}
+			if ev.Kind == protocol.EventTurnSucceeded {
+				t.Fatal("helper did not report its HOME")
+			}
+		case <-deadline:
+			t.Fatal("timed out")
+		}
+	}
+}
+
+func TestClaudeMCPConfigFileIsPrivate(t *testing.T) {
+	m := MCPServer{Name: "wada", URL: "http://127.0.0.1:1/mcp", Token: "tok"}
+	path, err := writeClaudeMCPConfig(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.Remove(path)
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
+		t.Fatalf("mode = %v, want 0600", info.Mode().Perm())
+	}
+	data, err := os.ReadFile(path)
+	if err != nil || string(data) != claudeMCPConfig(m) {
+		t.Fatalf("file = %q, %v", data, err)
 	}
 }
 

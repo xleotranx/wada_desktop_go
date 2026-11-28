@@ -33,6 +33,9 @@ type Added struct {
 	Branch  string
 	BaseRef string
 	PR      int
+	// NewBranch is set when Add created Branch rather than checking out one
+	// that existed, so Discard deletes it too.
+	NewBranch bool
 }
 
 // Add makes a worktree of dir's repository under the worktree directory, fetching
@@ -66,10 +69,11 @@ func (m *Manager) Add(ctx context.Context, dir string, opts AddOptions) (Added, 
 		if opts.From == "" {
 			return Added{}, errors.New("worktree: a branch to check out is required")
 		}
-		if err := checkoutBranch(ctx, root, dest, opts.From); err != nil {
+		created, err := checkoutBranch(ctx, root, dest, opts.From)
+		if err != nil {
 			return Added{}, err
 		}
-		added.BaseRef = defaultRef(ctx, root)
+		added.BaseRef, added.NewBranch = defaultRef(ctx, root), created
 	case protocol.StartCheckoutPR:
 		if opts.PR <= 0 {
 			return Added{}, errors.New("worktree: a pull request number is required")
@@ -80,7 +84,7 @@ func (m *Manager) Add(ctx context.Context, dir string, opts AddOptions) (Added, 
 			// The project's own branch: work on it, so a push updates the
 			// pull request.
 			_, _ = gitOut(ctx, root, "fetch", "--quiet", "origin", info.Head)
-			err = checkoutBranch(ctx, root, dest, "origin/"+info.Head)
+			added.NewBranch, err = checkoutBranch(ctx, root, dest, "origin/"+info.Head)
 		default:
 			// Another repository's branch: a local copy without an upstream,
 			// so a push never goes to someone else's branch.
@@ -91,6 +95,7 @@ func (m *Manager) Add(ctx context.Context, dir string, opts AddOptions) (Added, 
 			ref := fmt.Sprintf("refs/pull/%d/head", opts.PR)
 			if _, err = gitOut(ctx, root, "fetch", "--quiet", "origin", ref); err == nil {
 				_, err = gitOut(ctx, root, "worktree", "add", "-b", local, "--", dest, "FETCH_HEAD")
+				added.NewBranch = err == nil
 			}
 		}
 		if err != nil {
@@ -106,7 +111,7 @@ func (m *Manager) Add(ctx context.Context, dir string, opts AddOptions) (Added, 
 		if _, err := gitOut(ctx, root, "worktree", "add", "-b", branch, "--", dest, from); err != nil {
 			return Added{}, fmt.Errorf("worktree: %w", err)
 		}
-		added.BaseRef = from
+		added.BaseRef, added.NewBranch = from, true
 	default:
 		return Added{}, fmt.Errorf("worktree: unknown mode %q", opts.Mode)
 	}
@@ -144,23 +149,60 @@ func (m *Manager) storageDirectory(repo string) (string, error) {
 	return dir, nil
 }
 
-// checkoutBranch adds a worktree at dest on a branch; "origin/x" with no
-// local x makes x track it.
-func checkoutBranch(ctx context.Context, root, dest, branch string) error {
-	local := strings.TrimPrefix(branch, "origin/")
-	var err error
-	if _, verr := gitOut(ctx, root, "rev-parse", "--verify", "--quiet", "refs/heads/"+local); verr == nil {
+// checkoutBranch adds a worktree at dest on a branch. A local branch is
+// checked out as it is. A remote branch "r/x" checks out a local x tracking
+// it: origin's reuses an existing local x, and another remote's, when x is
+// taken, gets "r-x". A bare x that only origin has tracks origin/x.
+func checkoutBranch(ctx context.Context, root, dest, branch string) (created bool, err error) {
+	exists := func(ref string) bool {
+		_, err := gitOut(ctx, root, "rev-parse", "--verify", "--quiet", ref)
+		return err == nil
+	}
+	local, remoteRef := branch, ""
+	switch {
+	case exists("refs/heads/" + branch):
+	case exists("refs/remotes/" + branch):
+		remote, name, _ := strings.Cut(branch, "/")
+		local, remoteRef = name, branch
+		if exists("refs/heads/" + name) {
+			if remote == "origin" {
+				remoteRef = ""
+			} else {
+				local = remote + "-" + name
+			}
+		}
+	default:
+		remoteRef = "origin/" + branch
+	}
+	if remoteRef == "" {
 		_, err = gitOut(ctx, root, "worktree", "add", "--", dest, local)
 	} else {
-		_, err = gitOut(ctx, root, "worktree", "add", "--track", "-b", local, "--", dest, "origin/"+local)
+		_, err = gitOut(ctx, root, "worktree", "add", "--track", "-b", local, "--", dest, remoteRef)
 	}
-	if err != nil && strings.Contains(err.Error(), "already") {
-		return fmt.Errorf("worktree: %s is already checked out in another worktree; open that one instead", local)
+	if err != nil && strings.Contains(err.Error(), "already") && !strings.Contains(err.Error(), "already exists") {
+		return false, fmt.Errorf("worktree: %s is already checked out in another worktree; open that one instead", local)
 	}
 	if err != nil {
-		return fmt.Errorf("worktree: %w", err)
+		return false, fmt.Errorf("worktree: %w", err)
 	}
-	return nil
+	return remoteRef != "", nil
+}
+
+// Discard removes a worktree Add made for a workspace that was never
+// recorded, and the branch Add created for it, which holds nothing else yet.
+func (m *Manager) Discard(ctx context.Context, dir string, added Added) error {
+	if err := m.Remove(ctx, dir, added.Path, true); err != nil {
+		return err
+	}
+	if !added.NewBranch || added.Branch == "" || strings.HasPrefix(added.Branch, "-") {
+		return nil
+	}
+	root, err := m.RepoRoot(ctx, dir)
+	if err != nil {
+		return err
+	}
+	_, err = gitOut(ctx, root, "branch", "-D", "--", added.Branch)
+	return err
 }
 
 // Recreate puts back a removed worktree at path on its branch.

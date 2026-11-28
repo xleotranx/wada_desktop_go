@@ -174,7 +174,9 @@ section with the work panel's switch.
 `chat.Starters` view. On `chat.Changed` it reads the new chat's folder off the UI
 thread; a stored conversation or a chat without a folder clears the read. Only the
 latest read lands, and only while the same new chat still shows that folder. A
-folder that cannot be read says so under the composer.
+folder that cannot be read says so under the composer. With a remote backend
+(`agent.Status().RemoteHost` set) the folder is on that host, so nothing is read
+and no starters show; changing hosts reads the folder again.
 
 The read counts the folder's top-level files, skipping hidden files, directories and
 symlinks. Code is a source extension or a project marker such as `go.mod`,
@@ -439,9 +441,10 @@ while navigating conversations but is not saved across launches:
 - **Uncommitted Git changes** reads the local Git repository containing the
   conversation's absolute folder. It includes staged, unstaged and untracked
   files, excluding ignored files. Paths are relative to the repository root,
-  including changes outside a conversation's subfolder. It uses local Git even
-  with a remote backend; an absent folder, Git executable or repository is
-  reported. It does not assume the app's working directory when no folder is set.
+  including changes outside a conversation's subfolder. With a remote backend
+  the folder is on that host, so it reads nothing and says the changes can only
+  be read for a folder on this computer; an absent folder, Git executable or
+  repository is reported. It does not assume the app's working directory when no folder is set.
 - **Changes since the base** is offered for a conversation in a worktree workspace
   that has a base ref. It reads `agent.WorkspacesKey.BaseChanges`: the workspace's
   files against the merge base with its base, committed or not, untracked included.
@@ -745,7 +748,11 @@ space of its directory.
   `kernel.Scope` screen buffer (`2,000`-line scrollback), and lists the terminals
   again; leaving the tab detaches the live binary WebSocket stream without killing
   the PTY. It reattaches when `agent.StatusChanged` reports a new `agent.Ready`
-  attempt. Closing a tab leaves its terminal running; Kill in its header ends it
+  attempt. When a stream falls behind and wadad loses some of its output (the
+  terminal supervisor's per-reader queue or a connection's 4 MiB output backlog
+  is full), wadad attaches again once the backlog halves and sends a screen
+  reset (`ESC c`) and the fresh snapshot on the same channel, so the screen
+  redraws instead of missing bytes. Closing a tab leaves its terminal running; Kill in its header ends it
   and closes the tab. A tab whose terminal the backend no longer lists closes.
 - **Screen.** The buffer moves the cursor, erases, inserts and deletes lines and
   characters, scrolls, switches the alternate screen (`47`/`1047`/`1049`), saves

@@ -691,11 +691,18 @@ func (c *clientConn) enqueue(msgType int, data []byte) {
 	}
 }
 
-func (c *clientConn) enqueueTermOutput(data []byte) {
+// enqueueTermOutput queues a terminal output frame unless the backlog is past
+// termSoftBytes, and reports whether it did. A closed connection counts as
+// queued: there is nothing to catch up.
+func (c *clientConn) enqueueTermOutput(data []byte) bool {
 	c.mu.Lock()
-	if c.closed || c.queuedByte+len(data) > termSoftBytes {
+	if c.closed {
 		c.mu.Unlock()
-		return
+		return true
+	}
+	if c.queuedByte+len(data) > termSoftBytes {
+		c.mu.Unlock()
+		return false
 	}
 	c.queue = append(c.queue, queuedFrame{msgType: websocket.BinaryMessage, data: data})
 	c.queuedByte += len(data)
@@ -704,6 +711,69 @@ func (c *clientConn) enqueueTermOutput(data []byte) {
 	case c.wake <- struct{}{}:
 	default:
 	}
+	return true
+}
+
+// terminalResync resets the client's screen ahead of a fresh snapshot.
+const terminalResync = "\x1bc"
+
+// resyncTerminal replaces chID's attachment to termID after the client missed
+// output: once the backlog has drained to half of termSoftBytes, it attaches
+// again, queues a screen reset and the new snapshot on the same channel, and
+// returns the new attachment's output. False means the binding is gone.
+func (c *clientConn) resyncTerminal(bctx context.Context, termID string, chID uint8) (<-chan []byte, bool) {
+	tb, ok := c.server.cfg.Backend.(TerminalBackend)
+	if !ok {
+		return nil, false
+	}
+	tick := time.NewTicker(50 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		c.mu.Lock()
+		room := c.queuedByte <= termSoftBytes/2
+		c.mu.Unlock()
+		if room {
+			break
+		}
+		select {
+		case <-bctx.Done():
+			return nil, false
+		case <-c.done:
+			return nil, false
+		case <-tick.C:
+		}
+	}
+	actx, cancel := context.WithTimeout(bctx, binaryFrameTimeout)
+	_, snap, outCh, detach, err := tb.AttachTerminal(actx, c.id, protocol.TerminalAttachRequest{ID: termID})
+	cancel()
+	if err != nil {
+		if bctx.Err() == nil {
+			c.endTerminalChannel(termID, chID)
+		}
+		return nil, false
+	}
+	frame := protocol.EncodeBinaryFrame(protocol.OpTermOutput, chID, append([]byte(terminalResync), snap...))
+	c.mu.Lock()
+	b, bound := c.termChannels[chID]
+	if !bound || b.termID != termID || bctx.Err() != nil || c.closed {
+		c.mu.Unlock()
+		detach()
+		return nil, false
+	}
+	old := b.detach
+	b.detach = detach
+	c.termChannels[chID] = b
+	c.queue = append(c.queue, queuedFrame{msgType: websocket.BinaryMessage, data: frame})
+	c.queuedByte += len(frame)
+	c.mu.Unlock()
+	select {
+	case c.wake <- struct{}{}:
+	default:
+	}
+	if old != nil {
+		old()
+	}
+	return outCh, true
 }
 
 func (c *clientConn) closeNow() {
@@ -1471,7 +1541,12 @@ func (s *Server) withCreationReceipt(ctx context.Context, key, kind, reqHash str
 			log.Printf("wadad: record %s receipt for %s: %v", kind, id, perr)
 		}
 	} else if err != nil {
-		// The backend reports nothing was created, so the key may be used again.
+		if ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			// Stopped partway, so whether anything was made is unknown: the
+			// key stays reserved and a retry with it is refused as unknown.
+			return nil, &protocol.RPCError{Code: protocol.ErrCodeOutcomeUnknown, Message: kind + " creation was interrupted; its outcome is unknown: " + err.Error()}
+		}
+		// The backend refused the request, so the key may be used again.
 		_ = s.store.DeleteCreationReceipt(context.WithoutCancel(ctx), key)
 	}
 	if err != nil {
@@ -1693,17 +1768,22 @@ func (c *clientConn) bindTerminalChannel(termID string, outCh <-chan []byte, det
 		c.mu.Unlock()
 		return 0, nil, errors.New("connection closed")
 	}
+	// The binding termID had is ended once the lock is released: its detach
+	// waits on the terminal worker.
+	var old termBinding
 	if oldCh, exists := c.termToChan[termID]; exists {
-		old := c.termChannels[oldCh]
+		old = c.termChannels[oldCh]
 		delete(c.termChannels, oldCh)
 		delete(c.termToChan, termID)
+	}
+	defer func() {
 		if old.cancel != nil {
 			old.cancel()
 		}
 		if old.detach != nil {
 			old.detach()
 		}
-	}
+	}()
 	var chID uint8
 	for range 255 {
 		c.nextChan++
@@ -1762,7 +1842,15 @@ func (c *clientConn) bindTerminalChannel(termID string, outCh <-chan []byte, det
 					}
 					return
 				}
-				c.enqueueTermOutput(protocol.EncodeBinaryFrame(protocol.OpTermOutput, chID, chunk))
+				// A nil chunk, or a frame the backlog refuses, means the
+				// client's screen missed output: redraw it from a new snapshot.
+				if chunk == nil || !c.enqueueTermOutput(protocol.EncodeBinaryFrame(protocol.OpTermOutput, chID, chunk)) {
+					next, ok := c.resyncTerminal(bctx, termID, chID)
+					if !ok {
+						return
+					}
+					outCh = next
+				}
 			}
 		}
 	}()

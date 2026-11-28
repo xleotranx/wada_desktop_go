@@ -524,3 +524,25 @@ func TestTheChangesTabShowsAWorkspacesChanges(t *testing.T) {
 		h.Flush()
 	}
 }
+
+func TestUncommittedChangesOfARemoteHostAreNotReadHere(t *testing.T) {
+	dir := repository(t) // the same path can exist on both machines
+	writeFile(t, dir, "local.txt", "local change\n")
+	h, p, a, ctl := start(t)
+	a.State.RemoteHost = "devbox"
+	ctl.Open(agent.Session{ID: "s1", Directory: dir})
+	h.Flush()
+	tt := panel(p)
+	tt.Frame()
+	if err := tt.Click("Change source"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("Uncommitted Git changes"); err != nil {
+		t.Fatal(err)
+	}
+	h.Flush()
+	tt.Frame()
+	if tt.HasText("local.txt") || !tt.HasText("Uncommitted changes can only be read for a folder on this computer") {
+		t.Fatalf("remote Git view: %q", tt.Texts())
+	}
+}

@@ -226,3 +226,72 @@ func TestWorktreeIncludeLeavesTrackedFilesToTheCheckout(t *testing.T) {
 		t.Fatalf("ignored local.env = %q, %v; want it copied", got, err)
 	}
 }
+
+func TestCheckoutTracksABranchOfAnyRemote(t *testing.T) {
+	root := initTestRepo(t)
+	upstream := initTestRepo(t)
+	runGit(t, upstream, "branch", "feature")
+	runGit(t, upstream, "branch", "main-line")
+	runGit(t, root, "remote", "add", "origin", upstream)
+	runGit(t, root, "remote", "add", "upstream", upstream)
+	runGit(t, root, "fetch", "--quiet", "upstream")
+	runGit(t, root, "branch", "main-line") // a local branch already has the name
+	mgr := New(t.TempDir())
+
+	got, err := mgr.Add(t.Context(), root, AddOptions{Mode: protocol.StartCheckoutBranch, From: "upstream/feature"})
+	if err != nil || got.Branch != "feature" {
+		t.Fatalf("upstream/feature = %q, %v", got.Branch, err)
+	}
+	out, err := gitOut(t.Context(), got.Path, "rev-parse", "--abbrev-ref", "feature@{upstream}")
+	if err != nil || strings.TrimSpace(out) != "upstream/feature" {
+		t.Fatalf("feature tracks %q, %v", out, err)
+	}
+	taken, err := mgr.Add(t.Context(), root, AddOptions{Mode: protocol.StartCheckoutBranch, From: "upstream/main-line"})
+	if err != nil || taken.Branch != "upstream-main-line" {
+		t.Fatalf("upstream/main-line = %q, %v", taken.Branch, err)
+	}
+	// origin's main-line reuses the local branch of that name.
+	fromOrigin, err := mgr.Add(t.Context(), root, AddOptions{Mode: protocol.StartCheckoutBranch, From: "origin/main-line"})
+	if err != nil || fromOrigin.Branch != "main-line" {
+		t.Fatalf("origin/main-line = %q, %v", fromOrigin.Branch, err)
+	}
+}
+
+func TestPatchCountsTreatHunkLinesAsContent(t *testing.T) {
+	patch := "diff --git a/q.sql b/q.sql\n--- a/q.sql\n+++ b/q.sql\n@@ -1,3 +1,2 @@\n--- old comment\n -- kept\n+++ counter\n" +
+		"diff --git a/r.sql b/r.sql\n--- a/r.sql\n+++ b/r.sql\n@@ -1 +1 @@\n-x\n+y\n"
+	if added, removed := countPatchLines(patch); added != 2 || removed != 2 {
+		t.Fatalf("counts = +%d -%d, want +2 -2", added, removed)
+	}
+}
+
+func TestDiscardDeletesOnlyTheBranchAddCreated(t *testing.T) {
+	root := initTestRepo(t)
+	runGit(t, root, "branch", "existing")
+	mgr := New(t.TempDir())
+
+	fresh, err := mgr.Add(t.Context(), root, AddOptions{Slug: "scratch"})
+	if err != nil || !fresh.NewBranch {
+		t.Fatalf("branch-off = %+v, %v", fresh, err)
+	}
+	if err := mgr.Discard(t.Context(), root, fresh); err != nil {
+		t.Fatal(err)
+	}
+	if mgr.BranchExists(t.Context(), root, fresh.Branch) {
+		t.Fatalf("branch %s outlived its discarded worktree", fresh.Branch)
+	}
+	if _, err := os.Stat(fresh.Path); !os.IsNotExist(err) {
+		t.Fatalf("worktree still at %s: %v", fresh.Path, err)
+	}
+
+	kept, err := mgr.Add(t.Context(), root, AddOptions{Mode: protocol.StartCheckoutBranch, From: "existing"})
+	if err != nil || kept.NewBranch {
+		t.Fatalf("checkout of existing = %+v, %v", kept, err)
+	}
+	if err := mgr.Discard(t.Context(), root, kept); err != nil {
+		t.Fatal(err)
+	}
+	if !mgr.BranchExists(t.Context(), root, "existing") {
+		t.Fatal("discarding a checkout deleted the branch it checked out")
+	}
+}

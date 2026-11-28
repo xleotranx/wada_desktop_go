@@ -5,6 +5,7 @@ package harness
 import (
 	"context"
 	"io"
+	"os"
 	"os/exec"
 	"sync"
 )
@@ -24,7 +25,8 @@ type ManagedProcess struct {
 	done     chan struct{}
 }
 
-// StartProcess starts bin with args in dir inside a managed process tree.
+// StartProcess starts bin with args in dir inside a managed process tree,
+// with the daemon's environment plus env.
 func StartProcess(ctx context.Context, dir, bin string, args, env []string) (*ManagedProcess, error) {
 	cmd := exec.CommandContext(ctx, bin, args...)
 	configureCmd(cmd, bin, args)
@@ -32,7 +34,8 @@ func StartProcess(ctx context.Context, dir, bin string, args, env []string) (*Ma
 		cmd.Dir = dir
 	}
 	if len(env) > 0 {
-		cmd.Env = env
+		// env adds to the daemon's environment; a later entry wins.
+		cmd.Env = append(os.Environ(), env...)
 	}
 
 	stdin, err := cmd.StdinPipe()

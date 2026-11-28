@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"wada-desktop-go/internal/contract/agent"
 	"wada-desktop-go/internal/contract/chat"
 
 	"github.com/xleotranx/wada-kit/contract/shell"
@@ -21,6 +22,7 @@ type Plugin struct {
 	ctx  *kernel.Context
 	chat chat.Controller
 	scan kernel.Task
+	host string // the backend's remote host, "" for this machine
 
 	folder folderStarters
 }
@@ -39,15 +41,30 @@ func (*Plugin) Manifest() kernel.Manifest {
 func (p *Plugin) Setup(c *kernel.Context) error {
 	p.ctx = c
 	p.chat = kernel.Require(c, chat.ControllerKey)
+	if a, ok := kernel.Use(c, agent.ServiceKey); ok {
+		p.host = a.Status().RemoteHost
+	}
 	kernel.On(c, chat.Changed, p.changed)
+	kernel.On(c, agent.StatusChanged, func(st agent.Status) {
+		if st.RemoteHost == p.host {
+			return
+		}
+		// The same path names a folder on another machine now.
+		p.host = st.RemoteHost
+		p.scan.Cancel()
+		p.folder = folderStarters{}
+		p.changed(p.chat.Current())
+		p.ctx.Invalidate()
+	})
 	p.changed(p.chat.Current())
 	return kernel.Contribute(c, chat.Starters, "starters.folder", 0, shell.View{Render: p.view})
 }
 
 // changed follows the open chat: a new chat with a folder gets its starters,
-// and any other conversation lets the old scan go.
+// and any other conversation lets the old scan go. A remote host's folder is
+// on that host, out of this machine's reach, so it gets none.
 func (p *Plugin) changed(conv chat.Conversation) {
-	if conv.Session != "" || conv.Directory == "" {
+	if conv.Session != "" || conv.Directory == "" || p.remote() {
 		had := p.folder.dir != ""
 		p.scan.Cancel()
 		p.folder = folderStarters{}
@@ -62,6 +79,12 @@ func (p *Plugin) changed(conv chat.Conversation) {
 	p.scanFolder(conv.Directory)
 }
 
+// remote reports that the backend runs on another machine.
+func (p *Plugin) remote() bool {
+	a, ok := kernel.Use(p.ctx, agent.ServiceKey)
+	return ok && a.Status().RemoteHost != ""
+}
+
 // scanFolder reads the folder for its starters. Only the latest read lands,
 // and only while the same new chat still shows its folder.
 func (p *Plugin) scanFolder(dir string) {
@@ -71,7 +94,7 @@ func (p *Plugin) scanFolder(dir string) {
 		return readFolder(ctx, dir)
 	}, func(info folderInfo, err error) {
 		conv := p.chat.Current()
-		if conv.Session != "" || conv.Directory != dir {
+		if conv.Session != "" || conv.Directory != dir || p.remote() {
 			return
 		}
 		p.folder.loading = false

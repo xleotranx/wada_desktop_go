@@ -80,7 +80,8 @@ leaves the workspace in place.
 External workers get the same tools over MCP. The orchestrator serves a
 streamable-HTTP MCP server (`internal/daemon/mcp`) on a free loopback port,
 apart from wadad's own listener, and gives each worker its own bearer token
-when it starts: Claude Code through `--mcp-config`, Codex through
+when it starts: Claude Code through an `--mcp-config` file only the user
+can read, removed when the process ends, Codex through
 `-c mcp_servers.wada.*` with the token in `WADA_MCP_TOKEN`, and an ACP agent
 through `session/new`'s `mcpServers` when its `initialize` says it takes HTTP
 servers. A worker calls the tools as itself: its folder is the conversation's
@@ -269,8 +270,11 @@ Worktree workspaces are made by `workspaces.Service` with `worktree.Manager.Add`
   `worktree` fetches `origin`, then makes a worktree under the daemon's
   configured worktree directory, using a repository hash to group its checkouts.
   The default is `<DataDir>/worktrees`. The new worktree branches off a ref (`branch-off`, default
-  origin's default branch), checks out a branch (`checkout-branch`, tracking
-  `origin/<branch>` when it is only remote), or checks out a pull request
+  origin's default branch), checks out a branch (`checkout-branch`: a
+  local branch as it is; a remote one, `<remote>/<branch>` or a bare name only
+  `origin` has, as a local `<branch>` tracking it, reusing a local branch of that
+  name for `origin` and naming it `<remote>-<branch>` for another remote when the
+  name is taken), or checks out a pull request
   (`checkout-pr`: the head branch for one from the same repository, else
   a local copy of `refs/pull/N/head`). It copies the files `.worktreeinclude` lists
   that Git doesn't track in the main checkout, and none the new checkout already has.

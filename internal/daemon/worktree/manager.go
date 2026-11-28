@@ -417,10 +417,17 @@ func untrackedPatch(dir, rel string) (string, int) {
 	return b.String(), len(lines)
 }
 
+// countPatchLines counts a unified diff's added and removed lines. Only lines
+// inside hunks count, so a "---" or "+++" there is content, not a file header.
 func countPatchLines(patch string) (added, removed int) {
+	inHunk := false
 	for _, line := range strings.Split(patch, "\n") {
 		switch {
-		case strings.HasPrefix(line, "+++") || strings.HasPrefix(line, "---"):
+		case strings.HasPrefix(line, "@@"):
+			inHunk = true
+		case strings.HasPrefix(line, "diff "):
+			inHunk = false // the next file's header
+		case !inHunk:
 		case strings.HasPrefix(line, "+"):
 			added++
 		case strings.HasPrefix(line, "-"):

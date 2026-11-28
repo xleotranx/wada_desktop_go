@@ -217,9 +217,18 @@ func (p *changeView) readChanges() {
 	id, mode, directory := p.session, p.mode, p.directory
 	based, hasBase := p.base()
 	record, hasRecord := kernel.Use(p.ctx, agent.WorkspacesKey)
+	// A remote host's folder is on that host: the same path here, if any, is
+	// another repository.
+	remote := false
+	if a, ok := kernel.Use(p.ctx, agent.ServiceKey); ok {
+		remote = a.Status().RemoteHost != ""
+	}
 	kernel.Go(p.ctx, &p.load, func(ctx context.Context) ([]agent.FileChange, error) {
 		switch mode {
 		case uncommittedChanges:
+			if remote {
+				return nil, errors.New("uncommitted changes can only be read for a folder on this computer")
+			}
 			return gitChanges(ctx, directory)
 		case baseChanges:
 			if !hasBase || !hasRecord {

@@ -98,7 +98,7 @@ func (s *Service) Create(ctx context.Context, req protocol.WorkspaceCreateReques
 		added, err := s.git.Add(ctx, p.Root, worktree.AddOptions{Mode: req.Mode, From: req.From, PR: req.PR, Slug: req.Slug})
 		if err != nil {
 			if added.Path != "" {
-				_ = s.git.Remove(ctx, p.Root, added.Path, true)
+				_ = s.git.Discard(ctx, p.Root, added)
 			}
 			return protocol.WorkspaceInfo{}, err
 		}
@@ -108,8 +108,9 @@ func (s *Service) Create(ctx context.Context, req protocol.WorkspaceCreateReques
 		row.AutoName = req.Slug == "" && req.Title == "" && cmp.Or(req.Mode, protocol.StartBranchOff) == protocol.StartBranchOff
 		w, err := s.addWorkspace(ctx, row)
 		if err != nil {
-			// The worktree is this call's own, with nothing in it yet.
-			_ = s.git.Remove(ctx, p.Root, added.Path, true)
+			// The worktree and any branch made for it are this call's own,
+			// with nothing in them yet.
+			_ = s.git.Discard(ctx, p.Root, added)
 		}
 		return w, err
 	case protocol.IsolationExisting:

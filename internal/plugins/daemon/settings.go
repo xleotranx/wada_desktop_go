@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/google/uuid"
 	"github.com/oneo-me/onevra/source/components"
+	"github.com/oneo-me/onevra/source/icons/lucide"
 	"github.com/xleotranx/wada-kit/contract/settings"
 	"github.com/xleotranx/wada-kit/kernel"
 	"github.com/xleotranx/wada-kit/native"
@@ -30,10 +31,14 @@ type remoteForm struct {
 	authFailed     bool   // the active host refused the connection
 	authPassword   string // typed in answer to that
 	daemonPassword string
-	pairingURL     string
-	pairingKey     string
-	notice         string
-	err            string
+	// The dialogs open on this page, and what each one has to say.
+	addOpen      bool
+	addErr       string
+	passwordOpen bool
+	passwordErr  string
+	// pairErr and hostsErr are the page's own failures.
+	pairErr  string
+	hostsErr string
 
 	loadHostsTask  kernel.Task
 	saveHostTask   kernel.Task
@@ -59,7 +64,7 @@ type providerForm struct {
 func (p *Plugin) contributeSettings(c *kernel.Context) {
 	kernel.Contribute(c, settings.Sections, "daemon.agent", 10, settings.Section{
 		Title:       "Daemon",
-		Description: "The background coding-agent daemon (wadad). Conversations keep running even if you close this window.",
+		Description: "The background daemon (wadad) that keeps your conversations running when this window closes.",
 		Render:      p.daemonSection,
 	})
 	kernel.Contribute(c, settings.Sections, "daemon.providers", 11, settings.Section{
@@ -87,157 +92,241 @@ func (p *Plugin) daemonSection(c *ui.Context) {
 	if p.activeHost != nil {
 		activeHost = p.activeHost.Get()
 	}
-	targetLabel := cmp.Or(activeHost, "Local wadad")
-
-	text := "Connecting to " + targetLabel + "…"
-	switch {
-	case p.status.Err != nil:
-		text = "Daemon error: " + p.status.Err.Error()
-	case p.status.State == agent.Ready:
-		mode := "external"
-		if p.managed {
-			mode = "managed"
-		} else if activeHost != "" {
-			mode = "remote"
-		}
-		ver := cmp.Or(p.status.Version, version)
-		text = targetLabel + " (" + ver + " · " + mode + ")"
-	case p.status.State == agent.Down:
-		text = targetLabel + " disconnected"
-	case p.status.State == agent.Stopped:
-		text = targetLabel + " stopped"
-	}
-	ui.Text(c, text).TextColor(pal.Text)
-	if p.status.Origin != "" {
-		ui.Text(c, p.status.Origin).FontSize(11.5).TextColor(pal.Muted)
-	}
-	ui.Row(c).Gap(8).Children(func() {
-		components.Button(c, "Reconnect", components.ButtonSecondary).OnClick(p.Reconnect)
-		if activeHost == "" {
-			components.Button(c, "Restart Daemon", components.ButtonSecondary).OnClick(p.Restart)
+	ui.Column(c.Key("daemon-settings")).FillWidth().MinWidth(0).MaxWidth(600).Gap(24).Children(func() {
+		p.statusBlock(c, pal, activeHost)
+		p.hostsGroup(c, pal, activeHost)
+		if p.status.State == agent.Ready {
+			p.shareGroup(c, pal)
 		}
 	})
-	p.remoteSettingsSection(c, pal, activeHost)
+	p.hostDialog(c, pal)
+	p.passwordDialog(c, pal)
 }
 
-func (p *Plugin) remoteSettingsSection(c *ui.Context, pal native.Palette, activeHost string) {
-	if p.remote.err != "" {
-		ui.Text(c, p.remote.err).FontSize(12).TextColor(pal.DangerText)
+// statusBlock is the daemon's state, how to recover it, and the password a
+// host asks for.
+func (p *Plugin) statusBlock(c *ui.Context, pal native.Palette, activeHost string) {
+	target := "this Mac"
+	if activeHost != "" {
+		target = activeHost
 	}
-	if p.remote.notice != "" {
-		ui.Text(c, p.remote.notice).FontSize(12).TextColor(pal.GreenBadge)
+	text, dot := "Connected to "+target, pal.GreenBadge
+	switch p.status.State {
+	case agent.Connecting:
+		text, dot = "Connecting to "+target+"…", pal.Warning
+	case agent.Down:
+		text, dot = "Not connected to "+target, pal.Danger
+	case agent.Stopped:
+		text, dot = "The daemon is not running", pal.Muted
+	case agent.Ready:
 	}
-	if p.remote.authFailed && activeHost != "" {
-		ui.Column(c.Key("host-auth")).FillWidth().Gap(6).Padding(8, 0, 0, 0).Children(func() {
-			ui.Text(c, activeHost+" needs its password").FontSize(13).FontWeight(600).TextColor(pal.Text)
-			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Box(c.Key("host-auth-input")).Grow(1).MinWidth(0).Children(func() {
-					components.TextBox(c, &p.remote.authPassword, components.TextBoxOptions{}).
-						FillWidth().Placeholder("Remote daemon password").Password().OnSubmit(p.retryWithPassword)
-				})
-				components.Button(c, "Connect", components.ButtonPrimary).OnClick(p.retryWithPassword)
-			})
-		})
-	}
-
-	if p.status.State == agent.Ready {
-		ui.Column(c.Key("daemon-pairing")).FillWidth().Gap(8).Padding(8, 0, 0, 0).Children(func() {
-			ui.Text(c, "Remote pairing & password").FontSize(13).FontWeight(600).TextColor(pal.Text)
-			ui.Row(c).Gap(8).Children(func() {
-				components.Button(c, "Copy Pairing Link", components.ButtonSecondary).OnClick(p.copyPairingLink)
-			})
-			if p.remote.pairingURL != "" {
-				ui.Box(c).FillWidth().Padding(8).Radius(6).Background(pal.DetailBg).Children(func() {
-					ui.Column(c).FillWidth().Gap(2).Children(func() {
-						ui.Text(c, p.remote.pairingURL).Font("monospace").FontSize(11).TextColor(pal.Text)
-						if p.remote.pairingKey != "" {
-							ui.Text(c, "Key: "+p.remote.pairingKey).Font("monospace").FontSize(10.5).TextColor(pal.Muted)
-						}
-					})
-				})
+	authPrompt := p.remote.authFailed && activeHost != ""
+	ui.Column(c.Key("daemon-status")).FillWidth().MinWidth(0).Gap(8).Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
+			ui.Box(c).Size(8, 8).Radius(4).Background(dot).Shrink(0)
+			ui.Text(c, text).FontSize(13.5).FontWeight(500).TextColor(pal.Text).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
+			// A refused host waits for its password: Connect is the way back,
+			// and redialing without it only refuses again.
+			if !authPrompt && (p.status.State == agent.Down || p.status.State == agent.Stopped) {
+				components.Button(c, "Reconnect", components.ButtonSecondary).OnClick(p.Reconnect)
+				if activeHost == "" {
+					components.Button(c, "Restart Daemon", components.ButtonGhost).OnClick(p.Restart)
+				}
 			}
-			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Box(c.Key("daemon-pw-input")).Grow(1).MinWidth(0).Children(func() {
-					components.TextBox(c, &p.remote.daemonPassword, components.TextBoxOptions{}).
-						FillWidth().Placeholder("Optional remote daemon password").Password()
-				})
-				components.Button(c, "Set Password", components.ButtonSecondary).OnClick(func() {
-					// Clearing is the Clear button's: an empty field is a slip.
-					if p.remote.daemonPassword == "" {
-						p.remote.err = "Enter a password to set, or use Clear to remove it"
-						p.remote.notice = ""
-						p.ctx.Invalidate()
-						return
-					}
-					p.updateDaemonPassword(p.remote.daemonPassword)
-				})
-				components.Button(c, "Clear", components.ButtonGhost).OnClick(func() {
-					p.remote.daemonPassword = ""
-					p.updateDaemonPassword("")
-				})
-			})
 		})
-	}
-
-	ui.Column(c.Key("daemon-hosts")).FillWidth().Gap(8).Padding(8, 0, 0, 0).Children(func() {
-		ui.Text(c, "Saved daemon hosts").FontSize(13).FontWeight(600).TextColor(pal.Text)
-		p.hostRow(c, pal, "Local wadad", "", "Default local daemon", activeHost == "")
-		for _, h := range p.remote.hosts {
-			rec := h
-			detail := cmp.Or(rec.RelayURL, rec.Endpoint)
-			p.hostRow(c, pal, rec.Name, rec.Name, detail, activeHost == rec.Name)
+		if authPrompt || p.status.Err != nil {
+			ui.Column(c).FillWidth().MinWidth(0).Padding(0, 0, 0, 18).Gap(8).Children(func() {
+				if p.status.Err != nil && !authPrompt {
+					problem(c, pal, p.status.Err.Error())
+				}
+				if authPrompt {
+					problem(c, pal, activeHost+" needs its password")
+					ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+						ui.Box(c.Key("host-auth-input")).Grow(1).MinWidth(0).Children(func() {
+							components.TextBox(c, &p.remote.authPassword, components.TextBoxOptions{}).
+								FillWidth().Placeholder("Password").Password().Label("Password").OnSubmit(p.retryWithPassword)
+						})
+						components.Button(c, "Connect", components.ButtonPrimary).OnClick(p.retryWithPassword)
+					})
+				}
+			})
 		}
+	})
+}
 
-		ui.Text(c, "Add remote host").FontSize(12).FontWeight(500).TextColor(pal.Muted).Padding(4, 0, 0, 0)
-		ui.Row(c).FillWidth().Gap(6).Children(func() {
-			ui.Box(c.Key("host-name")).Width(120).Children(func() {
-				components.TextBox(c, &p.remote.newName, components.TextBoxOptions{}).FillWidth().Placeholder("Name")
+// shareGroup shares this daemon: a pairing link for another device, and the
+// password it must give.
+func (p *Plugin) shareGroup(c *ui.Context, pal native.Palette) {
+	ui.Column(c.Key("daemon-share")).FillWidth().MinWidth(0).Gap(10).Children(func() {
+		groupTitle(c, pal, "Share this daemon", "Copy a link that connects another device to this daemon.")
+		ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+			components.Button(c, "Copy Pairing Link", components.ButtonSecondary).OnClick(p.copyPairingLink)
+			components.Button(c, "Password…", components.ButtonGhost).OnClick(p.openPassword)
+		})
+		problem(c, pal, p.remote.pairErr)
+	})
+}
+
+// hostsGroup is the daemon Wada talks to: this Mac's, then the saved ones.
+func (p *Plugin) hostsGroup(c *ui.Context, pal native.Palette, activeHost string) {
+	ui.Column(c.Key("daemon-hosts")).FillWidth().MinWidth(0).Gap(10).Children(func() {
+		groupTitle(c, pal, "Hosts", "Where the agent runs.")
+		ui.Column(c).Role(ui.RoleRadioGroup).Label("Hosts").FillWidth().Children(func() {
+			p.hostChoice(c, pal, "This Mac", "Local daemon", "", activeHost == "", false)
+			for _, h := range p.remote.hosts {
+				rec := h
+				p.hostChoice(c, pal, rec.Name, cmp.Or(rec.RelayURL, rec.Endpoint), rec.Name, activeHost == rec.Name, true)
+			}
+		})
+		ui.Row(c).Children(func() {
+			components.Button(c, "Add a host…", components.ButtonSecondary).OnClick(p.openAddHost)
+		})
+		problem(c, pal, p.remote.hostsErr)
+	})
+}
+
+// hostChoice is one host as a radio row: clicking it switches to that daemon.
+func (p *Plugin) hostChoice(c *ui.Context, pal native.Palette, label, detail, hostID string, active, saved bool) {
+	ui.Row(c.Key("host:" + cmp.Or(hostID, "local"))).FillWidth().AlignItems(ui.Center).Gap(2).Children(func() {
+		id := hostID
+		choice := ui.ButtonBase(c).Role(ui.RoleRadio).Checked(active).Label("Use " + label).
+			FillWidth().Grow(1).MinWidth(0).Radius(8).Padding(8).Cursor(ui.CursorPointer)
+		if choice.Hovered() && !active {
+			choice.Background(pal.Hover)
+		}
+		choice.OnClick(func() {
+			if !active {
+				p.switchHost(id)
+			}
+		})
+		choice.Children(func() {
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
+				icon, tint := lucide.Circle(), pal.Muted
+				if active {
+					icon, tint = lucide.CircleCheck(), pal.Orange
+				}
+				ui.Icon(c, icon).FontSize(16).Shrink(0).TextColor(tint)
+				ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
+					ui.Text(c, label).FontSize(13.5).FontWeight(500).TextColor(pal.Text).SingleLine().Ellipsis("…")
+					if detail != "" {
+						ui.Text(c, detail).FontSize(12).TextColor(pal.Muted).SingleLine().Ellipsis("…")
+					}
+				})
 			})
-			ui.Box(c.Key("host-target")).Grow(1).MinWidth(0).Children(func() {
+		})
+		if saved {
+			components.Button(c, "Remove", components.ButtonGhost).Label("Remove " + label).
+				OnClick(func() { p.removeHost(id) })
+		}
+	})
+}
+
+// hostDialog adds a daemon: a pairing link or an address, plus what the host
+// may ask for.
+func (p *Plugin) hostDialog(c *ui.Context, pal native.Palette) {
+	native.Dialog(c, &p.remote.addOpen, 480, "Add a host", func() {
+		ui.Text(c, "Add a host").FontSize(14).FontWeight(600).TextColor(pal.Text)
+		ui.Text(c, "Paste a pairing link from the other daemon, or enter its address.").
+			FontSize(12.5).LineHeight(1.5).TextColor(pal.Muted)
+		ui.Row(c).FillWidth().Gap(12).Children(func() {
+			labeledField(c, pal, "host-name", "Name", 1, func() {
+				components.TextBox(c, &p.remote.newName, components.TextBoxOptions{}).
+					FillWidth().Placeholder("Work Mac").Label("Host name")
+			})
+			labeledField(c, pal, "host-target", "Address", 2, func() {
 				components.TextBox(c, &p.remote.newTarget, components.TextBoxOptions{}).
-					FillWidth().Placeholder("#offer= link, host:port or ssh://user@host")
+					FillWidth().Placeholder("host:port, ssh://user@host or #offer= link").Label("Host address")
 			})
 		})
-		ui.Row(c).FillWidth().Gap(6).Children(func() {
-			ui.Box(c.Key("host-credential")).Grow(1).MinWidth(0).Children(func() {
+		ui.Row(c).FillWidth().Gap(12).Children(func() {
+			labeledField(c, pal, "host-credential", "Credential (optional)", 1, func() {
 				components.TextBox(c, &p.remote.newCredential, components.TextBoxOptions{}).
-					FillWidth().Placeholder("Daemon credential (optional)").Password()
+					FillWidth().Placeholder("Token").Password().Label("Host credential")
 			})
-			ui.Box(c.Key("host-relay-token")).Grow(1).MinWidth(0).Children(func() {
+			labeledField(c, pal, "host-relay-token", "Relay token (optional)", 1, func() {
 				components.TextBox(c, &p.remote.newRelayToken, components.TextBoxOptions{}).
-					FillWidth().Placeholder("Relay token (optional)").Password()
+					FillWidth().Placeholder("Token").Password().Label("Relay token")
+			})
+			labeledField(c, pal, "host-pass", "Password (optional)", 1, func() {
+				components.TextBox(c, &p.remote.newPassword, components.TextBoxOptions{}).
+					FillWidth().Placeholder("Password").Password().Label("Remote password")
 			})
 		})
-		ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-			ui.Box(c.Key("host-pass")).Grow(1).MinWidth(0).Children(func() {
-				components.TextBox(c, &p.remote.newPassword, components.TextBoxOptions{}).
-					FillWidth().Placeholder("Remote password (optional)").Password()
-			})
+		ui.Text(c, "Credentials are saved on this Mac; a password is kept only for this run.").
+			FontSize(11.5).TextColor(pal.Muted)
+		problem(c, pal, p.remote.addErr)
+		ui.Row(c).FillWidth().Gap(8).Justify(ui.End).Children(func() {
+			components.Button(c, "Cancel", components.ButtonSecondary).OnClick(p.closeAddHost)
 			components.Button(c, "Add & Connect", components.ButtonPrimary).OnClick(p.addAndConnectHost)
 		})
 	})
 }
 
-func (p *Plugin) hostRow(c *ui.Context, pal native.Palette, label, hostID, detail string, active bool) {
-	ui.Row(c.Key("host-row:"+cmp.Or(hostID, "local"))).FillWidth().AlignItems(ui.Center).Gap(8).
-		Padding(6, 8).Radius(6).Background(pal.Raised).Children(func() {
-		ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-			ui.Text(c, label).FontSize(12.5).FontWeight(500).TextColor(pal.Text).SingleLine()
-			ui.Text(c, detail).FontSize(11).TextColor(pal.Muted).SingleLine().Ellipsis("…")
+// passwordDialog sets the password remote clients must give, or removes it.
+func (p *Plugin) passwordDialog(c *ui.Context, pal native.Palette) {
+	native.Dialog(c, &p.remote.passwordOpen, 420, "Remote password", func() {
+		ui.Text(c, "Remote password").FontSize(14).FontWeight(600).TextColor(pal.Text)
+		ui.Text(c, "Other devices must enter this password to connect.").
+			FontSize(12.5).LineHeight(1.5).TextColor(pal.Muted)
+		components.TextBox(c, &p.remote.daemonPassword, components.TextBoxOptions{}).
+			FillWidth().Placeholder("New password").Password().Label("Remote daemon password").OnSubmit(p.savePassword)
+		problem(c, pal, p.remote.passwordErr)
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+			components.Button(c, "Remove Password", components.ButtonGhost).OnClick(p.removePassword)
+			ui.Box(c).Grow(1)
+			components.Button(c, "Cancel", components.ButtonSecondary).OnClick(p.closePassword)
+			components.Button(c, "Save", components.ButtonPrimary).OnClick(p.savePassword)
 		})
-		if active {
-			ui.Box(c).Padding(2, 8).Radius(99).Background(pal.GreenBadge.Alpha(.15)).Children(func() {
-				ui.Text(c, "Active").FontSize(11).FontWeight(500).TextColor(pal.GreenBadge)
-			})
-		} else {
-			id := hostID
-			components.Button(c, "Connect", components.ButtonSecondary).OnClick(func() { p.switchHost(id) })
-		}
-		if hostID != "" {
-			id := hostID
-			components.Button(c, "Remove", components.ButtonGhost).OnClick(func() { p.removeHost(id) })
+	})
+}
+
+func (p *Plugin) openAddHost() {
+	p.remote.addOpen = true
+	p.remote.addErr = ""
+}
+
+func (p *Plugin) closeAddHost() {
+	p.remote.addOpen = false
+	p.remote.addErr = ""
+}
+
+func (p *Plugin) openPassword() {
+	p.remote.passwordOpen = true
+	p.remote.passwordErr = ""
+	p.remote.daemonPassword = ""
+}
+
+func (p *Plugin) closePassword() {
+	p.remote.passwordOpen = false
+	p.remote.passwordErr = ""
+	p.remote.daemonPassword = ""
+}
+
+// groupTitle is a group's heading and its one-line caption.
+func groupTitle(c *ui.Context, pal native.Palette, title, caption string) {
+	ui.Column(c).FillWidth().Gap(3).Children(func() {
+		ui.Text(c, title).FontSize(14).FontWeight(500).TextColor(pal.Text)
+		if caption != "" {
+			ui.Text(c, caption).FontSize(12).TextColor(pal.Muted)
 		}
 	})
+}
+
+// labeledField stacks a small label over a control, so a filled field keeps
+// its name.
+func labeledField(c *ui.Context, pal native.Palette, key, label string, grow float32, control func()) {
+	ui.Column(c.Key(key)).Grow(grow).MinWidth(0).Gap(4).Children(func() {
+		ui.Text(c, label).FontSize(12).FontWeight(500).TextColor(pal.Muted)
+		control()
+	})
+}
+
+// problem is the failure text under the control that failed.
+func problem(c *ui.Context, pal native.Palette, msg string) {
+	if msg == "" {
+		return
+	}
+	ui.Text(c, msg).FontSize(12).LineHeight(1.45).TextColor(pal.Danger)
 }
 
 func (p *Plugin) loadHosts() {
@@ -246,11 +335,12 @@ func (p *Plugin) loadHosts() {
 		return client.LoadHosts(dataDir)
 	}, func(list []client.HostRecord, err error) {
 		if err != nil {
-			p.remote.err = err.Error()
+			p.remote.hostsErr = err.Error()
 			p.ctx.Invalidate()
 			return
 		}
 		p.remote.hosts = list
+		p.remote.hostsErr = ""
 		p.ctx.Invalidate()
 	})
 }
@@ -261,8 +351,7 @@ func (p *Plugin) switchHost(name string) {
 	if p.activeHost == nil {
 		return
 	}
-	p.remote.err = ""
-	p.remote.notice = ""
+	p.remote.pairErr = ""
 	_ = p.activeHost.Set(name)
 	p.Reconnect()
 }
@@ -298,7 +387,7 @@ func (p *Plugin) addAndConnectHost() {
 	target := strings.TrimSpace(p.remote.newTarget)
 	pw := p.remote.newPassword
 	if name == "" || target == "" {
-		p.remote.err = "Host name and #offer= link, endpoint or ssh:// host are required"
+		p.remote.addErr = "Enter a name and the host's address"
 		p.ctx.Invalidate()
 		return
 	}
@@ -313,7 +402,7 @@ func (p *Plugin) addAndConnectHost() {
 		return struct{}{}, client.SaveHost(dataDir, rec)
 	}, func(_ struct{}, err error) {
 		if err != nil {
-			p.remote.err = err.Error()
+			p.remote.addErr = err.Error()
 			p.ctx.Invalidate()
 			return
 		}
@@ -322,7 +411,8 @@ func (p *Plugin) addAndConnectHost() {
 		p.remote.newPassword = ""
 		p.remote.newCredential = ""
 		p.remote.newRelayToken = ""
-		p.remote.err = ""
+		p.remote.addErr = ""
+		p.remote.addOpen = false
 		p.setHostPassword(name, pw)
 		p.loadHosts()
 		p.switchHost(name)
@@ -336,7 +426,7 @@ func (p *Plugin) removeHost(name string) {
 		return struct{}{}, client.RemoveHost(dataDir, name)
 	}, func(_ struct{}, err error) {
 		if err != nil {
-			p.remote.err = err.Error()
+			p.remote.hostsErr = err.Error()
 			p.ctx.Invalidate()
 			return
 		}
@@ -351,7 +441,7 @@ func (p *Plugin) removeHost(name string) {
 func (p *Plugin) copyPairingLink() {
 	cli, err := p.current()
 	if err != nil {
-		p.remote.err = err.Error()
+		p.remote.pairErr = err.Error()
 		p.ctx.Invalidate()
 		return
 	}
@@ -359,27 +449,37 @@ func (p *Plugin) copyPairingLink() {
 		return cli.PairingOffer(ctx, "")
 	}, func(resp protocol.PairingOfferResponse, err error) {
 		if err != nil {
-			p.remote.err = err.Error()
+			p.remote.pairErr = err.Error()
 			p.ctx.Invalidate()
 			return
 		}
-		p.remote.err = ""
-		p.remote.pairingURL = resp.URL
-		p.remote.pairingKey = resp.ServerPubKey
+		p.remote.pairErr = ""
 		if cerr := p.host.Copy(resp.URL); cerr == nil {
-			p.remote.notice = "Copied pairing link to clipboard"
 			p.host.Toast(ui.Toast{Title: "Copied pairing link", Type: "success"})
 		} else {
-			p.remote.notice = "Pairing link ready"
+			p.remote.pairErr = "Could not copy the pairing link: " + cerr.Error()
 		}
 		p.ctx.Invalidate()
 	})
 }
 
+// savePassword sets the password typed in the dialog. Removing it is Remove
+// Password's: an empty field is a slip.
+func (p *Plugin) savePassword() {
+	if p.remote.daemonPassword == "" {
+		p.remote.passwordErr = "Enter a password, or use Remove Password."
+		p.ctx.Invalidate()
+		return
+	}
+	p.updateDaemonPassword(p.remote.daemonPassword)
+}
+
+func (p *Plugin) removePassword() { p.updateDaemonPassword("") }
+
 func (p *Plugin) updateDaemonPassword(pw string) {
 	cli, err := p.current()
 	if err != nil {
-		p.remote.err = err.Error()
+		p.remote.passwordErr = err.Error()
 		p.ctx.Invalidate()
 		return
 	}
@@ -387,20 +487,21 @@ func (p *Plugin) updateDaemonPassword(pw string) {
 		return struct{}{}, cli.SetPassword(ctx, pw)
 	}, func(_ struct{}, err error) {
 		if err != nil {
-			p.remote.err = err.Error()
+			p.remote.passwordErr = err.Error()
 			p.ctx.Invalidate()
 			return
 		}
-		p.remote.err = ""
 		p.remote.daemonPassword = ""
+		p.remote.passwordErr = ""
+		p.remote.passwordOpen = false
 		if host := p.activeHost.Get(); host != "" {
 			// The connection to it stays open; the next one needs the password.
 			p.setHostPassword(host, pw)
 		}
 		if pw == "" {
-			p.remote.notice = "Remote daemon password cleared"
+			p.host.Toast(ui.Toast{Title: "Remote password removed", Type: "success"})
 		} else {
-			p.remote.notice = "Remote daemon password updated"
+			p.host.Toast(ui.Toast{Title: "Remote password updated", Type: "success"})
 		}
 		p.ctx.Invalidate()
 	})

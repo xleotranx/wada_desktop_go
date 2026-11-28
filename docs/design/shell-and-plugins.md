@@ -889,11 +889,13 @@ end the app when it asks for the microphone.
 
 ## Daemon pairing & multi-host settings
 
-`internal/plugins/daemon` contributes Settings → Daemon controls to copy a
-`#offer=` remote pairing link (`daemon.pairing.offer`), set or clear the
-bcrypt remote daemon password (`daemon.password.set`), and switch between
-`Local wadad` and saved remote profiles in `<DataDir>/hosts.json`.
-Add remote host takes a name and an `#offer=` link, direct WebSocket endpoint,
+`internal/plugins/daemon` contributes Settings → Daemon: the connection's state,
+with Reconnect and Restart Daemon while it is down; the hosts as radio rows
+(this Mac first) that switch on click; and Share this daemon, with Copy Pairing
+Link (`daemon.pairing.offer`) and the remote password (`daemon.password.set`).
+Add a host… and Password… open dialogs, so their fields and failures stay off
+the page.
+Add a host takes a name and an `#offer=` link, direct WebSocket endpoint,
 or `ssh://` target. Direct endpoints default to port 6767. The form also accepts
 an optional daemon credential, relay token and password. The credential and relay token are saved in the profile; a
 password is kept in memory for this run of the app only and is used each time

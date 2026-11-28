@@ -345,7 +345,7 @@ func TestDaemonSettingsPairingAndMultiHost(t *testing.T) {
 
 	p.copyPairingLink()
 	waitFor(t, h, "pairing link copied", func() bool {
-		return strings.Contains(hostFake.Copied, "#offer=") && p.remote.pairingURL == hostFake.Copied
+		return strings.Contains(hostFake.Copied, "#offer=")
 	})
 
 	p.remote.newName = "remote-box"
@@ -357,8 +357,33 @@ func TestDaemonSettingsPairingAndMultiHost(t *testing.T) {
 
 	tt := ui.NewTester(p.daemonSection, 520, 640)
 	tt.Frame()
-	if !tt.HasText("remote-box") || !tt.HasText("Copy Pairing Link") {
-		t.Fatalf("daemonSection missing expected multi-host UI: %q", tt.Texts())
+	for _, want := range []string{"remote-box", "Connected to remote-box", "Hosts", "Share this daemon", "Copy Pairing Link", "Add a host"} {
+		if !tt.HasText(want) {
+			t.Fatalf("daemonSection missing %q: %q", want, tt.Texts())
+		}
+	}
+}
+
+func TestAddHostDialogShowsItsOwnProblem(t *testing.T) {
+	_, p, _, _, _ := startDaemonHarness(t)
+	tt := ui.NewTester(p.daemonSection, 520, 900)
+	tt.Frame()
+	if err := tt.Click("Add a host…"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !tt.HasText("Credential (optional)") {
+		t.Fatalf("the add host dialog did not open: %q", tt.Texts())
+	}
+	if err := tt.Click("Add & Connect"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if p.remote.addErr == "" || !p.remote.addOpen {
+		t.Fatalf("addErr = %q, open = %v", p.remote.addErr, p.remote.addOpen)
+	}
+	if !tt.HasText("Enter a name and the host's address") {
+		t.Fatalf("the dialog's problem is missing: %q", tt.Texts())
 	}
 }
 
@@ -408,14 +433,15 @@ func TestReplacingALoginCancelsThePreviousOne(t *testing.T) {
 func TestSetPasswordWithAnEmptyFieldClearsNothing(t *testing.T) {
 	h, p, _, _, _ := startDaemonHarness(t)
 	waitFor(t, h, "connected", func() bool { return p.Status().State == agent.Ready })
-	tt := ui.NewTester(p.daemonSection, 520, 640)
+	p.remote.passwordOpen = true
+	tt := ui.NewTester(p.daemonSection, 520, 900)
 	tt.Frame()
-	if err := tt.Click("Set Password"); err != nil {
+	if err := tt.Click("Save"); err != nil {
 		t.Fatal(err)
 	}
 	time.Sleep(50 * time.Millisecond)
 	h.Flush()
-	if !strings.Contains(p.remote.err, "Enter a password") || p.remote.notice != "" {
-		t.Fatalf("err = %q, notice = %q", p.remote.err, p.remote.notice)
+	if !strings.Contains(p.remote.passwordErr, "Enter a password") || !p.remote.passwordOpen {
+		t.Fatalf("passwordErr = %q, open = %v", p.remote.passwordErr, p.remote.passwordOpen)
 	}
 }

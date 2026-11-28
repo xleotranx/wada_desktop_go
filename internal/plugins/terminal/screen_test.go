@@ -125,3 +125,51 @@ func TestAltScreenKeepsTheSavedCursor(t *testing.T) {
 		t.Fatalf("restored cursor = (%d,%d), want (2,4)", s.cy, s.cx)
 	}
 }
+
+func TestScreenTUIEditingAndPrivateModes(t *testing.T) {
+	s := newScreen(20, 4)
+	s.Write([]byte("abcdef\x1b[1;3H\x1b[2P")) // delete 2 chars at col 3 -> "abef"
+	if got := s.Line(0); got != "abef" {
+		t.Fatalf("after DCH = %q, want abef", got)
+	}
+	s.Write([]byte("\x1b[2@XY")) // insert 2 chars -> "abXYef"
+	if got := s.Line(0); got != "abXYef" {
+		t.Fatalf("after ICH = %q, want abXYef", got)
+	}
+	s.Write([]byte("\x1b[1;2H\x1b[2X")) // erase 2 chars -> "a  Yef"
+	if got := s.Line(0); got != "a  Yef" {
+		t.Fatalf("after ECH = %q, want %q", got, "a  Yef")
+	}
+
+	runs, ok := s.LineRuns(0, true, true)
+	if !ok || len(runs) != 3 || runs[0].text != "a" || runs[0].style != runNormal ||
+		runs[1].text != " " || runs[1].style != runCursorFilled ||
+		runs[2].text != " Yef" || runs[2].style != runNormal {
+		t.Fatalf("focused LineRuns = %+v, ok=%v", runs, ok)
+	}
+	runs, ok = s.LineRuns(0, true, false)
+	if !ok || len(runs) != 3 || runs[1].style != runCursorOutline {
+		t.Fatalf("unfocused LineRuns = %+v, ok=%v", runs, ok)
+	}
+
+	s.Write([]byte("\x1b[?1;25l\x1b[?2004h"))
+	if s.appCursor || !s.cursorHidden || !s.bracketedPaste {
+		t.Fatalf("modes = appCursor:%v cursorHidden:%v bracketedPaste:%v", s.appCursor, s.cursorHidden, s.bracketedPaste)
+	}
+	if _, ok := s.LineRuns(0, true, true); ok {
+		t.Fatal("expected hidden cursor without reverse cells to report ok=false")
+	}
+	// TUI software cursor via SGR reverse video (\x1b[7m...\x1b[27m) while hardware cursor is hidden.
+	s.Write([]byte("\x1b[2;1H> /\x1b[7m \x1b[27m\x1b[38;5;7mok"))
+	runs, ok = s.LineRuns(1, true, true)
+	if !ok || len(runs) != 3 || runs[0].text != "> /" || runs[0].style != runNormal ||
+		runs[1].text != " " || runs[1].style != runReverse ||
+		runs[2].text != "ok" || runs[2].style != runNormal {
+		t.Fatalf("SGR reverse cursor LineRuns = %+v, ok=%v", runs, ok)
+	}
+
+	s.Write([]byte("\x1b[?1;25h\x1b[?2004l"))
+	if !s.appCursor || s.cursorHidden || s.bracketedPaste {
+		t.Fatalf("modes after toggle = appCursor:%v cursorHidden:%v bracketedPaste:%v", s.appCursor, s.cursorHidden, s.bracketedPaste)
+	}
+}

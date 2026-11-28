@@ -6,7 +6,6 @@ import (
 	"strconv"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"github.com/oneo-me/onevra/source/icons/lucide"
 	"github.com/xleotranx/wada-kit/native"
 	"wada-desktop-go/internal/contract/tabs"
@@ -21,7 +20,7 @@ const (
 	viewportPadY = 10
 )
 
-// paneView is a terminal tab: its header, output and input.
+// paneView is a terminal tab: its header, interactive viewport, and status bar.
 func (p *Plugin) paneView(c *ui.Context, t tabs.Tab) {
 	pal := native.PaletteFor(c)
 	active, hasActive := p.activeTerminal()
@@ -29,7 +28,7 @@ func (p *Plugin) paneView(c *ui.Context, t tabs.Tab) {
 	ui.Column(c.Key("terminal-pane")).Fill().Background(pal.Bg).Label("Terminal").Children(func() {
 		p.paneHeader(c, pal, t, active, hasActive)
 		ui.Box(c).FillWidth().Height(1).Shrink(0).Background(pal.Hairline)
-		p.paneViewport(c, pal, hasActive)
+		p.paneViewport(c, pal, active, hasActive)
 		ui.Box(c).FillWidth().Height(1).Shrink(0).Background(pal.Hairline)
 		p.paneFooter(c, pal, active, hasActive)
 	})
@@ -72,8 +71,21 @@ func (p *Plugin) iconButton(c *ui.Context, pal native.Palette, key, label, tip s
 	b.Children(func() { ui.Icon(c, icon).FontSize(13).TextColor(pal.Muted) })
 }
 
-func (p *Plugin) paneViewport(c *ui.Context, pal native.Palette, hasActive bool) {
-	ui.Column(c.Key("viewport")).Bind(&p.viewport).FillWidth().Grow(1).MinHeight(0).Background(pal.DetailBg).Children(func() {
+func (p *Plugin) paneViewport(c *ui.Context, pal native.Palette, active contractterm.Info, hasActive bool) {
+	svc := c.Services()
+	vp := ui.Column(c.Key("viewport")).Bind(&p.viewport).FillWidth().Grow(1).MinHeight(0).Background(pal.DetailBg).Label("Terminal viewport")
+	interactive := hasActive && active.Running
+	if interactive {
+		vp.Focusable().TextCaret(p.caretRect()).Cursor(ui.CursorText).
+			HandleInput(func(ev ui.InputEvent) bool { return p.handleInput(ev, svc) })
+		if p.focusViewport {
+			p.focusViewport = false
+			vp.Focus()
+		}
+	}
+	focused := p.viewport.Focused(c)
+
+	vp.Children(func() {
 		if p.errText != "" {
 			ui.Box(c).FillWidth().Padding(6, 12).Background(pal.Danger.Alpha(.12)).Children(func() {
 				ui.Text(c, p.errText).FontSize(11.5).TextColor(pal.DangerText)
@@ -88,10 +100,37 @@ func (p *Plugin) paneViewport(c *ui.Context, pal native.Palette, hasActive bool)
 		}
 
 		p.fitTo(c)
+		cw := p.cellWidth
+		if cw <= 0 {
+			cw = lineFontSize * 0.6
+		}
 		listKey := "term-lines:" + p.activeID
-		ui.List(c.Key(listKey), &p.listState, p.screen.LineCount()).Fill().Selectable().Padding(viewportPadY, viewportPadX).Gap(1).
+		ui.List(c.Key(listKey), &p.listState, p.screen.LineCount()).Fill().Padding(viewportPadY, viewportPadX).Gap(1).
 			ItemKey(func(i int) any { return i }).
 			Rows(func(r ui.ListRow) {
+				if runs, styled := p.screen.LineRuns(r.Index, interactive, focused); styled {
+					ui.Row(r.Context).AlignItems(ui.Center).Children(func() {
+						for _, run := range runs {
+							switch run.style {
+							case runNormal:
+								ui.Text(r.Context, run.text).Font("monospace").FontSize(lineFontSize).LineHeight(1.4).TextColor(pal.Text).SingleLine()
+							case runReverse:
+								ui.Box(r.Context).MinWidth(float32(run.cells) * cw).Height(lineHeight - 1).Background(pal.Text).Children(func() {
+									ui.Text(r.Context, run.text).Font("monospace").FontSize(lineFontSize).LineHeight(1.4).TextColor(pal.Bg).SingleLine()
+								})
+							case runCursorFilled:
+								ui.Box(r.Context).MinWidth(float32(run.cells) * cw).Height(lineHeight - 1).Background(pal.Text).Children(func() {
+									ui.Text(r.Context, run.text).Font("monospace").FontSize(lineFontSize).LineHeight(1.4).TextColor(pal.Bg).SingleLine()
+								})
+							case runCursorOutline:
+								ui.Box(r.Context).MinWidth(float32(run.cells) * cw).Height(lineHeight - 1).Border(1, pal.Muted).Children(func() {
+									ui.Text(r.Context, run.text).Font("monospace").FontSize(lineFontSize).LineHeight(1.4).TextColor(pal.Text).SingleLine()
+								})
+							}
+						}
+					})
+					return
+				}
 				line := p.screen.Line(r.Index)
 				if line == "" {
 					line = " "
@@ -118,38 +157,16 @@ func (p *Plugin) paneFooter(c *ui.Context, pal native.Palette, active contractte
 		}
 	}
 
-	ui.Column(c).FillWidth().Shrink(0).Padding(8, 12, 12, 12).Gap(8).Background(pal.Bg).Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
-			p.controlChip(c, pal, "ctrl-c", "Ctrl+C", func() { p.sendControl(0x03) }, hasActive && active.Running)
-			p.controlChip(c, pal, "ctrl-d", "Ctrl+D", func() { p.sendControl(0x04) }, hasActive && active.Running)
-			p.controlChip(c, pal, "clear", "Clear", p.clearScreen, hasActive)
-			ui.Spacer(c)
-			ui.Text(c, statusText).FontSize(11).TextColor(statusColor).SingleLine()
-		})
-
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-			ui.Box(c.Key("term-input")).Grow(1).MinWidth(0).Children(func() {
-				box := components.TextBox(c, &p.input, components.TextBoxOptions{
-					ReadOnly: !hasActive || !active.Running,
-				}).FillWidth().Placeholder("Type a command and press Enter…").OnSubmit(p.submitInput)
-				if p.focusInput {
-					box.Focus()
-					p.focusInput = false
-				}
-			})
-			sb := ui.ButtonBase(c.Key("send-cmd")).Label("Run command").Tooltip("Send Enter").Size(30, 30).Radius(7).
-				Center().Cursor(ui.CursorPointer)
-			if hasActive && active.Running {
-				sb.Background(pal.Selected).OnClick(p.submitInput)
-			}
-			sb.Children(func() {
-				col := pal.Faint
-				if hasActive && active.Running {
-					col = pal.Text
-				}
-				ui.Icon(c, lucide.CornerDownLeft()).FontSize(13).TextColor(col)
-			})
-		})
+	ui.Row(c).FillWidth().Shrink(0).Padding(8, 12).AlignItems(ui.Center).Gap(6).Background(pal.Bg).Children(func() {
+		p.controlChip(c, pal, "ctrl-c", "Ctrl+C", func() { p.sendControl(0x03) }, hasActive && active.Running)
+		p.controlChip(c, pal, "ctrl-d", "Ctrl+D", func() { p.sendControl(0x04) }, hasActive && active.Running)
+		p.controlChip(c, pal, "esc", "Esc", func() { p.sendControl(0x1b) }, hasActive && active.Running)
+		p.controlChip(c, pal, "clear", "Clear", p.clearScreen, hasActive)
+		ui.Spacer(c)
+		if hasActive && active.Running && !p.viewport.Focused(c) {
+			ui.Text(c, "Click terminal to type").FontSize(11).TextColor(pal.Faint).SingleLine()
+		}
+		ui.Text(c, statusText).FontSize(11).TextColor(statusColor).SingleLine()
 	})
 }
 

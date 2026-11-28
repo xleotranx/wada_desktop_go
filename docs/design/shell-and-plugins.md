@@ -747,12 +747,17 @@ space of its directory.
   the PTY. It reattaches when `agent.StatusChanged` reports a new `agent.Ready`
   attempt. Closing a tab leaves its terminal running; Kill in its header ends it
   and closes the tab. A tab whose terminal the backend no longer lists closes.
-- **Screen.** The buffer moves the cursor, erases, switches to the alternate
-  screen, saves and restores the cursor (`ESC 7`/`ESC 8`) and reverse-indexes
-  (`ESC M`). It skips charset designators (`ESC ( B` and the like) and OSC, DCS,
-  SOS, PM and APC strings without printing them. East Asian wide characters and
-  emoji take two cells; combining marks take none. The output list reads each
-  visible line from the buffer as it draws, copying nothing else.
+- **Screen.** The buffer moves the cursor, erases, inserts and deletes lines and
+  characters, scrolls, switches the alternate screen (`47`/`1047`/`1049`), saves
+  and restores the cursor (`ESC 7`/`ESC 8`, `CSI s`/`CSI u`) and reverse-indexes
+  (`ESC M`). It tracks the private modes it acts on: application cursor keys, a
+  hidden cursor (`?25l`) and bracketed paste (`?2004h`). SGR reverse video (`7`,
+  `27`) is kept per cell, so a TUI's software cursor and selections show. It
+  skips charset designators (`ESC ( B` and the like) and OSC, DCS, SOS, PM and
+  APC strings without printing them. East Asian wide characters and emoji take
+  two cells; combining marks take none. The output list reads each visible line
+  from the buffer as it draws, drawing a line with reverse cells or the cursor
+  as styled runs and every other line as one run of text.
 - **Size.** The PTY follows the pane: from the viewport's size in the last frame
   and the measured monospace cell, the plugin resizes the screen and the PTY
   (at least 20×4) when the columns or rows change, and a new or attached
@@ -760,8 +765,14 @@ space of its directory.
 - **Input.** Each attachment has one writer that sends input and resizes in the
   order they were made; when its queue (256) is full, the input is not sent and
   the pane says so.
-- **Controls.** Includes a monospace output list, clipboard copy, `Ctrl+C` (`0x03`),
-  `Ctrl+D` (`0x04`), `Clear`, and a command input sending `<line>\r`.
+- **Typing.** Clicking the viewport focuses it and keystrokes go straight to the
+  PTY without a composer: text and IME commits as bytes, keys as their
+  application-cursor or normal sequences (`Tab`, `Shift+Tab`, `Escape`,
+  shifted/alt `Enter`, `Backspace`, `Ctrl+<letter>`), ⌘ shortcuts left to the
+  app, and copy/paste through the clipboard with bracketed paste around it when
+  the terminal asked for it.
+- **Controls.** A monospace output list with the cursor drawn at the focus, plus
+  `Ctrl+C` (`0x03`), `Ctrl+D` (`0x04`), `Esc` (`0x1b`), `Clear` and the status.
 
 ## Worktree workspaces
 

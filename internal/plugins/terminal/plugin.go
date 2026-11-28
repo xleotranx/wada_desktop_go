@@ -56,15 +56,14 @@ type Plugin struct {
 	cols int
 	rows int
 
-	screen     *screen
-	listState  ui.ListState
-	viewport   ui.Handle
-	cellWidth  float32
-	fitCols    int
-	fitRows    int
-	input      string
-	focusInput bool
-	errText    string
+	screen        *screen
+	listState     ui.ListState
+	viewport      ui.Handle
+	cellWidth     float32
+	fitCols       int
+	fitRows       int
+	focusViewport bool
+	errText       string
 
 	loadTask   kernel.Task
 	createTask kernel.Task
@@ -195,7 +194,7 @@ func (p *Plugin) show(t tabs.Tab) {
 	p.shown = true
 	p.activeID = t.Ref
 	p.errText = ""
-	p.focusInput = true
+	p.focusViewport = true
 	if p.streamID != t.Ref {
 		p.screen.Reset()
 		p.attach(t.Ref)
@@ -561,22 +560,63 @@ func (p *Plugin) resize(cols, rows int) {
 	p.ctx.Invalidate()
 }
 
-func (p *Plugin) submitInput() {
-	cmd := p.input
-	p.input = ""
-	p.focusInput = true
-	p.sendBytes([]byte(cmd + "\r"))
-	p.ctx.Invalidate()
+func (p *Plugin) handleInput(ev ui.InputEvent, svc ui.Services) bool {
+	switch ev.Kind {
+	case ui.InputKeyDown:
+		data, ok := encodeKeyDown(ev, p.screen.appCursor)
+		if !ok {
+			return false
+		}
+		p.sendBytes(data)
+		return true
+	case ui.InputText:
+		if ev.Text == "" {
+			return false
+		}
+		p.sendBytes([]byte(ev.Text))
+		return true
+	case ui.InputCompose:
+		// Keep IME composition alive until it commits via InputText.
+		return true
+	case ui.InputCommand:
+		switch ev.Text {
+		case "paste", "pasteAndMatchStyle":
+			if text := svc.ReadClipboard(); text != "" {
+				p.sendBytes(pasteBytes(text, p.screen.bracketedPaste))
+			}
+			return true
+		case "copy":
+			p.copyOutput()
+			return true
+		}
+		return false
+	case ui.InputKeyUp, ui.InputPointerDown, ui.InputPointerUp, ui.InputPointerMove, ui.InputScroll, ui.InputSelect, ui.InputZoom:
+		return false
+	}
+	return false
+}
+
+func (p *Plugin) caretRect() ui.Rect {
+	cw := p.cellWidth
+	if cw <= 0 {
+		cw = lineFontSize * 0.6
+	}
+	return ui.Rect{
+		X: viewportPadX + float32(p.screen.cx)*cw,
+		Y: viewportPadY + float32(p.screen.cy)*lineHeight,
+		W: cw,
+		H: lineHeight,
+	}
 }
 
 func (p *Plugin) sendControl(b byte) {
-	p.focusInput = true
+	p.focusViewport = true
 	p.sendBytes([]byte{b})
 }
 
 func (p *Plugin) clearScreen() {
 	p.screen.Reset()
-	p.focusInput = true
+	p.focusViewport = true
 	if info, ok := p.activeTerminal(); ok && info.Running {
 		p.sendBytes([]byte{0x0c})
 	}

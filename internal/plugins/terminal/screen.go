@@ -24,18 +24,42 @@ const (
 	stateOSCEsc
 )
 
+type cell struct {
+	r   rune
+	rev bool
+}
+
+type runStyle uint8
+
+const (
+	runNormal runStyle = iota
+	runReverse
+	runCursorFilled
+	runCursorOutline
+)
+
+type lineRun struct {
+	text  string
+	style runStyle
+	cells int
+}
+
 // screen is a pure-Go UI-thread ANSI/VT screen and scrollback model fed from
 // reconnect snapshots and live PTY output bytes.
 type screen struct {
-	cols      int
-	rows      int
-	cx        int
-	cy        int
-	altScreen bool
-	grid      [][]rune
+	cols           int
+	rows           int
+	cx             int
+	cy             int
+	altScreen      bool
+	cursorHidden   bool
+	appCursor      bool
+	bracketedPaste bool
+	reverse        bool
+	grid           [][]cell
 	// savedGrid and altCX/altCY are the main screen while the alternate
 	// screen is shown; savedCX/savedCY are the cursor ESC 7 saved.
-	savedGrid  [][]rune
+	savedGrid  [][]cell
 	altCX      int
 	altCY      int
 	savedCX    int
@@ -52,7 +76,7 @@ func newScreen(cols, rows int) *screen {
 	return &screen{
 		cols: c,
 		rows: r,
-		grid: makeRuneGrid(c, r),
+		grid: makeCellGrid(c, r),
 	}
 }
 
@@ -66,14 +90,10 @@ func clampSize(cols, rows int) (int, int) {
 	return cols, rows
 }
 
-func makeRuneGrid(cols, rows int) [][]rune {
-	g := make([][]rune, rows)
+func makeCellGrid(cols, rows int) [][]cell {
+	g := make([][]cell, rows)
 	for i := range g {
-		row := make([]rune, cols)
-		for j := range row {
-			row[j] = ' '
-		}
-		g[i] = row
+		g[i] = blankRow(cols)
 	}
 	return g
 }
@@ -82,12 +102,16 @@ func (s *screen) Reset() {
 	s.cx = 0
 	s.cy = 0
 	s.altScreen = false
+	s.cursorHidden = false
+	s.appCursor = false
+	s.bracketedPaste = false
+	s.reverse = false
 	s.savedGrid = nil
 	s.scrollback = nil
 	s.state = stateGround
 	s.csiBuf.Reset()
 	s.utf8Buf = nil
-	s.grid = makeRuneGrid(s.cols, s.rows)
+	s.grid = makeCellGrid(s.cols, s.rows)
 }
 
 func (s *screen) Resize(cols, rows int) {
@@ -111,13 +135,13 @@ func (s *screen) refit(c, r int) {
 		s.grid = s.grid[drop:]
 		s.cy -= drop
 	}
-	next := makeRuneGrid(c, r)
+	next := makeCellGrid(c, r)
 	copyRows := min(len(s.grid), r)
 	for y := 0; y < copyRows; y++ {
 		copyCols := min(len(s.grid[y]), c)
 		copy(next[y][:copyCols], s.grid[y][:copyCols])
-		if copyCols > 0 && copyCols < len(s.grid[y]) && s.grid[y][copyCols] == wideTail {
-			next[y][copyCols-1] = ' ' // its second half was cut off
+		if copyCols > 0 && copyCols < len(s.grid[y]) && s.grid[y][copyCols].r == wideTail {
+			next[y][copyCols-1] = cell{r: ' '} // its second half was cut off
 		}
 	}
 	s.cols = c
@@ -247,14 +271,14 @@ func (s *screen) putRune(r rune) {
 	}
 	if s.cy >= 0 && s.cy < s.rows && s.cx >= 0 && s.cx+w <= s.cols {
 		row := s.grid[s.cy]
-		if row[s.cx] == wideTail && s.cx > 0 {
-			row[s.cx-1] = ' ' // overwrote the second half of a wide rune
+		if row[s.cx].r == wideTail && s.cx > 0 {
+			row[s.cx-1] = cell{r: ' '} // overwrote the second half of a wide rune
 		}
-		row[s.cx] = r
+		row[s.cx] = cell{r: r, rev: s.reverse}
 		if w == 2 {
-			row[s.cx+1] = wideTail
-		} else if s.cx+1 < s.cols && row[s.cx+1] == wideTail {
-			row[s.cx+1] = ' '
+			row[s.cx+1] = cell{r: wideTail, rev: s.reverse}
+		} else if s.cx+1 < s.cols && row[s.cx+1].r == wideTail {
+			row[s.cx+1] = cell{r: ' '}
 		}
 	}
 	s.cx += w
@@ -269,7 +293,7 @@ func (s *screen) reverseIndex() {
 	s.grid[0] = blankRow(s.cols)
 }
 
-func (s *screen) pushScrollback(row []rune) {
+func (s *screen) pushScrollback(row []cell) {
 	s.scrollback = append(s.scrollback, rowText(row))
 	if len(s.scrollback) > maxScreenScrollback {
 		s.scrollback = s.scrollback[len(s.scrollback)-maxScreenScrollback:]
@@ -298,8 +322,16 @@ func (s *screen) handleCSI(params string, cmd rune) {
 		s.cx = min(s.cols-1, s.cx+csiParam(params, 0, 1))
 	case 'D':
 		s.cx = max(0, s.cx-csiParam(params, 0, 1))
+	case 'E':
+		s.cy = min(s.rows-1, s.cy+csiParam(params, 0, 1))
+		s.cx = 0
+	case 'F':
+		s.cy = max(0, s.cy-csiParam(params, 0, 1))
+		s.cx = 0
 	case 'G':
 		s.cx = clampInt(csiParam(params, 0, 1)-1, 0, s.cols-1)
+	case 'd':
+		s.cy = clampInt(csiParam(params, 0, 1)-1, 0, s.rows-1)
 	case 'H', 'f':
 		row := clampInt(csiParam(params, 0, 1)-1, 0, s.rows-1)
 		col := clampInt(csiParam(params, 1, 1)-1, 0, s.cols-1)
@@ -333,34 +365,279 @@ func (s *screen) handleCSI(params string, cmd rune) {
 		case 2:
 			clearRowFrom(s.grid[s.cy], 0)
 		}
-	case 'h':
-		if params == "?1049" && !s.altScreen {
-			s.savedGrid = s.grid
-			s.altCX, s.altCY = s.cx, s.cy
-			s.grid = makeRuneGrid(s.cols, s.rows)
-			s.cx, s.cy = 0, 0
-			s.altScreen = true
-		}
-	case 'l':
-		if params == "?1049" && s.altScreen {
-			s.altScreen = false
-			if s.savedGrid != nil {
-				// The main screen keeps the size it had when the alternate
-				// one opened; fit it to the size the screen has now.
-				s.grid = s.savedGrid
-				s.cx, s.cy = s.altCX, s.altCY
-				s.refit(s.cols, s.rows)
-			} else {
-				s.grid = makeRuneGrid(s.cols, s.rows)
-				s.cx, s.cy = 0, 0
+	case 'L':
+		s.insertLines(csiParam(params, 0, 1))
+	case 'M':
+		s.deleteLines(csiParam(params, 0, 1))
+	case '@':
+		s.insertChars(csiParam(params, 0, 1))
+	case 'P':
+		s.deleteChars(csiParam(params, 0, 1))
+	case 'X':
+		clearRowRange(s.grid[s.cy], s.cx, s.cx+csiParam(params, 0, 1))
+	case 'S':
+		for range min(csiParam(params, 0, 1), s.rows) {
+			if !s.altScreen && len(s.grid) > 0 {
+				s.pushScrollback(s.grid[0])
 			}
-			s.savedGrid = nil
+			copy(s.grid, s.grid[1:])
+			s.grid[s.rows-1] = blankRow(s.cols)
+		}
+	case 'T':
+		for range min(csiParam(params, 0, 1), s.rows) {
+			copy(s.grid[1:], s.grid[:s.rows-1])
+			s.grid[0] = blankRow(s.cols)
+		}
+	case 's':
+		s.savedCX, s.savedCY = s.cx, s.cy
+	case 'u':
+		s.cx, s.cy = clampInt(s.savedCX, 0, s.cols-1), clampInt(s.savedCY, 0, s.rows-1)
+	case 'm':
+		s.handleSGR(params)
+	case 'h':
+		s.setPrivateModes(params, true)
+	case 'l':
+		s.setPrivateModes(params, false)
+	}
+}
+
+func (s *screen) handleSGR(params string) {
+	if params == "" {
+		s.reverse = false
+		return
+	}
+	parts := strings.Split(params, ";")
+	for i := 0; i < len(parts); i++ {
+		code := 0
+		if parts[i] != "" {
+			v, err := strconv.Atoi(parts[i])
+			if err != nil {
+				continue
+			}
+			code = v
+		}
+		switch code {
+		case 0:
+			s.reverse = false
+		case 7:
+			s.reverse = true
+		case 27:
+			s.reverse = false
+		case 38, 48, 58:
+			if i+1 < len(parts) {
+				switch parts[i+1] {
+				case "5":
+					i += 2
+				case "2":
+					i += 4
+				}
+			}
 		}
 	}
 }
 
+func (s *screen) insertLines(n int) {
+	if s.cy < 0 || s.cy >= s.rows {
+		return
+	}
+	n = min(n, s.rows-s.cy)
+	copy(s.grid[s.cy+n:], s.grid[s.cy:s.rows-n])
+	for y := s.cy; y < s.cy+n; y++ {
+		s.grid[y] = blankRow(s.cols)
+	}
+}
+
+func (s *screen) deleteLines(n int) {
+	if s.cy < 0 || s.cy >= s.rows {
+		return
+	}
+	n = min(n, s.rows-s.cy)
+	copy(s.grid[s.cy:], s.grid[s.cy+n:])
+	for y := s.rows - n; y < s.rows; y++ {
+		s.grid[y] = blankRow(s.cols)
+	}
+}
+
+func (s *screen) insertChars(n int) {
+	row := s.grid[s.cy]
+	if s.cx < 0 || s.cx >= s.cols {
+		return
+	}
+	n = min(n, s.cols-s.cx)
+	if row[s.cx].r == wideTail && s.cx > 0 {
+		row[s.cx-1] = cell{r: ' '}
+	}
+	copy(row[s.cx+n:], row[s.cx:s.cols-n])
+	clearRowRange(row, s.cx, s.cx+n)
+	if s.cols > 0 && row[s.cols-1].r == wideTail {
+		row[s.cols-1] = cell{r: ' '}
+	}
+}
+
+func (s *screen) deleteChars(n int) {
+	row := s.grid[s.cy]
+	if s.cx < 0 || s.cx >= s.cols {
+		return
+	}
+	n = min(n, s.cols-s.cx)
+	if row[s.cx].r == wideTail && s.cx > 0 {
+		row[s.cx-1] = cell{r: ' '}
+	}
+	copy(row[s.cx:], row[s.cx+n:])
+	clearRowRange(row, s.cols-n, s.cols)
+	if s.cx < s.cols && row[s.cx].r == wideTail {
+		row[s.cx] = cell{r: ' '}
+	}
+}
+
+func (s *screen) setPrivateModes(params string, set bool) {
+	if !strings.HasPrefix(params, "?") {
+		return
+	}
+	for mode := range strings.SplitSeq(strings.TrimPrefix(params, "?"), ";") {
+		switch mode {
+		case "1":
+			s.appCursor = set
+		case "25":
+			s.cursorHidden = !set
+		case "2004":
+			s.bracketedPaste = set
+		case "47", "1047", "1049":
+			if set {
+				s.enterAltScreen()
+			} else {
+				s.leaveAltScreen()
+			}
+		}
+	}
+}
+
+func (s *screen) enterAltScreen() {
+	if s.altScreen {
+		return
+	}
+	s.savedGrid = s.grid
+	s.altCX, s.altCY = s.cx, s.cy
+	s.grid = makeCellGrid(s.cols, s.rows)
+	s.cx, s.cy = 0, 0
+	s.altScreen = true
+}
+
+func (s *screen) leaveAltScreen() {
+	if !s.altScreen {
+		return
+	}
+	s.altScreen = false
+	if s.savedGrid != nil {
+		// The main screen keeps the size it had when the alternate
+		// one opened; fit it to the size the screen has now.
+		s.grid = s.savedGrid
+		s.cx, s.cy = s.altCX, s.altCY
+		s.refit(s.cols, s.rows)
+	} else {
+		s.grid = makeCellGrid(s.cols, s.rows)
+		s.cx, s.cy = 0, 0
+	}
+	s.savedGrid = nil
+}
+
+// CursorRow is the index of the cursor's row in LineCount.
+func (s *screen) CursorRow() int {
+	return s.historyLen() + s.cy
+}
+
+// LineRuns returns styled runs for line i when it contains either the hardware
+// cursor or SGR reverse-video cells (used by TUI apps like Pi and opencode for
+// software cursors and selection highlights). Plain lines return ok=false.
+func (s *screen) LineRuns(i int, showHardwareCursor, focused bool) ([]lineRun, bool) {
+	y := i - s.historyLen()
+	if y < 0 || y >= len(s.grid) {
+		return nil, false
+	}
+	row := s.grid[y]
+	if len(row) == 0 {
+		return nil, false
+	}
+	hwCol := -1
+	if showHardwareCursor && !s.cursorHidden && y == s.cy {
+		hwCol = clampInt(s.cx, 0, len(row)-1)
+		if row[hwCol].r == wideTail && hwCol > 0 {
+			hwCol--
+		}
+	}
+	hasRev := false
+	end := 0
+	for x, c := range row {
+		if c.rev {
+			hasRev = true
+		}
+		if c.rev || (c.r != ' ' && c.r != wideTail) {
+			end = x + 1
+		}
+	}
+	if !hasRev && hwCol < 0 {
+		return nil, false
+	}
+	if hwCol >= 0 {
+		hwEnd := hwCol + 1
+		if hwEnd < len(row) && row[hwEnd].r == wideTail {
+			hwEnd++
+		}
+		if hwEnd > end {
+			end = hwEnd
+		}
+	}
+
+	var runs []lineRun
+	var buf strings.Builder
+	curStyle := runNormal
+	curCells := 0
+	flush := func() {
+		if buf.Len() == 0 {
+			return
+		}
+		runs = append(runs, lineRun{text: buf.String(), style: curStyle, cells: curCells})
+		buf.Reset()
+		curCells = 0
+	}
+
+	for x := 0; x < end; x++ {
+		c := row[x]
+		if c.r == wideTail {
+			continue
+		}
+		r := c.r
+		if r == 0 {
+			r = ' '
+		}
+		w := 1
+		if x+1 < len(row) && row[x+1].r == wideTail {
+			w = 2
+		}
+		st := runNormal
+		switch {
+		case x == hwCol:
+			if focused {
+				st = runCursorFilled
+			} else {
+				st = runCursorOutline
+			}
+		case c.rev:
+			st = runReverse
+		}
+		if x == hwCol || curStyle == runCursorFilled || curStyle == runCursorOutline || st != curStyle {
+			flush()
+			curStyle = st
+		}
+		buf.WriteRune(r)
+		curCells += w
+	}
+	flush()
+	return runs, len(runs) > 0
+}
+
 // LineCount is the number of lines Line serves: the scrollback, then the
-// screen down to its last non-blank row (or the cursor's, with no history).
+// screen down to its last non-blank row (or the cursor's).
 func (s *screen) LineCount() int {
 	n := s.historyLen()
 	last := -1
@@ -370,7 +647,7 @@ func (s *screen) LineCount() int {
 			break
 		}
 	}
-	if n == 0 && s.cy > last {
+	if s.cy > last {
 		last = s.cy
 	}
 	return max(1, n+last+1)
@@ -433,27 +710,27 @@ func clampInt(v, lo, hi int) int {
 	return v
 }
 
-func clearRowFrom(row []rune, start int) {
+func clearRowFrom(row []cell, start int) {
 	clearRowRange(row, start, len(row))
 }
 
-func clearRowRange(row []rune, start, end int) {
+func clearRowRange(row []cell, start, end int) {
 	for i := max(0, start); i < min(len(row), end); i++ {
-		row[i] = ' '
+		row[i] = cell{r: ' '}
 	}
 }
 
-func blankRow(cols int) []rune {
-	row := make([]rune, cols)
+func blankRow(cols int) []cell {
+	row := make([]cell, cols)
 	for i := range row {
-		row[i] = ' '
+		row[i] = cell{r: ' '}
 	}
 	return row
 }
 
-func rowBlank(row []rune) bool {
-	for _, r := range row {
-		if r != ' ' && r != wideTail {
+func rowBlank(row []cell) bool {
+	for _, c := range row {
+		if c.rev || (c.r != ' ' && c.r != wideTail) {
 			return false
 		}
 	}
@@ -461,16 +738,16 @@ func rowBlank(row []rune) bool {
 }
 
 // rowText is a row's text without wide-rune tails or trailing spaces.
-func rowText(row []rune) string {
+func rowText(row []cell) string {
 	end := len(row)
-	for end > 0 && (row[end-1] == ' ' || row[end-1] == wideTail) {
+	for end > 0 && (row[end-1].r == ' ' || row[end-1].r == wideTail) {
 		end--
 	}
 	var b strings.Builder
 	b.Grow(end)
-	for _, r := range row[:end] {
-		if r != wideTail {
-			b.WriteRune(r)
+	for _, c := range row[:end] {
+		if c.r != wideTail {
+			b.WriteRune(c.r)
 		}
 	}
 	return b.String()

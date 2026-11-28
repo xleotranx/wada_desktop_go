@@ -320,19 +320,63 @@ func TestLiveANSIStreamInputAndControlKeys(t *testing.T) {
 		t.Fatalf("pane missing live output: %q", tt.Texts())
 	}
 
-	f.p.input = "go test ./..."
-	f.p.submitInput()
-	waitCond(t, f.h, "command delivered", func() bool { return len(st.sentInputs()) == 1 })
-	f.p.sendControl(0x03)
-	waitCond(t, f.h, "ctrl-c delivered", func() bool { return len(st.sentInputs()) == 2 })
+	tt.Type("go test ./...")
+	tt.Key(0, ui.KeyEnter)
+	waitCond(t, f.h, "command delivered", func() bool { return len(st.sentInputs()) == 2 })
+	tt.Key(ui.Ctrl, ui.KeyC)
+	waitCond(t, f.h, "ctrl-c delivered", func() bool { return len(st.sentInputs()) == 3 })
 	got := st.sentInputs()
-	if got[0] != "go test ./...\r" || got[1] != "\x03" {
+	if got[0] != "go test ./..." || got[1] != "\r" || got[2] != "\x03" {
 		t.Fatalf("sentInputs = %q", got)
 	}
 
 	f.p.copyOutput()
 	if !strings.Contains(f.host.Copied, "ok build done") {
 		t.Fatalf("copied clipboard text = %q", f.host.Copied)
+	}
+}
+
+func TestDirectTUIKeystrokesAndPaste(t *testing.T) {
+	f := startTerminalTest(t)
+	f.showTerminal(t, "term_1")
+	st := f.svc.latestStream("term_1")
+
+	tt := f.pane()
+	tt.Frame()
+
+	// Typing "/" and "@" must reach the PTY immediately (no composer buffering).
+	tt.TypeKey(0, ui.KeySlash, "/")
+	tt.TypeKey(ui.Shift, ui.Key2, "@")
+	tt.Key(0, ui.KeyDown)
+	tt.Key(0, ui.KeyTab)
+	tt.Key(ui.Shift, ui.KeyTab)
+	tt.Key(0, ui.KeyEscape)
+	tt.Key(ui.Shift, ui.KeyEnter)
+	tt.Key(ui.Alt, ui.KeyEnter)
+	tt.Key(0, ui.KeyBackspace)
+	tt.Key(ui.Ctrl, ui.KeyR)
+	// Super/Cmd shortcuts must pass through untouched so app shortcuts keep working.
+	tt.Key(ui.Super, ui.KeyK)
+
+	want := []string{"/", "@", "\x1b[B", "\t", "\x1b[Z", "\x1b", "\x1b[13;2u", "\x1b\r", "\x7f", "\x12"}
+	waitCond(t, f.h, "direct TUI keys delivered", func() bool { return len(st.sentInputs()) == len(want) })
+	if got := st.sentInputs(); !slices.Equal(got, want) {
+		t.Fatalf("sentInputs = %q, want %q", got, want)
+	}
+
+	// Enable application cursor keys (?1h) and bracketed paste (?2004h).
+	st.out <- []byte("\x1b[?1;2004h")
+	waitCond(t, f.h, "private modes applied", func() bool {
+		return f.p.screen.appCursor && f.p.screen.bracketedPaste
+	})
+	tt.Key(0, ui.KeyUp)
+	tt.SetClipboard("line1\nline2")
+	tt.Command("paste")
+
+	want = append(want, "\x1bOA", "\x1b[200~line1\rline2\x1b[201~")
+	waitCond(t, f.h, "app cursor and bracketed paste delivered", func() bool { return len(st.sentInputs()) == len(want) })
+	if got := st.sentInputs(); !slices.Equal(got, want) {
+		t.Fatalf("sentInputs = %q, want %q", got, want)
 	}
 }
 
@@ -442,8 +486,7 @@ func TestInputWhileAttachingWaitsForTheAttachment(t *testing.T) {
 	if f.p.streamID != "" {
 		t.Fatal("attachment finished synchronously; the test needs it pending")
 	}
-	f.p.input = "echo early"
-	f.p.submitInput()
+	f.p.sendBytes([]byte("echo early\r"))
 	if f.p.errText != "" {
 		t.Fatalf("input while attaching reported %q", f.p.errText)
 	}

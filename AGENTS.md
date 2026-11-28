@@ -236,7 +236,7 @@ The data directory is `$WADA_DATA_DIR`, or else
 - `wadad.db`: daemon server identity, epoch counters, idempotent creation and
   delivery receipts, sequenced timeline events, projects and their workspaces,
   and schedules. Pure-Go SQLite with numbered schema migrations, now at
-  schema 6. Future unsupported schemas are refused.
+  schema 7. Future unsupported schemas are refused.
 - `pig/durable.sqlite`: conversations' transcripts, metadata, and durable
   approval and task state (via `PiG/durable`).
 - `pig/baselines/`: lazy session diff baselines.

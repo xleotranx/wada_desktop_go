@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"net"
+	"net/http"
 	"net/http/httptest"
 	"net/netip"
 	"sync"
@@ -228,5 +229,43 @@ func TestClientAddrTrustsForwardedForOnlyFromTrustedProxies(t *testing.T) {
 		if got := rt.clientAddr(r); got != tc.want {
 			t.Errorf("clientAddr(%s, %q) = %q, want %q", tc.remote, tc.fwd, got, tc.want)
 		}
+	}
+}
+
+func TestARefusedDaemonProofIsNotARegistration(t *testing.T) {
+	upgrader := websocket.Upgrader{}
+	// A relay that asks for the key proof and closes the connection, as one
+	// refusing the proof does.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ws, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer ws.Close()
+		_, challenge, err := newDaemonChallenge()
+		if err != nil {
+			return
+		}
+		var zero [SessionIDSize]byte
+		_ = ws.WriteMessage(websocket.BinaryMessage, EncodeMuxFrame(RelayOpChallenge, zero, challenge))
+		_, _, _ = ws.ReadMessage()
+		_ = ws.WriteControl(websocket.CloseMessage,
+			websocket.FormatCloseMessage(websocket.ClosePolicyViolation, "daemon key proof failed"), time.Now().Add(time.Second))
+	}))
+	defer srv.Close()
+
+	kp, err := GenerateKeypair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	dc := &DaemonConnector{kp: kp, ctx: ctx, cancel: cancel, onSession: func(Transport, string) {}}
+	wsURL, err := RelayWSURL(srv.URL, "daemon", ServerPubHash(kp.Public))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if registered, _ := dc.runOnce(wsURL); registered {
+		t.Fatal("a connection the relay closed after the proof counted as registered, resetting the backoff")
 	}
 }

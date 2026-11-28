@@ -1,6 +1,7 @@
 package workspaces
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -8,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"wada-desktop-go/internal/daemon/store"
 	"wada-desktop-go/internal/protocol"
 )
 
@@ -128,9 +130,15 @@ func TestSetupRunsToTheEndAndTeardownGuardsArchiving(t *testing.T) {
 
 	// A failing teardown keeps the workspace unless forced; one that passes
 	// runs before the worktree goes.
+	// The work in it was stopped before teardown, and the refusal says so.
+	stopped := 0
+	s.SetStopWork(func(context.Context, protocol.WorkspaceInfo) { stopped++ })
 	var td *TeardownError
 	if err := s.Archive(t.Context(), w.ID, false); !errors.As(err, &td) {
 		t.Fatalf("archive with a failing teardown = %v", err)
+	}
+	if stopped != 1 || !td.Stopped || !strings.Contains(td.Error(), "already stopped") {
+		t.Fatalf("refusal after stopping %d times = %q", stopped, td.Error())
 	}
 	if err := os.WriteFile(filepath.Join(w.Directory, "keep-going"), nil, 0o600); err != nil {
 		t.Fatal(err)
@@ -143,5 +151,41 @@ func TestSetupRunsToTheEndAndTeardownGuardsArchiving(t *testing.T) {
 	}
 	if _, err := os.Stat(w.WorktreeRoot); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("worktree still there: %v", err)
+	}
+}
+
+func TestAPullRequestCheckoutNeedsItsOwnTrust(t *testing.T) {
+	s := service(t)
+	dir, prDir := t.TempDir(), t.TempDir()
+	p, own, err := s.AddProject(t.Context(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pr, err := s.addWorkspace(t.Context(), store.WorkspaceRow{Project: p.ID, Isolation: protocol.IsolationExisting, Dir: prDir, PR: 7})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := []byte(`{"setup": "./scripts/setup.sh"}`)
+	for _, d := range []string{dir, prDir} {
+		if err := os.WriteFile(filepath.Join(d, ConfigFile), cfg, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	l, _ := s.LoadConfig(t.Context(), own.ID)
+	if err := s.Trust(t.Context(), own.ID, l.Hash); err != nil {
+		t.Fatal(err)
+	}
+	// The same file in a pull request's checkout runs that checkout's scripts.
+	if l, _ := s.LoadConfig(t.Context(), pr.ID); !errors.Is(l.Runnable(), ErrUntrusted) {
+		t.Fatalf("project trust covered a pull request: %v", l.Runnable())
+	}
+	if err := s.Trust(t.Context(), pr.ID, l.Hash); err != nil {
+		t.Fatal(err)
+	}
+	if l, _ := s.LoadConfig(t.Context(), pr.ID); l.Runnable() != nil {
+		t.Fatalf("trusted pull request: %v", l.Runnable())
+	}
+	if p2, _ := s.Project(p.ID); p2.ID == "" || s.projects[p.ID].TrustedConfig != l.Hash {
+		t.Fatal("trusting the project's own workspace didn't record the project's hash")
 	}
 }

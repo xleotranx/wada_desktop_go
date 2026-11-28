@@ -115,7 +115,7 @@ func (m *Manager) Add(ctx context.Context, dir string, opts AddOptions) (Added, 
 	}
 	added.Path = dest
 	added.Branch = currentBranch(ctx, dest)
-	if err := applyWorktreeInclude(root, dest); err != nil {
+	if err := applyWorktreeInclude(ctx, root, dest); err != nil {
 		return added, fmt.Errorf("worktree created at %s, include copy failed: %w", dest, err)
 	}
 	return added, nil
@@ -178,7 +178,7 @@ func (m *Manager) Recreate(ctx context.Context, dir, path, branch string) error 
 	if _, err := gitOut(ctx, root, "worktree", "add", "--", path, branch); err != nil {
 		return fmt.Errorf("worktree: %w", err)
 	}
-	return applyWorktreeInclude(root, path)
+	return applyWorktreeInclude(ctx, root, path)
 }
 
 // Pending counts what removing the worktree at dir would lose: uncommitted

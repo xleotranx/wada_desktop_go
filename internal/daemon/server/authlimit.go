@@ -47,6 +47,10 @@ func (l *authLimiter) delay(count int) time.Duration {
 func (l *authLimiter) retryAfter(peer string) time.Duration {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	return l.retryAfterLocked(peer)
+}
+
+func (l *authLimiter) retryAfterLocked(peer string) time.Duration {
 	f, ok := l.peers[peer]
 	if !ok {
 		return 0
@@ -59,9 +63,27 @@ func (l *authLimiter) retryAfter(peer string) time.Duration {
 	return max(0, f.last.Add(l.delay(f.count)).Sub(now))
 }
 
+// attempt starts a sign-in by peer: it reports how long peer must still wait,
+// or, when it need not, counts the attempt as failed until succeed clears it.
+// Counting before the check, under one lock, means attempts made at the same
+// time are throttled like attempts made one after another.
+func (l *authLimiter) attempt(peer string) time.Duration {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if wait := l.retryAfterLocked(peer); wait > 0 {
+		return wait
+	}
+	l.failLocked(peer)
+	return 0
+}
+
 func (l *authLimiter) fail(peer string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	l.failLocked(peer)
+}
+
+func (l *authLimiter) failLocked(peer string) {
 	now := l.now()
 	if _, ok := l.peers[peer]; !ok && len(l.peers) >= authMaxPeers {
 		for k, f := range l.peers {

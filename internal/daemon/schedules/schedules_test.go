@@ -201,3 +201,47 @@ func (s *Service) get(id string) protocol.Schedule {
 	defer s.mu.Unlock()
 	return *s.list[id]
 }
+
+func TestReopenKeepsAnEveryScheduleInterval(t *testing.T) {
+	st, err := store.Open(t.Context(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	clock := time.Date(2026, 11, 28, 10, 0, 0, 0, time.Local)
+	now := func() time.Time { return clock }
+	run := &fakeRunner{running: map[string]bool{}}
+	s, err := open(t.Context(), st, run, nil, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	daily, err := s.Create(t.Context(), protocol.ScheduleSpec{Prompt: "summarize", Every: "24h"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Restarted after 9 hours: the run is still 15 hours away, not 24.
+	clock = clock.Add(9 * time.Hour)
+	again, err := open(t.Context(), st, run, nil, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := again.get(daily.ID).NextRun; got != daily.NextRun {
+		t.Fatalf("next run after restart = %d, want %d", got, daily.NextRun)
+	}
+
+	// Restarted after its time passed while wadad was down: it runs now.
+	clock = clock.Add(20 * time.Hour)
+	late, err := open(t.Context(), st, run, nil, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := late.get(daily.ID).NextRun; got != clock.UnixMilli() {
+		t.Fatalf("overdue next run = %d, want now %d", got, clock.UnixMilli())
+	}
+	late.due(t.Context())
+	late.wg.Wait()
+	if len(run.created) != 1 {
+		t.Fatalf("overdue schedule created %d conversations, want 1", len(run.created))
+	}
+}

@@ -127,3 +127,36 @@ func TestTimelineRetention(t *testing.T) {
 		t.Fatalf("after delete %d events, want 0", n)
 	}
 }
+
+func TestReserveDeliveryLetsOneDeliveryRun(t *testing.T) {
+	ctx := t.Context()
+	s, err := Open(ctx, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	r := DeliveryReceipt{SessionID: "s1", MessageID: "m1", RequestHash: "h1"}
+
+	if ok, _, err := s.ReserveDelivery(ctx, r); err != nil || !ok {
+		t.Fatalf("first reserve = %v, %v", ok, err)
+	}
+	if ok, got, err := s.ReserveDelivery(ctx, r); err != nil || ok || got.Status != DeliveryPending {
+		t.Fatalf("second reserve while pending = %v %+v %v", ok, got, err)
+	}
+
+	// A rejected delivery is taken over by exactly one of its retries.
+	if err := s.UpdateDeliveryReceipt(ctx, "s1", "m1", DeliveryRejected); err != nil {
+		t.Fatal(err)
+	}
+	other := r
+	other.RequestHash = "h2"
+	if ok, got, err := s.ReserveDelivery(ctx, other); err != nil || ok || got.RequestHash != "h1" {
+		t.Fatalf("reserve with other arguments = %v %+v %v", ok, got, err)
+	}
+	if ok, _, err := s.ReserveDelivery(ctx, r); err != nil || !ok {
+		t.Fatalf("retry of the rejected delivery = %v, %v", ok, err)
+	}
+	if ok, got, err := s.ReserveDelivery(ctx, r); err != nil || ok || got.Status != DeliveryPending {
+		t.Fatalf("second retry = %v %+v %v", ok, got, err)
+	}
+}

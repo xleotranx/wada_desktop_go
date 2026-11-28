@@ -137,7 +137,7 @@ func (s *Service) LoadConfig(ctx context.Context, id string) (Loaded, error) {
 	}
 	sum := sha256.Sum256(data)
 	l.Found, l.Hash = true, hex.EncodeToString(sum[:])
-	l.Trusted = l.Hash == s.trustedConfig(w.Project)
+	l.Trusted = l.Hash == s.trustedConfig(w.ID)
 	l.Config, l.Err = parseConfig(data)
 	if l.Err == nil && len(l.Config.Services) > 0 {
 		if l.PortBase, err = s.portBase(ctx, id); err != nil {
@@ -147,8 +147,9 @@ func (s *Service) LoadConfig(ctx context.Context, id string) (Loaded, error) {
 	return l, nil
 }
 
-// Trust allows the workspace's wada.json to run in its project, as long as
-// it still has the hash the user saw.
+// Trust allows the workspace's wada.json to run, as long as it still has the
+// hash the user saw: in the whole project, or, for a pull request's
+// checkout, in that workspace alone.
 func (s *Service) Trust(ctx context.Context, id, hash string) error {
 	l, err := s.LoadConfig(ctx, id)
 	if err != nil {
@@ -157,7 +158,7 @@ func (s *Service) Trust(ctx context.Context, id, hash string) error {
 	if !l.Found || l.Hash != hash {
 		return errors.New("workspaces: wada.json changed since it was shown; read it again")
 	}
-	return s.setTrustedConfig(ctx, l.Workspace.Project, hash)
+	return s.setTrustedConfig(ctx, l.Workspace.ID, hash)
 }
 
 // Runnable is the loaded config when it may run: found, parsed and trusted.
@@ -209,6 +210,9 @@ func (s *Service) teardown(ctx context.Context, id string) (string, error) {
 type TeardownError struct {
 	Output string
 	Err    error
+	// Stopped is set when the workspace's turns and terminals were stopped
+	// before teardown ran.
+	Stopped bool
 }
 
 func (e *TeardownError) Error() string {
@@ -216,7 +220,7 @@ func (e *TeardownError) Error() string {
 	if len(out) > 2000 {
 		out = "…" + out[len(out)-2000:]
 	}
-	return fmt.Sprintf("teardown failed (%v): %s", e.Err, out)
+	return fmt.Sprintf("teardown failed (%v): %s", e.Err, out) + stoppedNote(e.Stopped)
 }
 
 func (e *TeardownError) Unwrap() error { return e.Err }

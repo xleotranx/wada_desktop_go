@@ -70,3 +70,23 @@ func TestAuthLimiterEvictsTheOldestPeerWhenFull(t *testing.T) {
 		t.Fatalf("an unseen peer is throttled: %s", w)
 	}
 }
+
+func TestAuthLimiterThrottlesAttemptsMadeAtOnce(t *testing.T) {
+	now := time.Unix(1_000_000, 0)
+	l := newAuthLimiter()
+	l.now = func() time.Time { return now }
+	// Attempts still being checked count already, so a burst gets no more
+	// tries than attempts made one after another.
+	for i := range authFreeFailures {
+		if w := l.attempt("p"); w != 0 {
+			t.Fatalf("attempt %d throttled: %s", i+1, w)
+		}
+	}
+	if w := l.attempt("p"); w != authBaseDelay {
+		t.Fatalf("attempt past the free ones wait = %s, want %s", w, authBaseDelay)
+	}
+	l.succeed("p")
+	if w := l.attempt("p"); w != 0 {
+		t.Fatalf("throttled after a success: %s", w)
+	}
+}

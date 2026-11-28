@@ -315,18 +315,34 @@ func (r *Registry) portBase(ctx context.Context, id string) (int, error) {
 	return base, nil
 }
 
-// trustedConfig is the hash of the wada.json a project's user allowed.
-func (r *Registry) trustedConfig(project string) string {
+// trustedConfig is the hash of the wada.json the user allowed in a
+// workspace: its own for a pull request's checkout, whose files come from
+// someone else, and otherwise its project's.
+func (r *Registry) trustedConfig(id string) string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.projects[project].TrustedConfig
+	w := r.workspaces[id]
+	if w.PR > 0 {
+		return w.TrustedConfig
+	}
+	return r.projects[w.Project].TrustedConfig
 }
 
-// setTrustedConfig records the hash of the wada.json the user allowed.
-func (r *Registry) setTrustedConfig(ctx context.Context, project, hash string) error {
+// setTrustedConfig records the hash of the wada.json the user allowed in a
+// workspace: for a pull request's checkout in it alone, and otherwise in its
+// whole project.
+func (r *Registry) setTrustedConfig(ctx context.Context, id, hash string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	p, ok := r.projects[project]
+	w, ok := r.workspaces[id]
+	if !ok || w.Archived != 0 {
+		return ErrNotFound
+	}
+	if w.PR > 0 {
+		w.TrustedConfig = hash
+		return r.put(ctx, nil, []store.WorkspaceRow{w})
+	}
+	p, ok := r.projects[w.Project]
 	if !ok || p.Archived != 0 {
 		return ErrNotFound
 	}

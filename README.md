@@ -136,7 +136,7 @@ For experiments and captures, isolate the app's data:
 WADA_DATA_DIR="$(mktemp -d)" WADA_CAPTURE=/tmp/wada.png go run .
 ```
 
-`settings.db` uses schema 1. `wadad.db` uses schema 6, applies numbered migrations
+`settings.db` uses schema 1. `wadad.db` uses schema 7, applies numbered migrations
 to older databases, and refuses newer schemas. Back up the data directory before
 testing a different build.
 

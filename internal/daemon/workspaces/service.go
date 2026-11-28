@@ -20,6 +20,9 @@ import (
 type PendingError struct {
 	Files   int // uncommitted
 	Commits int // on its branch and on no remote or its base
+	// Stopped is set when the refusal came after the workspace's turns and
+	// terminals were stopped, so the user knows they no longer run.
+	Stopped bool
 }
 
 func (e *PendingError) Error() string {
@@ -30,7 +33,16 @@ func (e *PendingError) Error() string {
 	if e.Commits > 0 {
 		parts = append(parts, count(e.Commits, "unpushed commit"))
 	}
-	return "the worktree has " + strings.Join(parts, " and ")
+	return "the worktree has " + strings.Join(parts, " and ") + stoppedNote(e.Stopped)
+}
+
+// stoppedNote tells the user that a refused archive already stopped the
+// workspace's work.
+func stoppedNote(stopped bool) string {
+	if !stopped {
+		return ""
+	}
+	return "; its conversations' turns and terminals were already stopped, and the workspace is still active"
 }
 
 func count(n int, noun string) string {
@@ -175,7 +187,7 @@ func (s *Service) Archive(ctx context.Context, id string, force bool) error {
 	}
 	if remove {
 		if out, err := s.teardown(ctx, id); err != nil && !force {
-			return &TeardownError{Output: out, Err: err}
+			return &TeardownError{Output: out, Err: err, Stopped: s.stopWork != nil}
 		}
 		// Count again: the stopped work and teardown can have left files.
 		files, commits, err := s.git.Pending(ctx, w.WorktreeRoot, w.Branch, w.BaseRef)
@@ -183,7 +195,7 @@ func (s *Service) Archive(ctx context.Context, id string, force bool) error {
 			return err
 		}
 		if files+commits > 0 && !force {
-			return &PendingError{Files: files, Commits: commits}
+			return &PendingError{Files: files, Commits: commits, Stopped: s.stopWork != nil}
 		}
 		if err := s.git.Remove(ctx, p.Root, w.WorktreeRoot, force || files > 0); err != nil {
 			return err

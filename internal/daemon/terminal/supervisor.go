@@ -26,6 +26,9 @@ type SupervisorOptions struct {
 type supSub struct {
 	ch     chan []byte
 	closed bool
+	// waiting is set until the worker's attach response arrives: output read
+	// before it is already in the snapshot that response carries.
+	waiting bool
 }
 
 // Supervisor manages a persistent IPC connection to the detached terminal worker,
@@ -70,8 +73,11 @@ type ipcClient struct {
 	wc      *workerConn
 	mu      sync.Mutex
 	pending map[string]chan ipcFrame
-	done    chan struct{}
-	closed  bool
+	// onResp runs on the read loop as a request's response arrives, before
+	// the frames after it are read.
+	onResp map[string]func(ipcFrame)
+	done   chan struct{}
+	closed bool
 }
 
 // NewSupervisor creates a Supervisor for wadad-term under opts.DataDir.
@@ -162,7 +168,7 @@ func (s *Supervisor) Create(ctx context.Context, req protocol.TerminalCreateRequ
 func (s *Supervisor) Attach(ctx context.Context, clientKey string, req protocol.TerminalAttachRequest) (protocol.TerminalInfo, []byte, <-chan []byte, func(), error) {
 	subKey := clientKey + ":" + uuid.NewString()
 	ch := make(chan []byte, 128)
-	sub := &supSub{ch: ch}
+	sub := &supSub{ch: ch, waiting: true}
 
 	s.attachMu.Lock()
 	defer s.attachMu.Unlock()
@@ -180,7 +186,18 @@ func (s *Supervisor) Attach(ctx context.Context, clientKey string, req protocol.
 		Info     protocol.TerminalInfo `json:"info"`
 		Snapshot []byte                `json:"snapshot"`
 	}
-	if err := s.call(ctx, "attach", req, &resp); err != nil {
+	// The worker sends the snapshot in its response and holds the output
+	// after it until the response is sent, so on the connection, output
+	// before the response is in the snapshot and output after it is not.
+	attached := func(f ipcFrame) {
+		if f.Error != "" {
+			return
+		}
+		s.subMu.Lock()
+		sub.waiting = false
+		s.subMu.Unlock()
+	}
+	if err := s.callHook(ctx, "attach", req, &resp, attached); err != nil {
 		s.removeSub(req.ID, subKey)
 		return protocol.TerminalInfo{}, nil, nil, nil, err
 	}
@@ -275,11 +292,17 @@ func (s *Supervisor) callExisting(ctx context.Context, method string, req, resp 
 }
 
 func (s *Supervisor) call(ctx context.Context, method string, req, resp any) error {
+	return s.callHook(ctx, method, req, resp, nil)
+}
+
+// callHook is call with onResp, which runs on the read loop as the response
+// arrives.
+func (s *Supervisor) callHook(ctx context.Context, method string, req, resp any, onResp func(ipcFrame)) error {
 	c, err := s.ensureConn(ctx)
 	if err != nil {
 		return err
 	}
-	err = c.call(ctx, method, req, resp)
+	err = c.callHook(ctx, method, req, resp, onResp)
 	if err != nil {
 		select {
 		case <-c.done:
@@ -296,7 +319,7 @@ func (s *Supervisor) call(ctx context.Context, method string, req, resp any) err
 			}
 			c2, err2 := s.ensureConn(ctx)
 			if err2 == nil {
-				return c2.call(ctx, method, req, resp)
+				return c2.callHook(ctx, method, req, resp, onResp)
 			}
 		default:
 		}
@@ -399,6 +422,7 @@ func (s *Supervisor) tryDialExisting(ctx context.Context) (*ipcClient, error) {
 	ic := &ipcClient{
 		wc:      wc,
 		pending: map[string]chan ipcFrame{},
+		onResp:  map[string]func(ipcFrame){},
 		done:    make(chan struct{}),
 	}
 	s.wg.Add(1)
@@ -460,15 +484,20 @@ func (s *Supervisor) readClientLoop(ic *ipcClient) {
 		case "resp":
 			ic.mu.Lock()
 			ch := ic.pending[f.ID]
+			hook := ic.onResp[f.ID]
 			delete(ic.pending, f.ID)
+			delete(ic.onResp, f.ID)
 			ic.mu.Unlock()
+			if hook != nil {
+				hook(f)
+			}
 			if ch != nil {
 				ch <- f
 			}
 		case "output":
 			s.subMu.Lock()
 			for _, sub := range s.subs[f.TermID] {
-				if !sub.closed {
+				if !sub.closed && !sub.waiting {
 					select {
 					case sub.ch <- f.Data:
 					default:
@@ -502,12 +531,17 @@ func (ic *ipcClient) closeNow() {
 			close(ch)
 			delete(ic.pending, id)
 		}
+		clear(ic.onResp)
 	}
 	ic.mu.Unlock()
 	_ = ic.wc.conn.Close()
 }
 
 func (ic *ipcClient) call(ctx context.Context, method string, req, resp any) error {
+	return ic.callHook(ctx, method, req, resp, nil)
+}
+
+func (ic *ipcClient) callHook(ctx context.Context, method string, req, resp any, onResp func(ipcFrame)) error {
 	var raw json.RawMessage
 	if req != nil {
 		b, err := json.Marshal(req)
@@ -525,11 +559,15 @@ func (ic *ipcClient) call(ctx context.Context, method string, req, resp any) err
 		return errors.New("terminal ipc connection closed")
 	}
 	ic.pending[id] = ch
+	if onResp != nil {
+		ic.onResp[id] = onResp
+	}
 	ic.mu.Unlock()
 
 	if err := ic.wc.send(ipcFrame{Type: "req", ID: id, Method: method, Payload: raw}); err != nil {
 		ic.mu.Lock()
 		delete(ic.pending, id)
+		delete(ic.onResp, id)
 		ic.mu.Unlock()
 		return err
 	}
@@ -549,6 +587,7 @@ func (ic *ipcClient) call(ctx context.Context, method string, req, resp any) err
 	case <-ctx.Done():
 		ic.mu.Lock()
 		delete(ic.pending, id)
+		delete(ic.onResp, id)
 		ic.mu.Unlock()
 		return ctx.Err()
 	case <-ic.done:

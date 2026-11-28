@@ -38,6 +38,10 @@ type WorkspaceRow struct {
 	// AutoName is set while its branch and title wait to be named from the
 	// first message sent in it.
 	AutoName bool
+	// TrustedConfig is the hash of the wada.json the user allowed in this
+	// workspace alone: a pull request's checkout is not covered by its
+	// project's trust.
+	TrustedConfig string
 }
 
 // Projects reads every project, archived ones included.
@@ -61,7 +65,7 @@ func (s *Store) Projects(ctx context.Context) ([]ProjectRow, error) {
 // Workspaces reads every workspace, archived ones included.
 func (s *Store) Workspaces(ctx context.Context) ([]WorkspaceRow, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT id, project, isolation, dir, worktree_root, owned, branch, base_ref, pr,
-		title, created, archived, port_base, auto_name FROM workspaces`)
+		title, created, archived, port_base, auto_name, trusted_config FROM workspaces`)
 	if err != nil {
 		return nil, err
 	}
@@ -71,7 +75,7 @@ func (s *Store) Workspaces(ctx context.Context) ([]WorkspaceRow, error) {
 		var w WorkspaceRow
 		var iso string
 		if err := rows.Scan(&w.ID, &w.Project, &iso, &w.Dir, &w.WorktreeRoot, &w.Owned, &w.Branch, &w.BaseRef, &w.PR,
-			&w.Title, &w.Created, &w.Archived, &w.PortBase, &w.AutoName); err != nil {
+			&w.Title, &w.Created, &w.Archived, &w.PortBase, &w.AutoName, &w.TrustedConfig); err != nil {
 			return nil, err
 		}
 		w.Isolation = protocol.Isolation(iso)
@@ -94,11 +98,12 @@ func (s *Store) PutProject(ctx context.Context, projects []ProjectRow, workspace
 	for _, w := range workspaces {
 		stmts = append(stmts, dbstore.Statement{
 			SQL: `INSERT INTO workspaces (id, project, isolation, dir, worktree_root, owned, branch, base_ref, pr,
-					title, created, archived, port_base, auto_name) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+					title, created, archived, port_base, auto_name, trusted_config) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 				ON CONFLICT (id) DO UPDATE SET branch = excluded.branch, title = excluded.title, archived = excluded.archived,
-					port_base = excluded.port_base, auto_name = excluded.auto_name, pr = excluded.pr`,
+					port_base = excluded.port_base, auto_name = excluded.auto_name, pr = excluded.pr,
+					trusted_config = excluded.trusted_config`,
 			Args: []any{w.ID, w.Project, string(w.Isolation), w.Dir, w.WorktreeRoot, w.Owned, w.Branch, w.BaseRef, w.PR,
-				w.Title, w.Created, w.Archived, w.PortBase, w.AutoName}})
+				w.Title, w.Created, w.Archived, w.PortBase, w.AutoName, w.TrustedConfig}})
 	}
 	return dbstore.ExecTx(ctx, s.db, stmts)
 }

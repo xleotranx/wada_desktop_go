@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"os/exec"
 	"path"
@@ -285,7 +284,9 @@ func randomHex(nBytes int) string {
 	return hex.EncodeToString(b)
 }
 
-func applyWorktreeInclude(repoRoot, dest string) error {
+// applyWorktreeInclude copies the files of repoRoot's checkout that
+// .worktreeinclude lists, and Git doesn't track, into the worktree at dest.
+func applyWorktreeInclude(ctx context.Context, repoRoot, dest string) error {
 	incPath := filepath.Join(repoRoot, ".worktreeinclude")
 	raw, err := os.ReadFile(incPath)
 	if errors.Is(err, os.ErrNotExist) {
@@ -311,32 +312,31 @@ func applyWorktreeInclude(repoRoot, dest string) error {
 		return nil
 	}
 
-	return filepath.WalkDir(repoRoot, func(full string, d fs.DirEntry, werr error) error {
-		if werr != nil {
-			return werr
+	// Only files Git doesn't track are copied: a tracked file comes with the
+	// new worktree's checkout, in its branch's version, and a file that
+	// checkout already has is left as it is.
+	out, err := gitOut(ctx, repoRoot, "ls-files", "--others", "-z")
+	if err != nil {
+		return err
+	}
+	for _, rel := range strings.Split(strings.TrimSuffix(out, "\x00"), "\x00") {
+		local := filepath.FromSlash(rel)
+		if rel == "" || !filepath.IsLocal(local) || !matchesAnyInclude(rel, patterns) {
+			continue
 		}
-		if full == repoRoot {
-			return nil
+		info, err := os.Lstat(filepath.Join(repoRoot, local))
+		if err != nil || !info.Mode().IsRegular() {
+			continue
 		}
-		if d.IsDir() {
-			if d.Name() == ".git" {
-				return filepath.SkipDir
-			}
-			return nil
+		dst := filepath.Join(dest, local)
+		if _, err := os.Lstat(dst); err == nil {
+			continue
 		}
-		if d.Type()&fs.ModeSymlink != 0 || !d.Type().IsRegular() {
-			return nil
+		if err := copyFile(filepath.Join(repoRoot, local), dst); err != nil {
+			return err
 		}
-		rel, err := filepath.Rel(repoRoot, full)
-		if err != nil || !filepath.IsLocal(rel) {
-			return nil
-		}
-		slashRel := filepath.ToSlash(rel)
-		if !matchesAnyInclude(slashRel, patterns) {
-			return nil
-		}
-		return copyFile(full, filepath.Join(dest, rel))
-	})
+	}
+	return nil
 }
 
 func matchesAnyInclude(rel string, patterns []string) bool {

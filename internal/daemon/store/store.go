@@ -128,6 +128,12 @@ var daemonMigrations = []dbstore.Migration{{
 			data TEXT NOT NULL)`)
 		return err
 	},
+}, {
+	Version: 7,
+	Up: func(ctx context.Context, tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `ALTER TABLE workspaces ADD COLUMN trusted_config TEXT NOT NULL DEFAULT ''`)
+		return err
+	},
 }}
 
 type CreationReceipt struct {
@@ -306,6 +312,47 @@ func (s *Store) PutDeliveryReceipt(ctx context.Context, r DeliveryReceipt) error
 		`INSERT INTO delivery_receipts (session_id, message_id, request_hash, status, created_at) VALUES (?, ?, ?, ?, ?)`,
 		r.SessionID, r.MessageID, r.RequestHash, r.Status, r.CreatedAt)
 	return err
+}
+
+// ReserveDelivery marks r's message as being delivered, in one step: it
+// stores r when the message has no receipt, or takes over a receipt with the
+// same request whose delivery was rejected. Otherwise it reports false and
+// returns the receipt there, so two deliveries of one message never both run.
+func (s *Store) ReserveDelivery(ctx context.Context, r DeliveryReceipt) (bool, DeliveryReceipt, error) {
+	if r.CreatedAt == 0 {
+		r.CreatedAt = time.Now().UnixMilli()
+	}
+	res, err := s.db.ExecContext(ctx,
+		`INSERT INTO delivery_receipts (session_id, message_id, request_hash, status, created_at) VALUES (?, ?, ?, ?, ?)
+		 ON CONFLICT(session_id, message_id) DO NOTHING`,
+		r.SessionID, r.MessageID, r.RequestHash, DeliveryPending, r.CreatedAt)
+	if err != nil {
+		return false, DeliveryReceipt{}, err
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return false, DeliveryReceipt{}, err
+	} else if n == 1 {
+		return true, DeliveryReceipt{}, nil
+	}
+	res, err = s.db.ExecContext(ctx,
+		`UPDATE delivery_receipts SET status = ? WHERE session_id = ? AND message_id = ? AND request_hash = ? AND status = ?`,
+		DeliveryPending, r.SessionID, r.MessageID, r.RequestHash, DeliveryRejected)
+	if err != nil {
+		return false, DeliveryReceipt{}, err
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return false, DeliveryReceipt{}, err
+	} else if n == 1 {
+		return true, DeliveryReceipt{}, nil
+	}
+	existing, ok, err := s.GetDeliveryReceipt(ctx, r.SessionID, r.MessageID)
+	if err != nil {
+		return false, DeliveryReceipt{}, err
+	}
+	if !ok {
+		return false, DeliveryReceipt{}, errors.New("store: delivery receipt vanished")
+	}
+	return false, existing, nil
 }
 
 func (s *Store) UpdateDeliveryReceipt(ctx context.Context, sessionID, messageID, status string) error {

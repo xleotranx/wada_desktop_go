@@ -467,3 +467,41 @@ func TestTerminalExitEndsClientStream(t *testing.T) {
 		t.Fatalf("output = %q, want bye", got)
 	}
 }
+
+func TestTerminalOutputWaitsForTheAttachResponse(t *testing.T) {
+	dataDir := t.TempDir()
+	backend := &exitingTerminals{out: make(chan []byte, 4)}
+	startTestServer(t, dataDir, func(cfg *Config) {
+		backend.Runtime = cfg.Backend.(*pig.Runtime)
+		cfg.Backend = backend
+	})
+	c, err := client.DialLocal(t.Context(), dataDir, client.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	// Output the terminal has before the attach is answered must still reach
+	// the client, which learns the channel only from that answer.
+	backend.out <- []byte("early")
+	st, err := c.AttachTerminal(t.Context(), protocol.TerminalAttachRequest{ID: "term_1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	close(backend.out)
+
+	var got []byte
+	timeout := time.After(5 * time.Second)
+	for open := true; open; {
+		select {
+		case chunk, ok := <-st.Output():
+			got = append(got, chunk...)
+			open = ok
+		case <-timeout:
+			t.Fatalf("stream still open; got %q", got)
+		}
+	}
+	if string(got) != "early" {
+		t.Fatalf("output = %q, want early", got)
+	}
+}

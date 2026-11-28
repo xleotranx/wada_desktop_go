@@ -70,7 +70,7 @@ func open(ctx context.Context, st *store.Store, run Runner, emit func(protocol.E
 		running: map[string]bool{}, wake: make(chan struct{}, 1)}
 	for i := range stored {
 		sc := stored[i]
-		sc.NextRun = s.next(sc.ScheduleSpec, now())
+		sc.NextRun = s.resume(sc, now())
 		s.list[sc.ID] = &sc
 	}
 	return s, nil
@@ -361,6 +361,25 @@ func (s *Service) next(spec protocol.ScheduleSpec, t time.Time) int64 {
 		return 0
 	}
 	return t.Add(d).UnixMilli()
+}
+
+// resume is when a stored schedule runs next once wadad starts at now. An
+// every schedule keeps its interval across restarts, counted from its last
+// run or, before one, from its creation, and one whose time passed while
+// wadad was down runs now; a cron schedule takes its next time after now.
+func (s *Service) resume(sc protocol.Schedule, now time.Time) int64 {
+	if sc.Paused || sc.Cron != "" {
+		return s.next(sc.ScheduleSpec, now)
+	}
+	d, err := time.ParseDuration(sc.Every)
+	if err != nil || d < MinEvery {
+		return 0
+	}
+	from := cmp.Or(sc.LastRun, sc.Created)
+	if from == 0 {
+		return s.next(sc.ScheduleSpec, now)
+	}
+	return max(time.UnixMilli(from).Add(d).UnixMilli(), now.UnixMilli())
 }
 
 // changed tells clients and the run loop about a schedule.

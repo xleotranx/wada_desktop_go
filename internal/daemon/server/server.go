@@ -557,7 +557,7 @@ func (s *Server) authenticate(hello protocol.HelloPayload, peer string) (local, 
 	if hello.Credential != "" && subtle.ConstantTimeCompare([]byte(hello.Credential), []byte(s.credential)) == 1 {
 		return true, true, 0
 	}
-	if wait := s.authLimit.retryAfter(peer); wait > 0 {
+	if wait := s.authLimit.attempt(peer); wait > 0 {
 		return false, false, wait
 	}
 	s.authMu.RLock()
@@ -571,8 +571,6 @@ func (s *Server) authenticate(hello protocol.HelloPayload, peer string) (local, 
 	}
 	if ok {
 		s.authLimit.succeed(peer)
-	} else {
-		s.authLimit.fail(peer)
 	}
 	return false, ok, 0
 }
@@ -806,8 +804,19 @@ func (c *clientConn) readLoop() {
 	}
 }
 
+// afterReply is a result whose after runs once its response is queued, for
+// a method that must send nothing on the connection before its answer.
+type afterReply struct {
+	result any
+	after  func()
+}
+
 func (c *clientConn) handleRPC(req protocol.Envelope) {
 	res, rpcErr := c.server.dispatchRPC(c.server.ctx, c, req.Method, req.Payload)
+	if ar, ok := res.(afterReply); ok {
+		res = ar.result
+		defer ar.after()
+	}
 	resp := protocol.Envelope{
 		Type:      protocol.TypeRPCResponse,
 		RequestID: req.RequestID,
@@ -1304,12 +1313,17 @@ func (s *Server) dispatchRPC(ctx context.Context, c *clientConn, method string, 
 		if err != nil {
 			return nil, internalErr(err)
 		}
-		chID, berr := c.bindTerminalChannel(req.ID, outCh, detach)
+		chID, start, berr := c.bindTerminalChannel(req.ID, outCh, detach)
 		if berr != nil {
 			detach()
 			return nil, internalErr(berr)
 		}
-		return protocol.TerminalAttachResponse{Channel: chID, Info: s.placeTerminal(info), Snapshot: snap}, nil
+		// The client learns the channel from this response, so its output
+		// starts only once the response is queued ahead of it.
+		return afterReply{
+			result: protocol.TerminalAttachResponse{Channel: chID, Info: s.placeTerminal(info), Snapshot: snap},
+			after:  start,
+		}, nil
 	case protocol.MethodTerminalDetach:
 		var req protocol.TerminalDetachRequest
 		if err := json.Unmarshal(payload, &req); err != nil {
@@ -1431,11 +1445,15 @@ func (s *Server) sendWithReceipt(ctx context.Context, req protocol.SendRequest) 
 	var reqHash string
 	if req.MessageID != "" {
 		reqHash = hashStruct(req)
-		rec, ok, err := s.store.GetDeliveryReceipt(ctx, req.Session, req.MessageID)
+		reserved, rec, err := s.store.ReserveDelivery(ctx, store.DeliveryReceipt{
+			SessionID:   req.Session,
+			MessageID:   req.MessageID,
+			RequestHash: reqHash,
+		})
 		if err != nil {
 			return nil, internalErr(err)
 		}
-		if ok {
+		if !reserved {
 			if rec.RequestHash != reqHash {
 				return nil, &protocol.RPCError{Code: protocol.ErrCodeConflict, Message: "messageId reused with different arguments"}
 			}
@@ -1444,21 +1462,9 @@ func (s *Server) sendWithReceipt(ctx context.Context, req protocol.SendRequest) 
 				return protocol.SendResponse{Disposition: protocol.SendAccepted}, nil
 			case store.DeliveryUnknown:
 				return nil, &protocol.RPCError{Code: protocol.ErrCodeOutcomeUnknown, Message: "previous delivery outcome is unknown after interruption"}
-			case store.DeliveryPending:
+			default:
+				// Pending, or rejected and just taken over by another delivery.
 				return nil, &protocol.RPCError{Code: protocol.ErrCodeConflict, Message: "message delivery already in progress"}
-			case store.DeliveryRejected:
-				if err := s.store.UpdateDeliveryReceipt(ctx, req.Session, req.MessageID, store.DeliveryPending); err != nil {
-					return nil, internalErr(err)
-				}
-			}
-		} else {
-			if err := s.store.PutDeliveryReceipt(ctx, store.DeliveryReceipt{
-				SessionID:   req.Session,
-				MessageID:   req.MessageID,
-				RequestHash: reqHash,
-				Status:      store.DeliveryPending,
-			}); err != nil {
-				return nil, internalErr(err)
 			}
 		}
 	}
@@ -1622,11 +1628,14 @@ func newWebHandler(dir string) http.Handler {
 	})
 }
 
-func (c *clientConn) bindTerminalChannel(termID string, outCh <-chan []byte, detach func()) (uint8, error) {
+// bindTerminalChannel gives termID's output a channel of this connection. The
+// output is forwarded once start is called, so the caller can queue the
+// response that names the channel first.
+func (c *clientConn) bindTerminalChannel(termID string, outCh <-chan []byte, detach func()) (uint8, func(), error) {
 	c.mu.Lock()
 	if c.closed {
 		c.mu.Unlock()
-		return 0, errors.New("connection closed")
+		return 0, nil, errors.New("connection closed")
 	}
 	if oldCh, exists := c.termToChan[termID]; exists {
 		old := c.termChannels[oldCh]
@@ -1652,7 +1661,7 @@ func (c *clientConn) bindTerminalChannel(termID string, outCh <-chan []byte, det
 	}
 	if chID == 0 {
 		c.mu.Unlock()
-		return 0, errors.New("maximum attached terminals reached")
+		return 0, nil, errors.New("maximum attached terminals reached")
 	}
 	bctx, cancel := context.WithCancel(c.server.ctx)
 	c.termChannels[chID] = termBinding{termID: termID, detach: detach, cancel: cancel}
@@ -1667,11 +1676,21 @@ func (c *clientConn) bindTerminalChannel(termID string, outCh <-chan []byte, det
 
 	if shutting {
 		cancel()
-		return 0, errors.New("server shutting down")
+		return 0, nil, errors.New("server shutting down")
 	}
 
+	ready := make(chan struct{})
+	var once sync.Once
+	start := func() { once.Do(func() { close(ready) }) }
 	go func() {
 		defer c.server.wg.Done()
+		select {
+		case <-ready:
+		case <-bctx.Done():
+			return
+		case <-c.done:
+			return
+		}
 		for {
 			select {
 			case <-bctx.Done():
@@ -1691,7 +1710,7 @@ func (c *clientConn) bindTerminalChannel(termID string, outCh <-chan []byte, det
 			}
 		}
 	}()
-	return chID, nil
+	return chID, start, nil
 }
 
 // endTerminalChannel sends OpTermExit for chID and releases it, if it is still

@@ -191,3 +191,38 @@ func TestDiffListsFilesInsideNewDirectories(t *testing.T) {
 		}
 	}
 }
+
+func TestWorktreeIncludeLeavesTrackedFilesToTheCheckout(t *testing.T) {
+	repo := initTestRepo(t)
+	if err := os.MkdirAll(filepath.Join(repo, "config"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write := func(rel, body string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(repo, rel), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("config/app.yaml", "version: main\n")
+	write(".gitignore", "config/local.env\n")
+	write(".worktreeinclude", "config/\n")
+	runGit(t, repo, "add", ".")
+	runGit(t, repo, "commit", "-m", "config")
+	runGit(t, repo, "checkout", "-q", "-b", "feature")
+	write("config/app.yaml", "version: feature\n")
+	runGit(t, repo, "commit", "-q", "-am", "feature config")
+	runGit(t, repo, "checkout", "-q", "-")
+	write("config/local.env", "SECRET=1\n")
+
+	mgr := New(t.TempDir())
+	wt, err := mgr.Add(t.Context(), repo, AddOptions{Mode: protocol.StartCheckoutBranch, From: "feature"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(filepath.Join(wt.Path, "config", "app.yaml")); err != nil || string(got) != "version: feature\n" {
+		t.Fatalf("tracked app.yaml = %q, %v; want the branch's version", got, err)
+	}
+	if got, err := os.ReadFile(filepath.Join(wt.Path, "config", "local.env")); err != nil || string(got) != "SECRET=1\n" {
+		t.Fatalf("ignored local.env = %q, %v; want it copied", got, err)
+	}
+}

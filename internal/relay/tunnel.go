@@ -384,7 +384,8 @@ type muxSession struct {
 }
 
 // runOnce holds one relay connection until it fails, and reports whether the
-// relay accepted the daemon's key proof first.
+// relay registered the daemon: it sent a frame after the key proof, or kept
+// the connection past a ping interval.
 func (dc *DaemonConnector) runOnce(wsURL string) (registered bool, err error) {
 	dialCtx, cancel := context.WithTimeout(dc.ctx, 15*time.Second)
 	hdr := http.Header{}
@@ -403,8 +404,13 @@ func (dc *DaemonConnector) runOnce(wsURL string) (registered bool, err error) {
 		_ = ws.Close()
 		return false, err
 	}
+	connected := time.Now()
 	var lastRecv atomic.Int64
-	lastRecv.Store(time.Now().UnixNano())
+	lastRecv.Store(connected.UnixNano())
+	// The relay sends nothing after a good proof until a pong or a client, so
+	// the connection counts as registered once a frame came or it stayed up
+	// past a ping: one the relay refuses or drops at once keeps backing off.
+	gotFrame := false
 
 	mc := &muxConn{
 		dc:       dc,
@@ -457,8 +463,9 @@ func (dc *DaemonConnector) runOnce(wsURL string) (registered bool, err error) {
 		if rerr != nil {
 			connCancel()
 			loopWG.Wait()
-			return true, rerr
+			return gotFrame || time.Since(connected) >= relayPingInterval, rerr
 		}
+		gotFrame = true
 		lastRecv.Store(time.Now().UnixNano())
 		if mt != websocket.BinaryMessage {
 			continue

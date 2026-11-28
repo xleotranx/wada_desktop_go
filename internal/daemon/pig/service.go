@@ -272,11 +272,12 @@ func (r *Runtime) Send(ctx context.Context, req protocol.SendRequest) (protocol.
 		}
 		content := buildUserContent(text, images)
 		if _, err := c.conv.Submit(ctx, durable.SubmissionDraft{
-			Type:     durable.SubmissionTypeInput,
-			Content:  content,
-			WhenBusy: whenBusy,
+			Type:      durable.SubmissionTypeInput,
+			RequestId: requestID(req.MessageID),
+			Content:   content,
+			WhenBusy:  whenBusy,
 		}); err != nil {
-			return "", fmt.Errorf("%w: %v", ErrNotSent, err)
+			return "", submitErr(err)
 		}
 		return protocol.SendQueued, nil
 	}
@@ -367,13 +368,38 @@ func (r *Runtime) Send(ctx context.Context, req protocol.SendRequest) (protocol.
 
 	content := buildUserContent(text, images)
 	if _, err := c.conv.Submit(ctx, durable.SubmissionDraft{
-		Type:     durable.SubmissionTypeInput,
-		Content:  content,
-		WhenBusy: durable.WhenBusyReject,
+		Type:      durable.SubmissionTypeInput,
+		RequestId: requestID(req.MessageID),
+		Content:   content,
+		WhenBusy:  durable.WhenBusyReject,
 	}); err != nil {
-		return "", fmt.Errorf("%w: %v", ErrNotSent, err)
+		return "", submitErr(err)
 	}
 	return protocol.SendAccepted, nil
+}
+
+// requestID is a message's ID as the durable submission's deduplication key,
+// so sending the same message again after an unknown outcome admits it once.
+func requestID(messageID string) *string {
+	if messageID == "" {
+		return nil
+	}
+	return &messageID
+}
+
+// submitErr is a failed submission's error. Only a refusal the conversation
+// made before storing anything is ErrNotSent; any other failure, such as a
+// commit cut short, leaves the outcome unknown.
+func submitErr(err error) error {
+	var busy *durable.ConversationBusy
+	var idle *durable.ConversationIdle
+	if errors.As(err, &busy) {
+		return fmt.Errorf("%w: this conversation is already running", ErrNotSent)
+	}
+	if errors.As(err, &idle) {
+		return fmt.Errorf("%w: this conversation has no running turn", ErrNotSent)
+	}
+	return err
 }
 
 func buildUserContent(text string, images []ai.ImageContent) ai.UserContent {

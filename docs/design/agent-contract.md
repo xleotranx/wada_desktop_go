@@ -57,7 +57,7 @@ whole run, so a replacement waits until the daemon it replaces has shut down and
 removed its runtime files. `wadad.db` tracks server identity,
 startup epoch, idempotent creation/delivery receipts, sequenced timeline events, and
 projects, workspaces and schedules. The daemon applies numbered SQLite
-migrations through schema 6 and rejects newer schemas.
+migrations through schema 7 and rejects newer schemas.
 The timeline is for catch-up only: it keeps the current and previous epochs, the
 last 20000 events of each session per epoch, and nothing for deleted sessions.
 
@@ -202,7 +202,7 @@ no extension UI, so no conversation currently asks one.
 
 ## Projects and workspaces
 
-`wadad` keeps the record of where the user works in `wadad.db` (schema 6), in
+`wadad` keeps the record of where the user works in `wadad.db` (schema 7), in
 `internal/daemon/workspaces`, read into memory at startup:
 
 ```sql
@@ -228,7 +228,8 @@ CREATE TABLE workspaces (
   base_ref  TEXT NOT NULL DEFAULT '',     -- what its changes compare against
   pr        INTEGER NOT NULL DEFAULT 0,   -- the pull request it checks out
   port_base INTEGER NOT NULL DEFAULT 0,   -- the first of its ports; 0 until it needs them
-  auto_name INTEGER NOT NULL DEFAULT 0);  -- waits to be named from its first message
+  auto_name INTEGER NOT NULL DEFAULT 0,   -- waits to be named from its first message
+  trusted_config TEXT NOT NULL DEFAULT ''); -- a pull request checkout's own trusted wada.json hash
 CREATE UNIQUE INDEX workspaces_active_dir ON workspaces(dir) WHERE archived = 0;
 ```
 
@@ -271,7 +272,8 @@ Worktree workspaces are made by `workspaces.Service` with `worktree.Manager.Add`
   origin's default branch), checks out a branch (`checkout-branch`, tracking
   `origin/<branch>` when it is only remote), or checks out a pull request
   (`checkout-pr`: the head branch for one from the same repository, else
-  a local copy of `refs/pull/N/head`). It copies the files `.worktreeinclude` lists.
+  a local copy of `refs/pull/N/head`). It copies the files `.worktreeinclude` lists
+  that Git doesn't track in the main checkout, and none the new checkout already has.
   The daemon's `--branch-prefix` or `WADA_BRANCH_PREFIX` applies to new branches
   and local PR copies. It defaults to `wada/` and accepts an empty value.
   `existing` records a worktree already on disk. A project inside a repository
@@ -354,7 +356,11 @@ each time, with the SHA-256 of its bytes.
 
 - **Trust.** Nothing in a `wada.json` runs until the user trusts it:
   `workspace.trust` records the hash the user was shown as the project's
-  `trusted_config`, and a file with any other hash is untrusted again.
+  `trusted_config`, and a file with any other hash is untrusted again. A
+  workspace that checks out a pull request is not covered by its project's
+  trust: its files and the scripts its commands run come from the pull
+  request, so its hash is recorded in the workspace's own `trusted_config`
+  and counts for that workspace alone.
   `workspace.setup` and `workspace.service.start` refuse an untrusted file with
   `conflict`.
 - **Ports.** A workspace with services gets a block of ten ports, the lowest
@@ -381,6 +387,8 @@ each time, with the SHA-256 of its bytes.
   fails refuses the archive with `conflict` and its output, unless `force`. An
   untrusted teardown is skipped. Unsaved work is counted again after teardown,
   and the worktree is removed only when nothing would be lost, or with `force`.
+  A refusal that comes after the work was stopped says so: the workspace stays
+  active, but its turns and terminals no longer run.
 - `workspace.config` returns the file's state: found, hash, trusted, a parse
   error, the setup with the last setup terminal in the workspace's directory, and
   each service with its port and last terminal. `workspace.service.stop` kills a
@@ -404,8 +412,10 @@ restricted match either) or `every` (a Go duration, at least a minute).
 
 A run is never retried: a failed create or send is recorded as `failed` with
 its error, and the schedule waits for its next time. Runs missed while the
-daemon was down are not caught up; each schedule's next time counts from when
-the daemon starts. `schedules.list|create|update|delete|run` manage them;
+daemon was down are not caught up one by one: a `cron` schedule's next time is
+its first after the daemon starts, and an `every` schedule keeps its interval,
+counted from its last run (or its creation), running once at start when that
+time passed while the daemon was down. `schedules.list|create|update|delete|run` manage them;
 `schedules.run` runs one now, paused or not, without moving its next time.
 Every change and every run's outcome (`lastRun`, `lastStatus`, `lastError`,
 `lastSession`) is a `schedule_updated` event, and a deletion one with

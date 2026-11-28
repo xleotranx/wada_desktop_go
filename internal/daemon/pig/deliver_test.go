@@ -1,7 +1,9 @@
 package pig
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -9,6 +11,7 @@ import (
 	"time"
 
 	"github.com/MichaelKinsy/PiG/ai"
+	"github.com/MichaelKinsy/PiG/durable"
 	"wada-desktop-go/internal/protocol"
 )
 
@@ -82,4 +85,18 @@ func TestMessagesReachARunningTurn(t *testing.T) {
 		t.Fatalf("interrupt = %q %v", d, err)
 	}
 	waitFor(t, rt, s.ID, protocol.EventTurnSucceeded)
+}
+
+func TestOnlyARefusedSubmissionIsNotSent(t *testing.T) {
+	if err := submitErr(fmt.Errorf("admit: %w", durable.NewConversationBusy(1))); !errors.Is(err, ErrNotSent) {
+		t.Fatalf("busy = %v, want ErrNotSent", err)
+	}
+	// A commit that failed may have stored the input: its outcome is unknown.
+	cut := context.DeadlineExceeded
+	if err := submitErr(cut); errors.Is(err, ErrNotSent) || !errors.Is(err, cut) {
+		t.Fatalf("cut short = %v, want it passed through", err)
+	}
+	if id := requestID("m1"); id == nil || *id != "m1" || requestID("") != nil {
+		t.Fatalf("requestID = %v", id)
+	}
 }

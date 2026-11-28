@@ -40,6 +40,7 @@ type Options struct {
 type managedWorker struct {
 	mu          sync.Mutex
 	info        protocol.WorkerInfo
+	isPiG       bool
 	sess        harness.Session
 	msgs        []protocol.Message
 	activeText  strings.Builder
@@ -93,6 +94,7 @@ func New(ctx context.Context, opts Options) (*Orchestrator, error) {
 	}
 	if opts.Registry == nil {
 		opts.Registry = harness.DefaultRegistry()
+		_ = harness.RegisterCustom(opts.Registry, opts.DataDir)
 	}
 	octx, cancel := context.WithCancel(ctx)
 	o := &Orchestrator{
@@ -115,6 +117,9 @@ func New(ctx context.Context, opts Options) (*Orchestrator, error) {
 		o.mcp = srv
 	}
 
+	o.rehydratePiGWorkers(ctx)
+	o.rehydrateExternalWorkers()
+
 	pigEvents := o.pig.Events()
 	o.wg.Add(1)
 	go func() {
@@ -133,6 +138,48 @@ func New(ctx context.Context, opts Options) (*Orchestrator, error) {
 
 func (o *Orchestrator) Origin() string { return o.pig.Origin() }
 
+// rehydratePiGWorkers restores durable PiG child conversations into o.workers
+// after a daemon restart so list_agents, read_agent_output, and the Agents UI
+// continue showing them.
+func (o *Orchestrator) rehydratePiGWorkers(ctx context.Context) {
+	children, err := o.pig.Children(ctx)
+	if err != nil {
+		return
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	for _, ch := range children {
+		if _, exists := o.workers[ch.Session.ID]; exists {
+			continue
+		}
+		status := protocol.WorkerIdle
+		if ch.Busy {
+			status = protocol.WorkerRunning
+		}
+		var branch, wtPath string
+		if o.workspaces != nil {
+			if ws, ok := o.workspaces.Active(ch.Session.Directory); ok {
+				branch, wtPath = ws.Branch, ws.WorktreeRoot
+			}
+		}
+		o.workers[ch.Session.ID] = &managedWorker{
+			isPiG: true,
+			info: protocol.WorkerInfo{
+				ID:            ch.Session.ID,
+				ParentSession: ch.Parent,
+				Provider:      "pig",
+				Name:          cmp.Or(ch.Session.Title, "PiG"),
+				Directory:     ch.Session.Directory,
+				Branch:        branch,
+				WorktreePath:  wtPath,
+				Mode:          cmp.Or(ch.Mode, "ask"),
+				Status:        status,
+				Updated:       ch.Session.Updated,
+			},
+		}
+	}
+}
+
 // Generate asks the embedded PiG runtime's default model for text.
 func (o *Orchestrator) Generate(ctx context.Context, system, prompt string) (string, error) {
 	return o.pig.Generate(ctx, system, prompt)
@@ -144,6 +191,10 @@ func (o *Orchestrator) Close() error {
 	o.cancel()
 
 	o.mu.Lock()
+	if o.closed {
+		o.mu.Unlock()
+		return nil
+	}
 	o.closed = true
 	workers := make([]*managedWorker, 0, len(o.workers))
 	for _, w := range o.workers {
@@ -214,7 +265,7 @@ func (o *Orchestrator) handlePiGWorkerEvent(ev protocol.Event) {
 		return
 	}
 	w := o.getWorker(ev.Session)
-	if w == nil || w.sess != nil {
+	if w == nil || !w.isPiG {
 		return
 	}
 	var (
@@ -232,6 +283,7 @@ func (o *Orchestrator) handlePiGWorkerEvent(ev protocol.Event) {
 		workerUpdate = &cp
 	case protocol.EventApprovalRequested:
 		w.info.Status = protocol.WorkerWaitingApproval
+		settled = true
 		cp := w.info
 		workerUpdate = &cp
 	case protocol.EventTurnSucceeded:
@@ -411,6 +463,7 @@ func (o *Orchestrator) pumpWorker(w *managedWorker) {
 			})
 		}
 		if settled {
+			o.persistExternalWorkers()
 			o.notifyWaiters(w.id())
 		}
 	}
@@ -538,10 +591,18 @@ func (o *Orchestrator) spawnWorker(ctx context.Context, args spawnWorkerArgs) (p
 		if name == "" {
 			name = "PiG"
 		}
+		var model protocol.ModelRef
+		if args.Profile != nil {
+			model = args.Profile.Model
+			if model.Variant == "" && args.Profile.Effort != "" {
+				model.Variant = args.Profile.Effort
+			}
+		}
 		sess, err := o.pig.Spawn(ctx, protocol.SpawnRequest{
 			Parent:    args.ParentSession,
 			Name:      name,
 			Directory: dir,
+			Model:     model,
 			Mode:      mode,
 		})
 		if err != nil {
@@ -559,7 +620,7 @@ func (o *Orchestrator) spawnWorker(ctx context.Context, args spawnWorkerArgs) (p
 			Status:        protocol.WorkerIdle,
 			Updated:       time.Now().UnixMilli(),
 		}
-		w := &managedWorker{info: info, profile: args.Profile}
+		w := &managedWorker{isPiG: true, info: info, profile: args.Profile}
 		o.mu.Lock()
 		if o.closed {
 			o.mu.Unlock()
@@ -585,13 +646,19 @@ func (o *Orchestrator) spawnWorker(ctx context.Context, args spawnWorkerArgs) (p
 	}
 
 	workerID := "wrk_" + uuid.NewString()[:12]
+	extraArgs := slices.Clone(args.Args)
+	extraEnv := slices.Clone(args.Env)
+	if args.Profile != nil {
+		extraArgs = append(extraArgs, args.Profile.Args...)
+		extraEnv = append(extraEnv, profiles.EnvSlice(args.Profile.Env)...)
+	}
 	opts := harness.SessionOptions{
 		SessionID: workerID,
 		Directory: dir,
 		Mode:      mode,
 		Command:   args.Command,
-		Args:      args.Args,
-		Env:       args.Env,
+		Args:      extraArgs,
+		Env:       extraEnv,
 	}
 	var token string
 	if o.mcp != nil {
@@ -639,6 +706,7 @@ func (o *Orchestrator) spawnWorker(ctx context.Context, args spawnWorkerArgs) (p
 	o.workers[workerID] = w
 	o.wg.Add(1)
 	o.mu.Unlock()
+	o.persistExternalWorkers()
 
 	go func() {
 		defer o.wg.Done()
@@ -669,6 +737,31 @@ func (o *Orchestrator) Harnesses(_ context.Context) ([]protocol.HarnessInfo, err
 	}}
 	out = append(out, o.registry.List()...)
 	return out, nil
+}
+
+// SaveHarness adds or updates a custom ACP CLI harness in harnesses.json and registers it live.
+func (o *Orchestrator) SaveHarness(_ context.Context, req protocol.HarnessSaveRequest) error {
+	cfg, err := harness.SaveCustom(o.dataDir, req.ID, harness.CustomHarnessEntry{
+		Name:        req.Name,
+		Binary:      req.Binary,
+		Args:        req.Args,
+		Env:         req.Env,
+		Description: req.Description,
+	})
+	if err != nil {
+		return err
+	}
+	o.registry.Register(harness.NewACPProvider(cfg))
+	return nil
+}
+
+// DeleteHarness removes a custom ACP CLI harness from harnesses.json and unregisters it.
+func (o *Orchestrator) DeleteHarness(_ context.Context, id string) error {
+	if err := harness.DeleteCustom(o.dataDir, id); err != nil {
+		return err
+	}
+	o.registry.Unregister(id)
+	return nil
 }
 
 func (o *Orchestrator) Workers(_ context.Context, parentSession string) ([]protocol.WorkerInfo, error) {
@@ -811,6 +904,12 @@ func (o *Orchestrator) Create(ctx context.Context, req protocol.CreateSessionReq
 		req.Provider = cmp.Or(req.Provider, p.Provider)
 		req.Mode = cmp.Or(req.Mode, p.Mode)
 		req.Title = cmp.Or(req.Title, p.Name)
+		if req.Model.IsZero() && !p.Model.IsZero() {
+			req.Model = p.Model
+		}
+		if req.Model.Variant == "" && p.Effort != "" {
+			req.Model.Variant = p.Effort
+		}
 	}
 	if req.Provider == "" || req.Provider == "pig" {
 		s, err := o.pig.Create(ctx, req)
@@ -845,7 +944,7 @@ func (o *Orchestrator) Create(ctx context.Context, req protocol.CreateSessionReq
 }
 
 func (o *Orchestrator) Messages(ctx context.Context, id string) ([]protocol.Message, error) {
-	if w := o.getWorker(id); w != nil && w.sess != nil {
+	if w := o.getWorker(id); w != nil && !w.isPiG {
 		w.mu.Lock()
 		defer w.mu.Unlock()
 		return slices.Clone(w.msgs), nil
@@ -854,9 +953,19 @@ func (o *Orchestrator) Messages(ctx context.Context, id string) ([]protocol.Mess
 }
 
 func (o *Orchestrator) Send(ctx context.Context, req protocol.SendRequest) (protocol.SendDisposition, error) {
-	if w := o.getWorker(req.Session); w != nil && w.sess != nil {
+	if w := o.getWorker(req.Session); w != nil && !w.isPiG {
+		if w.sess == nil {
+			return "", fmt.Errorf("%w: this external worker stopped when the daemon restarted; spawn a new one", pig.ErrNotSent)
+		}
 		if err := harnessCanTake(req); err != nil {
 			return "", fmt.Errorf("%w: %s %w", pig.ErrNotSent, w.snapshot().Provider, err)
+		}
+		if len(req.Skills) > 0 {
+			extra, err := o.pig.ExpandSkills(ctx, w.snapshot().Directory, req.Skills)
+			if err != nil {
+				return "", err
+			}
+			req.Text += extra
 		}
 		if err := o.clearWorker(ctx, w, req.Deliver); err != nil {
 			return "", err
@@ -902,7 +1011,7 @@ func (o *Orchestrator) Send(ctx context.Context, req protocol.SendRequest) (prot
 		}
 		return "", fmt.Errorf("%w: %w", pig.ErrNotSent, err)
 	}
-	if w := o.getWorker(req.Session); w != nil && w.sess == nil {
+	if w := o.getWorker(req.Session); w != nil && w.isPiG {
 		w.mu.Lock()
 		w.info.Status = protocol.WorkerRunning
 		w.info.LastError = ""
@@ -932,6 +1041,16 @@ func (o *Orchestrator) Send(ctx context.Context, req protocol.SendRequest) (prot
 // Profiles is the agent profiles for an agent starting in dir.
 func (o *Orchestrator) Profiles(_ context.Context, dir string) ([]protocol.AgentProfile, error) {
 	return profiles.Load(o.dataDir, dir)
+}
+
+// SaveProfile creates or updates a user-scoped agent profile in agents.json.
+func (o *Orchestrator) SaveProfile(_ context.Context, p protocol.AgentProfile) error {
+	return profiles.SaveUser(o.dataDir, p)
+}
+
+// DeleteProfile removes a user-scoped agent profile from agents.json.
+func (o *Orchestrator) DeleteProfile(_ context.Context, name string) error {
+	return profiles.DeleteUser(o.dataDir, name)
 }
 
 // harnessCanTake refuses what an external CLI harness cannot be given: it
@@ -968,17 +1087,10 @@ func (o *Orchestrator) clearWorker(ctx context.Context, w *managedWorker, delive
 }
 
 func harnessCanTake(req protocol.SendRequest) error {
-	var unsupported []string
-	if len(req.Files) > 0 {
-		unsupported = append(unsupported, "attached files")
-	}
-	if len(req.Skills) > 0 {
-		unsupported = append(unsupported, "skills")
-	}
-	if len(unsupported) == 0 {
+	if len(req.Files) == 0 {
 		return nil
 	}
-	return fmt.Errorf("sessions take text only, not %s", strings.Join(unsupported, ", "))
+	return errors.New("sessions take text only, not attached files")
 }
 
 // emitWorker reports info to its parent conversation, or to the worker's own
@@ -1064,14 +1176,14 @@ func (o *Orchestrator) Delete(ctx context.Context, id string) error {
 // through its MCP tools.
 func (o *Orchestrator) removeWorker(w *managedWorker) {
 	id := w.id()
-	if w.sess != nil {
-		_ = w.sess.Close()
-	} else {
+	if w.isPiG {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		if err := o.pig.AbortAndDelete(ctx, id); err != nil {
 			log.Printf("orchestrator: delete PiG worker %s: %v", id, err)
 		}
 		cancel()
+	} else if w.sess != nil {
+		_ = w.sess.Close()
 	}
 	if w.mcpToken != "" {
 		o.mcp.Revoke(w.mcpToken)
@@ -1083,6 +1195,9 @@ func (o *Orchestrator) removeWorker(w *managedWorker) {
 		rest = append(rest, c)
 	}
 	o.mu.Unlock()
+	if !w.isPiG {
+		o.persistExternalWorkers()
+	}
 	o.notifyWaiters(id)
 	o.emit(protocol.Event{Kind: protocol.EventSessionDeleted, Session: id})
 	for _, c := range rest {

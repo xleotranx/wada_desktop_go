@@ -129,14 +129,27 @@ export interface WorkspaceCreate {
   title?: string;
 }
 
-/** A named way to start an agent: harness, mode and opening instructions. */
+/** A named way to start an agent: harness, model, effort, mode and opening instructions. */
 export interface AgentProfile {
   name: string;
   description?: string;
   provider?: string;
+  model?: { provider?: string; id?: string; variant?: string };
+  effort?: string;
   mode?: string;
   instructions?: string;
+  args?: string[];
+  env?: Record<string, string>;
   source: "user" | "project";
+}
+
+export interface HarnessSaveRequest {
+  id: string;
+  name?: string;
+  binary: string;
+  args?: string[];
+  env?: Record<string, string>;
+  description?: string;
 }
 
 /**

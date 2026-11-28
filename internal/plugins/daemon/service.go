@@ -346,10 +346,46 @@ func (p *Plugin) Profiles(ctx context.Context, dir string) ([]agent.Profile, err
 		if pr.Source == protocol.ProfileProject {
 			src = agent.ProfileProject
 		}
-		out[i] = agent.Profile{Name: pr.Name, Description: pr.Description, Provider: pr.Provider,
-			Mode: pr.Mode, Instructions: pr.Instructions, Source: src}
+		out[i] = agent.Profile{
+			Name:         pr.Name,
+			Description:  pr.Description,
+			Provider:     pr.Provider,
+			Model:        agent.ModelRef{Provider: pr.Model.Provider, ID: pr.Model.ID, Variant: pr.Model.Variant},
+			Effort:       pr.Effort,
+			Mode:         pr.Mode,
+			Instructions: pr.Instructions,
+			Args:         pr.Args,
+			Env:          pr.Env,
+			Source:       src,
+		}
 	}
 	return out, nil
+}
+
+func (p *Plugin) SaveProfile(ctx context.Context, pr agent.Profile) error {
+	cli, err := p.current()
+	if err != nil {
+		return err
+	}
+	return cli.SaveProfile(ctx, protocol.AgentProfile{
+		Name:         pr.Name,
+		Description:  pr.Description,
+		Provider:     pr.Provider,
+		Model:        protocol.ModelRef{Provider: pr.Model.Provider, ID: pr.Model.ID, Variant: pr.Model.Variant},
+		Effort:       pr.Effort,
+		Mode:         pr.Mode,
+		Instructions: pr.Instructions,
+		Args:         pr.Args,
+		Env:          pr.Env,
+	})
+}
+
+func (p *Plugin) DeleteProfile(ctx context.Context, name string) error {
+	cli, err := p.current()
+	if err != nil {
+		return err
+	}
+	return cli.DeleteProfile(ctx, name)
 }
 
 func (p *Plugin) Workers(ctx context.Context, parent agent.SessionID) ([]agent.Worker, error) {

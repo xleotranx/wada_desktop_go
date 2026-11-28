@@ -22,6 +22,7 @@ type ACPConfig struct {
 	Name        string
 	Binary      string
 	Args        []string
+	Env         []string
 	Description string
 }
 
@@ -118,8 +119,9 @@ func (p *ACPProvider) Start(ctx context.Context, opts SessionOptions) (Session, 
 	if len(opts.Args) > 0 {
 		args = slices.Clone(opts.Args)
 	}
+	env := append(slices.Clone(p.cfg.Env), opts.Env...)
 	sctx, cancel := context.WithCancel(context.Background())
-	proc, err := StartProcess(sctx, opts.Directory, bin, args, opts.Env)
+	proc, err := StartProcess(sctx, opts.Directory, bin, args, env)
 	if err != nil {
 		cancel()
 		return nil, err

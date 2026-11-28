@@ -18,9 +18,11 @@ import (
 
 type fakeOrchService struct {
 	*plugintest.Agent
-	harnesses []agent.Harness
-	workers   []agent.Worker
-	profiles  map[string][]agent.Profile // by directory
+	harnesses     []agent.Harness
+	workers       []agent.Worker
+	profiles      map[string][]agent.Profile // by directory
+	savedProfiles []agent.Profile
+	deletedNames  []string
 }
 
 func (f *fakeOrchService) NewPlugin() kernel.Plugin { return &fakeOrchPlugin{f: f} }
@@ -54,6 +56,21 @@ func (f *fakeOrchService) Harnesses(context.Context) ([]agent.Harness, error) {
 
 func (f *fakeOrchService) Profiles(_ context.Context, dir string) ([]agent.Profile, error) {
 	return f.profiles[dir], nil
+}
+
+func (f *fakeOrchService) SaveProfile(_ context.Context, pr agent.Profile) error {
+	f.savedProfiles = append(f.savedProfiles, pr)
+	pr.Source = agent.ProfileUser
+	if f.profiles == nil {
+		f.profiles = map[string][]agent.Profile{}
+	}
+	f.profiles[""] = append(f.profiles[""], pr)
+	return nil
+}
+
+func (f *fakeOrchService) DeleteProfile(_ context.Context, name string) error {
+	f.deletedNames = append(f.deletedNames, name)
+	return nil
 }
 
 func (f *fakeOrchService) Workers(_ context.Context, parent agent.SessionID) ([]agent.Worker, error) {
@@ -222,10 +239,13 @@ func TestHarnessChatsTakeTextOnly(t *testing.T) {
 		t.Fatalf("plain text refused: %v", err)
 	}
 
-	// A stored one is recognized by its conversation.
+	// A stored one refuses files but allows skills (expanded to text by the orchestrator).
 	kernel.Emit(h, chatcontract.Changed, chatcontract.Conversation{Session: "w1", Directory: "/repo", Provider: "claude"})
-	if _, _, err := p.textOnly(chatcontract.Draft{Session: "w1", Text: "hi", Skills: []agent.SkillRef{{ID: "review"}}}); err == nil {
-		t.Fatal("stored harness chat with a skill was accepted")
+	if _, _, err := p.textOnly(chatcontract.Draft{Session: "w1", Text: "hi", Files: []agent.File{{Name: "a.png"}}}); err == nil {
+		t.Fatal("stored harness chat with a file was accepted")
+	}
+	if _, _, err := p.textOnly(chatcontract.Draft{Session: "w1", Text: "hi", Skills: []agent.SkillRef{{ID: "wada-builtin:advisor"}}}); err != nil {
+		t.Fatalf("stored harness chat with a skill was refused: %v", err)
 	}
 
 	// PiG conversations take everything.
@@ -309,5 +329,44 @@ func TestStripShowsTheConversationsAgents(t *testing.T) {
 	p.openDrawer("wrk_Docs")
 	if p.inspected != "wrk_Docs" {
 		t.Fatal("the chip didn't open the inspector")
+	}
+}
+
+func TestProfileSettingsSectionSaveAndDelete(t *testing.T) {
+	h, p, svc, _ := startTestPlugin(t)
+	svc.profiles = map[string][]agent.Profile{
+		"": {{Name: "reviewer", Provider: "claude", Mode: "ask", Description: "Reviews diffs", Source: agent.ProfileUser}},
+	}
+	p.reloadProfiles()
+	waitCond(t, h, "profiles loaded", func() bool { return len(p.profiles) == 1 })
+
+	tt := ui.NewTester(p.profilesSection, 640, 480)
+	tt.Frame()
+	if !tt.HasText("reviewer") {
+		t.Fatalf("settings missing reviewer: %q", tt.Texts())
+	}
+
+	tt.Click("New Profile")
+	tt.Frame()
+	p.profEdit.name = "architect"
+	p.profEdit.provider = "pig"
+	p.profEdit.model = "anthropic/claude-opus-4"
+	p.profEdit.effort = "high"
+	p.profEdit.mode = "ask"
+	p.profEdit.instructions = "Design first."
+	tt.Frame()
+
+	tt.Click("Save Profile")
+	waitCond(t, h, "profile saved", func() bool { return len(svc.savedProfiles) == 1 })
+	saved := svc.savedProfiles[0]
+	if saved.Name != "architect" || saved.Model.Provider != "anthropic" || saved.Model.ID != "claude-opus-4" || saved.Effort != "high" {
+		t.Fatalf("saved profile = %+v", saved)
+	}
+
+	tt.Frame()
+	tt.Click("Delete")
+	waitCond(t, h, "profile deleted", func() bool { return len(svc.deletedNames) == 1 })
+	if svc.deletedNames[0] != "reviewer" {
+		t.Fatalf("deleted = %v, want [reviewer]", svc.deletedNames)
 	}
 }

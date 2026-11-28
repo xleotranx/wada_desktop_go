@@ -13,6 +13,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	onechat "github.com/oneo-me/onevra/source/components/chat"
+	"github.com/xleotranx/wada-kit/contract/settings"
 	"github.com/xleotranx/wada-kit/contract/shell"
 	"github.com/xleotranx/wada-kit/kernel"
 	"wada-desktop-go/internal/contract/agent"
@@ -48,6 +49,9 @@ type Plugin struct {
 	profilesDir     string
 	selectedProfile string
 	loadProfiles    kernel.Task
+	profEdit        profileEditorState
+	saveProfile     kernel.Task
+	deleteProfile   kernel.Task
 
 	workers      []agent.Worker
 	workersEpoch uint64
@@ -124,6 +128,15 @@ func (p *Plugin) Setup(c *kernel.Context) error {
 	})
 	kernel.Contribute(c, chat.HideWork, "workers.hide-work", 0, func() bool { return p.inspected != "" })
 	kernel.Contribute(c, chat.Drawers, "workers.drawer", 10, shell.View{Render: p.drawerView})
+	kernel.Contribute(c, settings.Sections, "workers.profiles", 13, settings.Section{
+		Title:       "Agents",
+		Description: "Named agent profiles (harness, model, effort, mode, and instructions) saved in agents.json.",
+		Render:      p.profilesSection,
+	})
+	c.OnDispose(func() {
+		p.saveProfile.Cancel()
+		p.deleteProfile.Cancel()
+	})
 	return nil
 }
 
@@ -184,8 +197,8 @@ func (p *Plugin) outgoing(d chat.Draft) (chat.Draft, func(), error) {
 	return d, nil, nil
 }
 
-// textOnly refuses what an external CLI harness's conversation cannot take,
-// rather than dropping it on the way: it takes a message's text only.
+// textOnly refuses binary/file attachments on an external CLI harness's
+// conversation; skills are expanded into prompt text by the orchestrator.
 func (p *Plugin) textOnly(d chat.Draft) (chat.Draft, func(), error) {
 	provider := d.Provider
 	if d.Session != "" && d.Session == p.conv.Session {
@@ -194,17 +207,10 @@ func (p *Plugin) textOnly(d chat.Draft) (chat.Draft, func(), error) {
 	if !agent.ExternalHarness(provider) {
 		return d, nil, nil
 	}
-	var unsupported []string
-	if len(d.Files) > 0 {
-		unsupported = append(unsupported, "attached files")
-	}
-	if len(d.Skills) > 0 {
-		unsupported = append(unsupported, "skills")
-	}
-	if len(unsupported) == 0 {
+	if len(d.Files) == 0 {
 		return d, nil, nil
 	}
-	return d, nil, fmt.Errorf("%s takes text only; remove the %s", p.harnessName(provider), strings.Join(unsupported, " and "))
+	return d, nil, fmt.Errorf("%s takes text only; remove the attached files", p.harnessName(provider))
 }
 
 func (p *Plugin) harnessName(id string) string {

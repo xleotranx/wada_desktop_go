@@ -36,7 +36,11 @@ const (
 	MethodProviderLogout      = "agent.provider.logout"
 
 	MethodHarnessesList    = "agent.harnesses.list"
+	MethodHarnessesSave    = "agent.harnesses.save"
+	MethodHarnessesDelete  = "agent.harnesses.delete"
 	MethodProfilesList     = "agent.profiles.list"
+	MethodProfilesSave     = "agent.profiles.save"
+	MethodProfilesDelete   = "agent.profiles.delete"
 	MethodSchedulesList    = "schedules.list"
 	MethodScheduleCreate   = "schedules.create"
 	MethodScheduleUpdate   = "schedules.update"
@@ -537,15 +541,44 @@ const (
 )
 
 // AgentProfile is a named way to start a coding agent: its harness ("" or
-// "pig" for the embedded agent), mode, and the instructions its first prompt
-// begins with.
+// "pig" for the embedded agent), model, effort/thinking level, mode, extra CLI
+// args/env, and the instructions its first prompt begins with.
 type AgentProfile struct {
-	Name         string        `json:"name"`
-	Description  string        `json:"description,omitempty"`
-	Provider     string        `json:"provider,omitempty"`
-	Mode         string        `json:"mode,omitempty"`
-	Instructions string        `json:"instructions,omitempty"`
-	Source       ProfileSource `json:"source"`
+	Name         string            `json:"name"`
+	Description  string            `json:"description,omitempty"`
+	Provider     string            `json:"provider,omitempty"`
+	Model        ModelRef          `json:"model,omitempty"`
+	Effort       string            `json:"effort,omitempty"`
+	Mode         string            `json:"mode,omitempty"`
+	Instructions string            `json:"instructions,omitempty"`
+	Args         []string          `json:"args,omitempty"`
+	Env          map[string]string `json:"env,omitempty"`
+	Source       ProfileSource     `json:"source"`
+}
+
+// HarnessSaveRequest adds or updates a custom ACP CLI harness in harnesses.json.
+type HarnessSaveRequest struct {
+	ID          string            `json:"id"`
+	Name        string            `json:"name,omitempty"`
+	Binary      string            `json:"binary"`
+	Args        []string          `json:"args,omitempty"`
+	Env         map[string]string `json:"env,omitempty"`
+	Description string            `json:"description,omitempty"`
+}
+
+// HarnessDeleteRequest removes a custom ACP CLI harness from harnesses.json.
+type HarnessDeleteRequest struct {
+	ID string `json:"id"`
+}
+
+// ProfileSaveRequest saves a user-scoped agent profile in <DataDir>/agents.json.
+type ProfileSaveRequest struct {
+	Profile AgentProfile `json:"profile"`
+}
+
+// ProfileDeleteRequest removes a user-scoped agent profile from <DataDir>/agents.json.
+type ProfileDeleteRequest struct {
+	Name string `json:"name"`
 }
 
 // ProfilesListRequest asks for the profiles of an agent starting in

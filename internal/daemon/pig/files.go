@@ -216,8 +216,15 @@ func (r *Runtime) Skills(ctx context.Context, dir string) ([]protocol.Skill, err
 	if err = loader.ReloadWith(ctx); err != nil {
 		return nil, err
 	}
+	seen := map[string]bool{}
 	for _, skill := range loader.GetSkills().Skills {
+		seen[skill.Name] = true
 		out = append(out, protocol.Skill{ID: skill.FilePath, Name: skill.Name, Description: skill.Description})
+	}
+	for _, skill := range BuiltinSkills() {
+		if !seen[skill.Name] {
+			out = append(out, skill)
+		}
 	}
 	return out, nil
 }

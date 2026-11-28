@@ -43,7 +43,8 @@ func toolKind(name string) protocol.ToolKind {
 	case "grep", "find", "ls":
 		return protocol.ToolSearch
 	// archive_workspace can force-remove a worktree and its uncommitted work.
-	case "write", "edit", "apply_patch", "create_workspace", "archive_workspace", "stop_agent":
+	case "write", "edit", "apply_patch", "create_workspace", "archive_workspace", "stop_agent",
+		"commit_workspace", "create_pr", "merge_workspace":
 		return protocol.ToolEdit
 	case "fetch", "web", "web_search":
 		return protocol.ToolFetch

@@ -217,6 +217,59 @@ func (r *Runtime) Sessions(ctx context.Context, q protocol.SessionQuery) (protoc
 	return page, nil
 }
 
+// ChildSession describes a persisted child conversation spawned under a parent session.
+type ChildSession struct {
+	Session protocol.Session
+	Parent  string
+	Mode    string
+	Busy    bool
+}
+
+// Children returns all non-deleted child conversations persisted in pig/durable.sqlite.
+func (r *Runtime) Children(ctx context.Context) ([]ChildSession, error) {
+	e, release, err := r.acquire()
+	defer release()
+	if err != nil {
+		return nil, err
+	}
+	if err = ctx.Err(); err != nil {
+		return nil, err
+	}
+	e.mu.Lock()
+	all := make([]*conversation, 0, len(e.sessions))
+	for _, c := range e.sessions {
+		all = append(all, c)
+	}
+	e.mu.Unlock()
+	var out []ChildSession
+	for _, c := range all {
+		c.mu.Lock()
+		rec := cloneRecord(c.rec)
+		deleted := c.deleted
+		c.mu.Unlock()
+		if deleted || rec.Parent == "" {
+			continue
+		}
+		busy, _ := e.isBusy(ctx, c)
+		out = append(out, ChildSession{
+			Session: rec.Session,
+			Parent:  rec.Parent,
+			Mode:    rec.Mode,
+			Busy:    busy,
+		})
+	}
+	slices.SortFunc(out, func(a, b ChildSession) int {
+		if a.Session.Updated != b.Session.Updated {
+			if a.Session.Updated > b.Session.Updated {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(a.Session.ID, b.Session.ID)
+	})
+	return out, nil
+}
+
 func (r *Runtime) Messages(ctx context.Context, id string) ([]protocol.Message, error) {
 	e, c, release, err := r.acquireConversation(id)
 	defer release()
@@ -286,27 +339,11 @@ func (r *Runtime) Send(ctx context.Context, req protocol.SendRequest) (protocol.
 		c.mu.Lock()
 		dir := c.rec.Session.Directory
 		c.mu.Unlock()
-		skills, err := r.Skills(ctx, dir)
+		extra, err := r.ExpandSkills(ctx, dir, req.Skills)
 		if err != nil {
-			return "", fmt.Errorf("%w: could not load skills", ErrNotSent)
+			return "", err
 		}
-		for _, ref := range req.Skills {
-			found := false
-			for _, sk := range skills {
-				if sk.ID == ref.ID {
-					body, readErr := os.ReadFile(sk.ID)
-					if readErr != nil {
-						return "", fmt.Errorf("%w: could not read skill", ErrNotSent)
-					}
-					text += "\n\n<skill name=" + strconv.Quote(sk.Name) + ">\n" + string(body) + "\n</skill>"
-					found = true
-					break
-				}
-			}
-			if !found {
-				return "", fmt.Errorf("%w: skill is no longer available", ErrNotSent)
-			}
-		}
+		text += extra
 	}
 
 	// Count existing user messages to index attachments consistently.
@@ -400,6 +437,41 @@ func submitErr(err error) error {
 		return fmt.Errorf("%w: this conversation has no running turn", ErrNotSent)
 	}
 	return err
+}
+
+// ExpandSkills resolves skill references for dir (including built-in skills)
+// and formats them as <skill> prompt sections.
+func (r *Runtime) ExpandSkills(ctx context.Context, dir string, refs []protocol.SkillRef) (string, error) {
+	if len(refs) == 0 {
+		return "", nil
+	}
+	skills, err := r.Skills(ctx, dir)
+	if err != nil {
+		return "", fmt.Errorf("%w: could not load skills", ErrNotSent)
+	}
+	var out strings.Builder
+	for _, ref := range refs {
+		if name, body, ok := ReadBuiltinSkill(ref.ID); ok {
+			out.WriteString("\n\n<skill name=" + strconv.Quote(name) + ">\n" + body + "\n</skill>")
+			continue
+		}
+		found := false
+		for _, sk := range skills {
+			if sk.ID == ref.ID {
+				body, readErr := os.ReadFile(sk.ID)
+				if readErr != nil {
+					return "", fmt.Errorf("%w: could not read skill", ErrNotSent)
+				}
+				out.WriteString("\n\n<skill name=" + strconv.Quote(sk.Name) + ">\n" + string(body) + "\n</skill>")
+				found = true
+				break
+			}
+		}
+		if !found {
+			return "", fmt.Errorf("%w: skill is no longer available", ErrNotSent)
+		}
+	}
+	return out.String(), nil
 }
 
 func buildUserContent(text string, images []ai.ImageContent) ai.UserContent {

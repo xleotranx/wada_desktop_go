@@ -141,3 +141,26 @@ func TestSeedLoadsInRuntime(t *testing.T) {
 		t.Fatalf("messages = %+v, err=%v", msgs, err)
 	}
 }
+
+func TestBuiltinOrchestrationSkillsAndExpand(t *testing.T) {
+	rt, _ := newTestRuntime(t)
+	dir := t.TempDir()
+	skills, err := rt.Skills(t.Context(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := map[string]string{}
+	for _, sk := range skills {
+		found[sk.Name] = sk.ID
+	}
+	for _, want := range []string{"handoff", "committee", "advisor"} {
+		id, ok := found[want]
+		if !ok {
+			t.Fatalf("missing built-in skill %q in %+v", want, skills)
+		}
+		expanded, err := rt.ExpandSkills(t.Context(), dir, []protocol.SkillRef{{ID: id}})
+		if err != nil || !strings.Contains(expanded, "<skill name=") || !strings.Contains(expanded, "spawn_agent") {
+			t.Fatalf("ExpandSkills(%s) = %q, err=%v", want, expanded, err)
+		}
+	}
+}

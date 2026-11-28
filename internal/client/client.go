@@ -697,11 +697,29 @@ func (c *Client) Harnesses(ctx context.Context) ([]protocol.HarnessInfo, error) 
 	return out, c.Call(ctx, protocol.MethodHarnessesList, nil, &out)
 }
 
+func (c *Client) SaveHarness(ctx context.Context, req protocol.HarnessSaveRequest) error {
+	return c.Call(ctx, protocol.MethodHarnessesSave, req, nil)
+}
+
+func (c *Client) DeleteHarness(ctx context.Context, id string) error {
+	return c.Call(ctx, protocol.MethodHarnessesDelete, protocol.HarnessDeleteRequest{ID: id}, nil)
+}
+
 // Profiles is the agent profiles for an agent starting in dir, or the user's
 // only when dir is "".
 func (c *Client) Profiles(ctx context.Context, dir string) ([]protocol.AgentProfile, error) {
 	var out []protocol.AgentProfile
 	return out, c.Call(ctx, protocol.MethodProfilesList, protocol.ProfilesListRequest{Directory: dir}, &out)
+}
+
+// SaveProfile creates or updates a user-scoped agent profile.
+func (c *Client) SaveProfile(ctx context.Context, p protocol.AgentProfile) error {
+	return c.Call(ctx, protocol.MethodProfilesSave, protocol.ProfileSaveRequest{Profile: p}, nil)
+}
+
+// DeleteProfile removes a user-scoped agent profile.
+func (c *Client) DeleteProfile(ctx context.Context, name string) error {
+	return c.Call(ctx, protocol.MethodProfilesDelete, protocol.ProfileDeleteRequest{Name: name}, nil)
 }
 
 func (c *Client) Workers(ctx context.Context, parentSession string) ([]protocol.WorkerInfo, error) {

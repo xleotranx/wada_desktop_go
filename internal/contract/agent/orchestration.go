@@ -113,14 +113,18 @@ const (
 )
 
 // Profile is a named way to start a coding agent: its harness (empty or
-// EmbeddedHarness for the embedded agent), mode, and the instructions its
-// first message begins with.
+// EmbeddedHarness for the embedded agent), model, effort, mode, extra CLI
+// args/env, and the instructions its first message begins with.
 type Profile struct {
 	Name         string
 	Description  string
 	Provider     string
+	Model        ModelRef
+	Effort       string
 	Mode         string
 	Instructions string
+	Args         []string
+	Env          map[string]string
 	Source       ProfileSource
 }
 
@@ -128,6 +132,10 @@ type Profiles interface {
 	// Profiles is the profiles for an agent starting in directory, or the
 	// user's only when it is empty.
 	Profiles(ctx context.Context, directory string) ([]Profile, error)
+	// SaveProfile creates or updates a user-scoped agent profile in agents.json.
+	SaveProfile(ctx context.Context, profile Profile) error
+	// DeleteProfile removes a user-scoped agent profile from agents.json.
+	DeleteProfile(ctx context.Context, name string) error
 }
 
 type Workers interface {

@@ -84,10 +84,132 @@ func Prompt(p protocol.AgentProfile, prompt string) string {
 }
 
 type entry struct {
-	Description  string `json:"description"`
-	Provider     string `json:"provider"`
-	Mode         string `json:"mode"`
-	Instructions string `json:"instructions"`
+	Description  string            `json:"description,omitempty"`
+	Provider     string            `json:"provider,omitempty"`
+	Model        protocol.ModelRef `json:"model,omitempty"`
+	Effort       string            `json:"effort,omitempty"`
+	Mode         string            `json:"mode,omitempty"`
+	Instructions string            `json:"instructions,omitempty"`
+	Args         []string          `json:"args,omitempty"`
+	Env          map[string]string `json:"env,omitempty"`
+}
+
+// EnvSlice formats an environment map as sorted KEY=VALUE entries for exec.
+func EnvSlice(env map[string]string) []string {
+	if len(env) == 0 {
+		return nil
+	}
+	keys := make([]string, 0, len(env))
+	for k := range env {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	out := make([]string, 0, len(keys))
+	for _, k := range keys {
+		out = append(out, k+"="+env[k])
+	}
+	return out
+}
+
+// SaveUser creates or replaces a user-scoped agent profile in <dataDir>/agents.json.
+func SaveUser(dataDir string, p protocol.AgentProfile) error {
+	name := strings.TrimSpace(p.Name)
+	if name == "" {
+		return errors.New("a profile needs a name")
+	}
+	switch p.Mode {
+	case "", "ask", "full":
+	default:
+		return fmt.Errorf("profile %q: mode is \"ask\" or \"full\"", name)
+	}
+	path := filepath.Join(dataDir, UserFile)
+	m, err := readUserMap(path)
+	if err != nil {
+		return err
+	}
+	m[name] = entry{
+		Description:  p.Description,
+		Provider:     strings.TrimSpace(p.Provider),
+		Model:        p.Model,
+		Effort:       strings.TrimSpace(p.Effort),
+		Mode:         p.Mode,
+		Instructions: p.Instructions,
+		Args:         slices.Clone(p.Args),
+		Env:          cloneMap(p.Env),
+	}
+	return writeUserMap(path, m)
+}
+
+// DeleteUser removes a user-scoped agent profile from <dataDir>/agents.json.
+func DeleteUser(dataDir, name string) error {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return errors.New("a profile name is required")
+	}
+	path := filepath.Join(dataDir, UserFile)
+	m, err := readUserMap(path)
+	if err != nil {
+		return err
+	}
+	if _, ok := m[name]; !ok {
+		return fmt.Errorf("no user agent profile %q", name)
+	}
+	delete(m, name)
+	return writeUserMap(path, m)
+}
+
+func readUserMap(path string) (map[string]entry, error) {
+	data, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return map[string]entry{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var m map[string]entry
+	if err := json.Unmarshal(data, &m); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	if m == nil {
+		m = map[string]entry{}
+	}
+	return m, nil
+}
+
+func writeUserMap(path string, m map[string]entry) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(m, "", "  ")
+	if err != nil {
+		return err
+	}
+	data = append(data, '\n')
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".agents-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	defer os.Remove(tmpName)
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmpName, path)
+}
+
+func cloneMap(in map[string]string) map[string]string {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(in))
+	for k, v := range in {
+		out[k] = v
+	}
+	return out
 }
 
 // readFile reads a name→profile map, at the top of the file or, with nested,
@@ -124,8 +246,22 @@ func readFile(path string, nested bool) ([]protocol.AgentProfile, error) {
 		default:
 			return nil, fmt.Errorf("%s: profile %q: mode is \"ask\" or \"full\"", path, name)
 		}
-		out = append(out, protocol.AgentProfile{Name: name, Description: e.Description,
-			Provider: strings.TrimSpace(e.Provider), Mode: e.Mode, Instructions: e.Instructions})
+		effort := strings.TrimSpace(e.Effort)
+		model := e.Model
+		if model.Variant == "" && effort != "" {
+			model.Variant = effort
+		}
+		out = append(out, protocol.AgentProfile{
+			Name:         name,
+			Description:  e.Description,
+			Provider:     strings.TrimSpace(e.Provider),
+			Model:        model,
+			Effort:       effort,
+			Mode:         e.Mode,
+			Instructions: e.Instructions,
+			Args:         slices.Clone(e.Args),
+			Env:          cloneMap(e.Env),
+		})
 	}
 	return out, nil
 }

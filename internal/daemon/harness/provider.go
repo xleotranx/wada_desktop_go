@@ -136,6 +136,12 @@ func (r *Registry) Register(p Provider) {
 	r.mu.Unlock()
 }
 
+func (r *Registry) Unregister(id string) {
+	r.mu.Lock()
+	delete(r.providers, id)
+	r.mu.Unlock()
+}
+
 func (r *Registry) Get(id string) (Provider, bool) {
 	r.mu.RLock()
 	p, ok := r.providers[id]

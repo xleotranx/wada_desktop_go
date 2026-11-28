@@ -86,7 +86,11 @@ type Backend interface {
 // external CLI harnesses, supervised workers, and Git worktrees.
 type OrchestrationBackend interface {
 	Harnesses(ctx context.Context) ([]protocol.HarnessInfo, error)
+	SaveHarness(ctx context.Context, req protocol.HarnessSaveRequest) error
+	DeleteHarness(ctx context.Context, id string) error
 	Profiles(ctx context.Context, dir string) ([]protocol.AgentProfile, error)
+	SaveProfile(ctx context.Context, p protocol.AgentProfile) error
+	DeleteProfile(ctx context.Context, name string) error
 	Workers(ctx context.Context, parentSession string) ([]protocol.WorkerInfo, error)
 	WorktreePR(ctx context.Context, dir string) (*protocol.PRStatus, error)
 	CreateWorktreePR(ctx context.Context, req protocol.WorktreeCreatePRRequest) (*protocol.PRStatus, error)
@@ -1195,6 +1199,32 @@ func (s *Server) dispatchRPC(ctx context.Context, c *clientConn, method string, 
 			return nil, internalErr(err)
 		}
 		return list, nil
+	case protocol.MethodHarnessesSave:
+		orch, ok := s.cfg.Backend.(OrchestrationBackend)
+		if !ok {
+			return nil, &protocol.RPCError{Code: protocol.ErrCodeNotFound, Message: "orchestration is not supported"}
+		}
+		var req protocol.HarnessSaveRequest
+		if err := json.Unmarshal(payload, &req); err != nil {
+			return nil, invalidErr(err)
+		}
+		if err := orch.SaveHarness(ctx, req); err != nil {
+			return nil, invalidErr(err)
+		}
+		return map[string]bool{"ok": true}, nil
+	case protocol.MethodHarnessesDelete:
+		orch, ok := s.cfg.Backend.(OrchestrationBackend)
+		if !ok {
+			return nil, &protocol.RPCError{Code: protocol.ErrCodeNotFound, Message: "orchestration is not supported"}
+		}
+		var req protocol.HarnessDeleteRequest
+		if err := json.Unmarshal(payload, &req); err != nil {
+			return nil, invalidErr(err)
+		}
+		if err := orch.DeleteHarness(ctx, req.ID); err != nil {
+			return nil, invalidErr(err)
+		}
+		return map[string]bool{"ok": true}, nil
 	case protocol.MethodProfilesList:
 		orch, ok := s.cfg.Backend.(OrchestrationBackend)
 		if !ok {
@@ -1211,6 +1241,32 @@ func (s *Server) dispatchRPC(ctx context.Context, c *clientConn, method string, 
 			return nil, internalErr(err)
 		}
 		return list, nil
+	case protocol.MethodProfilesSave:
+		orch, ok := s.cfg.Backend.(OrchestrationBackend)
+		if !ok {
+			return nil, &protocol.RPCError{Code: protocol.ErrCodeNotFound, Message: "orchestration is not supported"}
+		}
+		var req protocol.ProfileSaveRequest
+		if err := json.Unmarshal(payload, &req); err != nil {
+			return nil, invalidErr(err)
+		}
+		if err := orch.SaveProfile(ctx, req.Profile); err != nil {
+			return nil, invalidErr(err)
+		}
+		return map[string]bool{"ok": true}, nil
+	case protocol.MethodProfilesDelete:
+		orch, ok := s.cfg.Backend.(OrchestrationBackend)
+		if !ok {
+			return nil, &protocol.RPCError{Code: protocol.ErrCodeNotFound, Message: "orchestration is not supported"}
+		}
+		var req protocol.ProfileDeleteRequest
+		if err := json.Unmarshal(payload, &req); err != nil {
+			return nil, invalidErr(err)
+		}
+		if err := orch.DeleteProfile(ctx, req.Name); err != nil {
+			return nil, invalidErr(err)
+		}
+		return map[string]bool{"ok": true}, nil
 	case protocol.MethodWorkersList:
 		orch, ok := s.cfg.Backend.(OrchestrationBackend)
 		if !ok {

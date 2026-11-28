@@ -109,7 +109,7 @@ func TestWorkerSendStatusAndOutcome(t *testing.T) {
 		t.Fatal(err)
 	}
 	wctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
-	got, err := o.waitOneWorker(wctx, "parent", info.ID)
+	got, err := o.waitOneWorker(wctx, "parent", info.ID, false)
 	cancel()
 	if err == nil {
 		t.Fatalf("wait after send returned %s before the turn started", got.Status)

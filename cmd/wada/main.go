@@ -62,7 +62,7 @@ func main() {
 	case "daemon":
 		err = runDaemonCmd(ctx, c, args[1:])
 	case "providers":
-		err = runProviders(ctx, c)
+		err = runProviders(ctx, c, args[1:])
 	case "profiles":
 		err = runProfiles(ctx, c, remote, args[1:])
 	case "schedule":
@@ -332,7 +332,34 @@ func runDaemonCmd(ctx context.Context, c *client.Client, args []string) error {
 	}
 }
 
-func runProviders(ctx context.Context, c *client.Client) error {
+func runProviders(ctx context.Context, c *client.Client, args []string) error {
+	if len(args) > 0 && (args[0] == "add" || args[0] == "save") {
+		fs := flag.NewFlagSet("providers add", flag.ContinueOnError)
+		id := fs.String("id", "", "Harness ID (required)")
+		bin := fs.String("binary", "", "Executable binary name or path (required)")
+		name := fs.String("name", "", "Display name")
+		extraArgs := fs.String("args", "", "Space-separated ACP arguments")
+		desc := fs.String("description", "", "Short description")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		if strings.TrimSpace(*id) == "" || strings.TrimSpace(*bin) == "" {
+			return errors.New("usage: wada providers add --id ID --binary BIN [--name N] [--args \"...\"] [--description D]")
+		}
+		return c.SaveHarness(ctx, protocol.HarnessSaveRequest{
+			ID:          strings.TrimSpace(*id),
+			Name:        strings.TrimSpace(*name),
+			Binary:      strings.TrimSpace(*bin),
+			Args:        strings.Fields(*extraArgs),
+			Description: strings.TrimSpace(*desc),
+		})
+	}
+	if len(args) > 0 && (args[0] == "rm" || args[0] == "delete") {
+		if len(args) != 2 {
+			return errors.New("usage: wada providers rm ID")
+		}
+		return c.DeleteHarness(ctx, args[1])
+	}
 	list, err := c.Harnesses(ctx)
 	if err != nil {
 		return err
@@ -348,6 +375,45 @@ func runProviders(ctx context.Context, c *client.Client) error {
 }
 
 func runProfiles(ctx context.Context, c *client.Client, remote bool, args []string) error {
+	if len(args) > 0 && args[0] == "save" {
+		fs := flag.NewFlagSet("profiles save", flag.ContinueOnError)
+		name := fs.String("name", "", "Profile name (required)")
+		provider := fs.String("provider", "", "Harness provider (pig, claude, codex, opencode, gemini, or custom ACP id)")
+		model := fs.String("model", "", "Model ref as provider/id")
+		effort := fs.String("effort", "", "Thinking/effort level (e.g. low, medium, high)")
+		mode := fs.String("mode", "", "Access mode: ask or full")
+		desc := fs.String("description", "", "Short profile description")
+		instructions := fs.String("instructions", "", "Opening instructions prepended to the first prompt")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		if strings.TrimSpace(*name) == "" {
+			return errors.New("usage: wada profiles save --name NAME [--provider P] [--model provider/id] [--effort E] [--mode ask|full]")
+		}
+		var mref protocol.ModelRef
+		if strings.TrimSpace(*model) != "" {
+			prov, id, ok := strings.Cut(strings.TrimSpace(*model), "/")
+			if !ok {
+				return errors.New("--model must be provider/id")
+			}
+			mref = protocol.ModelRef{Provider: prov, ID: id, Variant: strings.TrimSpace(*effort)}
+		}
+		return c.SaveProfile(ctx, protocol.AgentProfile{
+			Name:         strings.TrimSpace(*name),
+			Description:  strings.TrimSpace(*desc),
+			Provider:     strings.TrimSpace(*provider),
+			Model:        mref,
+			Effort:       strings.TrimSpace(*effort),
+			Mode:         strings.TrimSpace(*mode),
+			Instructions: strings.TrimSpace(*instructions),
+		})
+	}
+	if len(args) > 0 && (args[0] == "rm" || args[0] == "delete") {
+		if len(args) != 2 {
+			return errors.New("usage: wada profiles rm NAME")
+		}
+		return c.DeleteProfile(ctx, args[1])
+	}
 	fs := flag.NewFlagSet("profiles", flag.ContinueOnError)
 	dir := fs.String("dir", "", "Folder whose wada.json profiles to include (default: the current one, for a local daemon)")
 	if err := fs.Parse(args); err != nil {

@@ -48,3 +48,41 @@ func TestLoad(t *testing.T) {
 		t.Fatalf("no files = %+v, %v", list, err)
 	}
 }
+
+func TestSaveDeleteAndExtendedFields(t *testing.T) {
+	data := t.TempDir()
+	want := protocol.AgentProfile{
+		Name:         "architect",
+		Description:  "High-effort planner",
+		Provider:     "pig",
+		Model:        protocol.ModelRef{Provider: "anthropic", ID: "claude-opus-4"},
+		Effort:       "high",
+		Mode:         "ask",
+		Instructions: "Design before coding.",
+		Args:         []string{"--verbose"},
+		Env:          map[string]string{"FOO": "bar", "ALPHA": "1"},
+	}
+	if err := SaveUser(data, want); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Find(data, "", "architect")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Model.Provider != "anthropic" || got.Model.ID != "claude-opus-4" || got.Model.Variant != "high" || got.Effort != "high" {
+		t.Fatalf("model/effort = %+v, %q", got.Model, got.Effort)
+	}
+	if len(got.Args) != 1 || got.Args[0] != "--verbose" {
+		t.Fatalf("args = %v", got.Args)
+	}
+	envSlice := EnvSlice(got.Env)
+	if len(envSlice) != 2 || envSlice[0] != "ALPHA=1" || envSlice[1] != "FOO=bar" {
+		t.Fatalf("EnvSlice = %v", envSlice)
+	}
+	if err := DeleteUser(data, "architect"); err != nil {
+		t.Fatal(err)
+	}
+	if list, err := Load(data, ""); err != nil || len(list) != 0 {
+		t.Fatalf("after delete = %+v, err=%v", list, err)
+	}
+}

@@ -12,6 +12,7 @@ import {
 } from "../crypto/offer";
 import {
   type AgentProfile,
+  type HarnessSaveRequest,
   type DaemonEvent,
   type Delivery,
   ENV_EVENT,
@@ -567,6 +568,22 @@ export class WadaClient {
 
   listProfiles(directory: string): Promise<AgentProfile[]> {
     return this.call("agent.profiles.list", { directory: directory || undefined });
+  }
+
+  saveProfile(profile: Omit<AgentProfile, "source">): Promise<{ ok: boolean }> {
+    return this.call("agent.profiles.save", { profile });
+  }
+
+  deleteProfile(name: string): Promise<{ ok: boolean }> {
+    return this.call("agent.profiles.delete", { name });
+  }
+
+  saveHarness(req: HarnessSaveRequest): Promise<{ ok: boolean }> {
+    return this.call("agent.harnesses.save", req);
+  }
+
+  deleteHarness(id: string): Promise<{ ok: boolean }> {
+    return this.call("agent.harnesses.delete", { id });
   }
 
   getMessages(session: string): Promise<SessionMessage[]> {

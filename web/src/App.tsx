@@ -43,6 +43,7 @@ import { type FileBuffer, FilesPanel } from "./FilesPanel";
 import { NewWorkspace } from "./NewWorkspace";
 import { applyUpdate, onUpdateReady } from "./pwa";
 import { SchedulesPanel } from "./Schedules";
+import { AgentsPanel } from "./AgentsPanel";
 import { AddProject, RestoreWorkspace } from "./WorkspaceDialogs";
 import { WorkspacePanel } from "./WorkspacePanel";
 import { decodeOffer, normalizeDirectWSURL, parseHostTarget } from "./crypto/offer";
@@ -51,7 +52,7 @@ type WorkspaceAction =
   | { kind: "add" | "restore"; cli: WadaClient }
   | { kind: "create"; cli: WadaClient; project: ProjectInfo };
 
-type RightTab = "chat" | "files" | "workspace" | "schedules" | "diffs" | "terminal";
+type RightTab = "chat" | "files" | "workspace" | "schedules" | "agents" | "diffs" | "terminal";
 
 // ShownApproval is an approval with the conversation that shows it: its own,
 // or the parent of the worker that asked. Replies go to approval.session.
@@ -985,6 +986,12 @@ export function App() {
               Schedules ({schedules.length})
             </button>
             <button
+              className={rightTab === "agents" ? "tab active" : "tab"}
+              onClick={() => setRightTab("agents")}
+            >
+              Agents ({profiles.length})
+            </button>
+            <button
               className={rightTab === "diffs" ? "tab active" : "tab"}
               onClick={() => setRightTab("diffs")}
             >
@@ -1239,6 +1246,22 @@ export function App() {
               workspace={activeSession ? sessionWorkspace?.id || "" : newWorkspaceId}
               onChanged={(sc) => {
                 if (clientRef.current === workspaceClient) applySchedule(sc);
+              }}
+              onError={(error) => {
+                if (clientRef.current === workspaceClient) setConnError(error);
+              }}
+            />
+          )}
+
+          {rightTab === "agents" && workspaceClient && (
+            <AgentsPanel
+              key={activeHostId}
+              cli={workspaceClient}
+              directory={activeSession ? (sessionWorkspace ? sessionWorkspace.directory : activeSession.directory) : newChatDir}
+              profiles={profiles}
+              onReloadProfiles={() => {
+                const dir = activeSession ? (sessionWorkspace ? sessionWorkspace.directory : activeSession.directory) : newChatDir;
+                workspaceClient.listProfiles(dir).then(setProfiles).catch(() => {});
               }}
               onError={(error) => {
                 if (clientRef.current === workspaceClient) setConnError(error);

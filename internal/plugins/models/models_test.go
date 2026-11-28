@@ -118,7 +118,7 @@ func TestOpenConversationSwitchesItsModel(t *testing.T) {
 
 	tt := ui.NewTester(p.view, 900, 600)
 	tt.Frame()
-	for _, click := range []string{"Default effort", "high"} {
+	for _, click := range []string{"Default", "High"} {
 		if err := tt.Click(click); err != nil {
 			t.Fatalf("click %q: %v", click, err)
 		}
@@ -231,7 +231,7 @@ func TestReasoningStaysBesideModelInPrimaryComposerGroup(t *testing.T) {
 		tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 		tt.Frame()
 		model, hasModel := tt.Find("Beta")
-		effort, hasEffort := tt.Find("high")
+		effort, hasEffort := tt.Find("High")
 		if !hasModel || !hasEffort || effort.X < model.X+model.W || effort.Y != model.Y || effort.X+effort.W > float32(width) {
 			t.Fatalf("model and reasoning must stay together at %d: model=%+v effort=%+v texts=%q", width, model, effort, tt.Texts())
 		}

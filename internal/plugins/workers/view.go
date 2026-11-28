@@ -17,36 +17,75 @@ const (
 	patchLimit  = 300
 )
 
+func (p *Plugin) harnessShown() bool {
+	return p.conv.Session == "" && (len(p.harnesses) > 1 || len(p.profiles) > 0)
+}
+
+func (p *Plugin) activeAgentLabel() string {
+	if !p.harnessShown() {
+		return ""
+	}
+	if prof, ok := p.profile(p.selectedProfile); ok {
+		return prof.Name
+	}
+	if agent.ExternalHarness(p.selectedProvider) {
+		return shortHarnessName(p.selectedProvider, p.harnessName(p.selectedProvider))
+	}
+	return ""
+}
+
+func shortHarnessName(id, name string) string {
+	if id == agent.EmbeddedHarness {
+		return "PiG"
+	}
+	s := cmp.Or(name, id)
+	if base, ok := strings.CutSuffix(s, " (ACP)"); ok {
+		return base
+	}
+	return s
+}
+
+func harnessOptionDescription(h agent.Harness) string {
+	if h.ID == agent.EmbeddedHarness {
+		return "Built-in coding agent"
+	}
+	return strings.TrimSuffix(strings.TrimSpace(h.Description), ".")
+}
+
 func (p *Plugin) harnessPickerView(c *ui.Context) {
-	if p.conv.Session != "" || (len(p.harnesses) <= 1 && len(p.profiles) == 0) {
+	if !p.harnessShown() {
 		return
 	}
 	c.Key("harness")
-	var options []onechat.Option
+	var available, unavailable, options []onechat.Option
 	selected := cmp.Or(p.selectedProvider, agent.EmbeddedHarness)
 	label := "PiG"
 	for _, h := range p.harnesses {
-		desc := harnessKindLabel(h.Kind)
-		if !h.Available {
-			desc += " · not installed"
-		} else if h.Description != "" {
-			desc += " · " + h.Description
-		}
-		optLabel := cmp.Or(h.Name, h.ID)
-		options = append(options, onechat.Option{
-			ID:          h.ID,
-			Label:       optLabel,
-			Description: desc,
-			Group:       "Agent harness",
-		})
+		optLabel := shortHarnessName(h.ID, h.Name)
 		if h.ID == selected {
 			label = optLabel
 		}
+		if h.Available {
+			available = append(available, onechat.Option{
+				ID:          h.ID,
+				Label:       optLabel,
+				Description: harnessOptionDescription(h),
+				Group:       "Agent",
+			})
+		} else {
+			unavailable = append(unavailable, onechat.Option{
+				ID:     h.ID,
+				Label:  optLabel,
+				Detail: "Not installed",
+				Group:  "Not installed",
+			})
+		}
 	}
+	options = append(options, available...)
 	for _, pr := range p.profiles {
 		desc := cmp.Or(pr.Description, "Starts with its instructions")
 		if pr.Provider != "" && pr.Provider != agent.EmbeddedHarness {
-			desc = p.harnessName(pr.Provider) + " · " + desc
+			desc = shortHarnessName(pr.Provider, p.harnessName(pr.Provider)) + " · " + desc
 		}
 		group := "Your agents"
 		if pr.Source == agent.ProfileProject {
@@ -54,6 +93,7 @@ func (p *Plugin) harnessPickerView(c *ui.Context) {
 		}
 		options = append(options, onechat.Option{ID: profilePrefix + pr.Name, Label: pr.Name, Description: desc, Group: group})
 	}
+	options = append(options, unavailable...)
 	if prof, ok := p.profile(p.selectedProfile); ok {
 		selected, label = profilePrefix+prof.Name, prof.Name
 	}
@@ -61,8 +101,9 @@ func (p *Plugin) harnessPickerView(c *ui.Context) {
 		Label:    label,
 		Options:  options,
 		Selected: selected,
-		Width:    280,
+		Width:    260,
 	})
+	picked.Trigger.MaxWidth(150).Tooltip("Agent: " + label)
 	if chosen := picked.Chosen; chosen != "" {
 		p.ctx.Post(func() { p.choose(chosen) })
 	}
@@ -364,20 +405,6 @@ func renderPatch(c *ui.Context, pal native.Palette, text string) {
 			}
 		}
 	})
-}
-
-func harnessKindLabel(k agent.HarnessKind) string {
-	switch k {
-	case agent.HarnessEmbedded:
-		return "Embedded"
-	case agent.HarnessACP:
-		return "ACP"
-	case agent.HarnessClaude:
-		return "Claude Code"
-	case agent.HarnessCodex:
-		return "Codex"
-	}
-	return "External"
 }
 
 func workerStatusStyle(st agent.WorkerStatus, pal native.Palette) (string, ui.Color) {

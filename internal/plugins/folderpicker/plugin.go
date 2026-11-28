@@ -9,7 +9,6 @@ import (
 	"wada-desktop-go/internal/contract/workspace"
 
 	onechat "github.com/oneo-me/onevra/source/components/chat"
-	"github.com/xleotranx/wada-kit/contract/shell"
 	"github.com/xleotranx/wada-kit/kernel"
 )
 
@@ -39,5 +38,14 @@ func (p *Plugin) Setup(c *kernel.Context) error {
 	kernel.Contribute(c, kernel.Commands, "folderpicker.open-folder", 1, kernel.Command{
 		Title: "Add Project…", Menu: "File", Keys: []string{"cmd+o"},
 		Run: func() { p.workspace.ChooseProject(func(w agent.Workspace) { p.chat.NewChat(w.Directory) }) }})
-	return kernel.Contribute(c, chat.ComposerAccessory, "folderpicker.folder", -20, shell.View{Render: p.chip})
+	return kernel.Contribute(c, chat.ComposerOptions, "folderpicker.folder", -20, chat.ComposerOption{
+		Title:  "Workspace",
+		Shown:  p.shown,
+		Render: p.chip,
+	})
+}
+
+func (p *Plugin) shown() bool {
+	conv := p.chat.Current()
+	return conv.Session == "" && !conv.Starting
 }

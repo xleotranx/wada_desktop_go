@@ -109,8 +109,10 @@ section with the work panel's switch.
   kept conversations whose turns it cut off.
 - `chat.ComposerPrimary` entries stay visible in the footer below the editor,
   such as the model picker. `chat.ComposerAccessory` entries fill the leading
-  side and `chat.ComposerTrailing` entries follow the model, such as usage.
-  The footer can wrap to preserve control widths. Below 600 px of footer width, accessories and trailing entries move into one
+  side, `chat.ComposerOptions` entries sit inside a **Chat options** popover on
+  the leading side (surfacing any non-empty `Active` label on the trigger), and
+  `chat.ComposerTrailing` entries follow the model, such as usage.
+  The footer can wrap to preserve control widths. Below 600 px of footer width, accessories, options and trailing entries move into one
   **More composer options** popover. Send/Stop stays inside the editor card.
   `chat.ComposerAttachments` entries are drawn above the editor, and
   `chat.ComposerStrip` entries in a wrapping row above the composer's card
@@ -241,7 +243,7 @@ consumers keep it when the chat fails.
 `internal/plugins/folderpicker` requires `chat.ControllerKey` and
 `workspace.ServiceKey`. "Add Project…" (⌘O, File menu) adds a project and starts a
 new chat in it. For a new chat it adds a workspace picker to
-`chat.ComposerAccessory` (footer leading): the active workspaces other than the
+`chat.ComposerOptions` (inside **Chat options**): the active workspaces other than the
 inbox, "Inbox" (a chat without a project) and "Add project…", applied through
 `chat.Controller.SetDirectory` after the frame. A stored conversation, or one
 Starting, shows none.
@@ -814,8 +816,9 @@ and `shell.HostKey`, and uses optional `agent.WorktreesKey`:
 and `shell.HostKey`, and uses optional `agent.HarnessesKey`, `agent.ProfilesKey`,
 `agent.WorkersKey` and `agent.ChangesKey`:
 
-- **Harness picker.** Contributes a `chat.ComposerAccessory` picker on new chats
-  (before `Draft.Provider` is stamped at `chat.Outgoing` order `-15`) so users can
+- **Harness picker.** Contributes a `chat.ComposerOptions` picker on new chats
+  (inside **Chat options**, surfacing a non-default harness or profile on the
+  trigger, before `Draft.Provider` is stamped at `chat.Outgoing` order `-15`) so users can
   target embedded PiG or an external CLI harness (Claude Code, Codex, ACP), or
   an agent profile of the new chat's folder, grouped as the user's and the
   project's. A profile sets the harness to its own and stamps `Draft.Profile`;

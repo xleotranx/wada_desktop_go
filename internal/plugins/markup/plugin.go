@@ -167,7 +167,7 @@ func (p *Plugin) Setup(c *kernel.Context) error {
 		kernel.Contribute(c, kernel.Commands, "markup.capture", 21, kernel.Command{
 			Title: "Capture Screenshot…", Menu: "Chat", Keys: []string{"cmd+shift+2"}, Global: "ctrl+cmd+shift+2",
 			Run: p.captureScreen})
-		kernel.Contribute(c, chat.ComposerAccessory, "markup.capture", -11, shell.View{Render: p.captureButton})
+		kernel.Contribute(c, chat.ComposerAccessory, "markup.capture", -25, shell.View{Render: p.captureButton})
 	}
 	return kernel.Contribute(c, attachment.Actions, "markup.open", 0, attachment.Action{Title: "Mark up", Run: p.begin})
 }

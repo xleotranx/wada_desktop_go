@@ -59,21 +59,27 @@ func TestComposerKeepsModelAndReasoningTogetherWhenNarrow(t *testing.T) {
 		a.tt.Frame()
 		a.tt.Frame()
 		model, modelOK := a.tt.Find("Claude Sonnet 4.5")
-		effort, effortOK := a.tt.Find("medium")
+		effort, effortOK := a.tt.Find("Medium")
 		if !modelOK || !effortOK || model.Y != effort.Y || effort.X < model.X+model.W || effort.X+effort.W > float32(width) {
 			t.Fatalf("model and effort separated at %d: %+v %+v texts=%q", width, model, effort, a.tt.Texts())
 		}
+		if width >= 1200 {
+			opts, optsOK := a.tt.Find("Chat options")
+			if !optsOK || opts.Y != model.Y {
+				t.Fatalf("new chat footer wrapped at %d: opts=%+v model=%+v", width, opts, model)
+			}
+		}
 		captureMomentum(t, a.tt, map[int]string{1200: "composer-group-wide", 360: "composer-group-narrow", 320: "composer-group-small"}[width])
 	}
-	if err := a.tt.Click("medium"); err != nil {
+	if err := a.tt.Click("Medium"); err != nil {
 		t.Fatal(err)
 	}
 	a.tt.Frame()
-	if err := a.tt.Click("high"); err != nil {
+	if err := a.tt.Click("High"); err != nil {
 		t.Fatal(err)
 	}
 	a.tt.Frame()
-	if !a.tt.HasText("high") {
+	if !a.tt.HasText("High") {
 		t.Fatal("reasoning selection did not change")
 	}
 }

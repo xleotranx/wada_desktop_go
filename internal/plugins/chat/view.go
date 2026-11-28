@@ -438,6 +438,7 @@ func fileIcon(mime string) func() *ui.SVG {
 
 func (p *Plugin) composer(c *ui.Context, pal native.Palette) {
 	accessories := kernel.Items(p.ctx, chat.ComposerAccessory)
+	chatOpts := kernel.Items(p.ctx, chat.ComposerOptions)
 	trailing := kernel.Items(p.ctx, chat.ComposerTrailing)
 	attachments := kernel.Items(p.ctx, chat.ComposerAttachments)
 	strip := kernel.Items(p.ctx, chat.ComposerStrip)
@@ -495,7 +496,7 @@ func (p *Plugin) composer(c *ui.Context, pal native.Palette) {
 				}
 			}
 			result := onechat.Composer(c, &p.draft, options)
-			p.composerFooter(c, accessories, trailing)
+			p.composerFooter(c, pal, accessories, chatOpts, trailing)
 			result.Card.Radius(16).Shadow(0, 6, 22, -6, pal.Text.Alpha(.12))
 			if p.focus {
 				result.Input.Focus()
@@ -529,15 +530,44 @@ func (p *Plugin) composer(c *ui.Context, pal native.Palette) {
 
 // composerFooter keeps the editor's action row free of settings. The committed
 // footer width follows the chat pane, including drawers and the work panel.
-func (p *Plugin) composerFooter(c *ui.Context, accessories, trailing []kernel.Entry[shell.View]) {
+func (p *Plugin) composerFooter(c *ui.Context, pal native.Palette, accessories []kernel.Entry[shell.View], chatOpts []kernel.Entry[chat.ComposerOption], trailing []kernel.Entry[shell.View]) {
 	width := p.footer.Bounds(c).W
 	compact := width == 0 || width < 600
 	services := c.Services()
+	var shownOpts []kernel.Entry[chat.ComposerOption]
+	var badges []string
+	for _, e := range chatOpts {
+		kernel.Invoke(p.ctx, e, func(o chat.ComposerOption) {
+			if o.Shown == nil || o.Shown() {
+				shownOpts = append(shownOpts, e)
+				if o.Active != nil {
+					if label := strings.TrimSpace(o.Active()); label != "" {
+						badges = append(badges, label)
+					}
+				}
+			}
+		})
+	}
 	render := func(entries []kernel.Entry[shell.View]) {
 		for _, e := range entries {
 			c.Key(e.ID)
 			kernel.Invoke(p.ctx, e, func(v shell.View) { v.Render(c) })
 		}
+	}
+	renderOptions := func(c *ui.Context) {
+		ui.Column(c).FillWidth().Gap(8).Children(func() {
+			for _, e := range shownOpts {
+				c.Key(e.ID)
+				kernel.Invoke(p.ctx, e, func(o chat.ComposerOption) {
+					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
+						if o.Title != "" {
+							ui.Text(c, o.Title).FontSize(12).TextColor(pal.Muted).Grow(1).MinWidth(0)
+						}
+						o.Render(c)
+					})
+				})
+			}
+		})
 	}
 	ui.Row(c.Key("settings")).Bind(&p.footer).FillWidth().MinWidth(0).MinHeight(32).Wrap().Shrink(0).Padding(4, 0, 0, 0).AlignItems(ui.Center).Gap(6).
 		DrawOver(func(_ *ui.Painter, bounds ui.Rect) {
@@ -549,18 +579,42 @@ func (p *Plugin) composerFooter(c *ui.Context, accessories, trailing []kernel.En
 		}).Children(func() {
 		if !compact {
 			render(accessories)
+			if len(shownOpts) > 0 {
+				var trigger ui.Element
+				if len(badges) > 0 {
+					summary := strings.Join(badges, " · ")
+					trigger = onechat.Chip(c.Key("chat-options"), summary, onechat.ChipOptions{Icon: lucide.SlidersHorizontal})
+					trigger.MaxWidth(150).Background(pal.Selected).Tooltip("Chat options: " + summary)
+				} else {
+					trigger = onechat.IconAction(c.Key("chat-options"), "Chat options", lucide.SlidersHorizontal)
+				}
+				trigger.OnClick(func() { p.chatOptions = !p.chatOptions })
+				components.Popover(c, trigger, &p.chatOptions, func(panel ui.Element) {
+					panel.Label("Chat options").Width(280).Children(func() {
+						renderOptions(c)
+					})
+				})
+			}
 		}
 		ui.Box(c).Grow(1).MinWidth(0)
 		render(kernel.Items(p.ctx, chat.ComposerPrimary))
-		if compact && len(accessories)+len(trailing) > 0 {
+		if compact && len(accessories)+len(shownOpts)+len(trailing) > 0 {
 			trigger := onechat.IconAction(c.Key("overflow"), "More composer options", lucide.Ellipsis)
 			trigger.OnClick(func() { p.composerOptions = !p.composerOptions })
 			components.Popover(c, trigger, &p.composerOptions, func(panel ui.Element) {
 				panel.Label("Composer options").Width(280).Children(func() {
-					ui.Row(c).FillWidth().Wrap().Gap(8).Children(func() {
-						render(accessories)
-						render(trailing)
-					})
+					if len(accessories)+len(trailing) > 0 {
+						ui.Row(c).FillWidth().Wrap().Gap(8).Children(func() {
+							render(accessories)
+							render(trailing)
+						})
+					}
+					if len(shownOpts) > 0 {
+						if len(accessories)+len(trailing) > 0 {
+							ui.Box(c).FillWidth().Height(1).Background(pal.Hairline)
+						}
+						renderOptions(c)
+					}
 				})
 			})
 		} else if !compact {

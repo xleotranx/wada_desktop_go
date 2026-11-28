@@ -45,6 +45,11 @@ var (
 	// ComposerAccessory views sit in the footer below the editor. At narrow
 	// widths they move into the composer options popover.
 	ComposerAccessory = kernel.NewPoint[shell.View]("chat.composer-accessory")
+	// ComposerOptions entries sit inside the composer's "Chat options" popover
+	// so secondary setup controls (such as workspace or agent harness) do not
+	// crowd the main footer row. When any shown option reports a non-empty
+	// Active label, the trigger surfaces it as a quiet chip.
+	ComposerOptions = kernel.NewPoint[ComposerOption]("chat.composer-options")
 	// ComposerTrailing views sit at the end of the footer, such as a usage
 	// meter. At narrow widths they join the composer options popover.
 	ComposerTrailing = kernel.NewPoint[shell.View]("chat.composer-trailing")
@@ -95,6 +100,16 @@ var (
 // UI thread while drawing and only read state.
 type StripView struct {
 	Shown  func() bool
+	Render func(c *ui.Context)
+}
+
+// ComposerOption is one labeled control inside the composer's options popover.
+// Shown, Active and Render run on the UI thread while drawing and only read
+// state.
+type ComposerOption struct {
+	Title  string
+	Shown  func() bool
+	Active func() string
 	Render func(c *ui.Context)
 }
 

@@ -245,7 +245,7 @@ func (p *Plugin) view(c *ui.Context) {
 				Label: p.label(ref), SearchLabel: "Search models", EmptyText: empty,
 				Icon: lucide.Cpu, Options: options, Selected: modelKey(ref), Width: 300,
 			})
-			picked.Trigger.MinWidth(70).MaxWidth(200).Background(pal.Selected).Tooltip("Model: " + p.label(ref))
+			picked.Trigger.MinWidth(70).MaxWidth(240).Background(pal.Selected).Tooltip("Model: " + p.label(ref))
 			if picked.Chosen != "" {
 				i := slices.IndexFunc(p.catalog, func(m agent.Model) bool { return modelKey(m.Ref) == picked.Chosen })
 				if i >= 0 {
@@ -256,12 +256,9 @@ func (p *Plugin) view(c *ui.Context) {
 				c.Key("effort")
 				efforts := []onechat.Option{{ID: defaultEffort, Label: "Default"}}
 				for _, v := range m.Variants {
-					efforts = append(efforts, onechat.Option{ID: v, Label: v})
+					efforts = append(efforts, onechat.Option{ID: v, Label: effortDisplay(v)})
 				}
-				effortLabel := ref.Variant
-				if effortLabel == "" {
-					effortLabel = "Default effort"
-				}
+				effortLabel := effortDisplay(ref.Variant)
 				selected := ref.Variant
 				if selected == "" {
 					selected = defaultEffort
@@ -269,7 +266,7 @@ func (p *Plugin) view(c *ui.Context) {
 				chosen := onechat.Picker(c, &p.effortPicker, onechat.PickerOptions{
 					Label: effortLabel, Options: efforts, Selected: selected, Width: 200,
 				})
-				chosen.Trigger.Shrink(0).MaxWidth(120).Tooltip("Reasoning effort")
+				chosen.Trigger.Shrink(0).MaxWidth(100).Tooltip("Reasoning effort: " + effortLabel)
 				if chosen.Chosen != "" {
 					next := ref
 					next.Variant = chosen.Chosen
@@ -286,6 +283,13 @@ func (p *Plugin) view(c *ui.Context) {
 // defaultEffort is the picker ID of the model's own default effort; picker
 // IDs can't be empty.
 const defaultEffort = "(default)"
+
+func effortDisplay(v string) string {
+	if v == "" {
+		return "Default"
+	}
+	return strings.ToUpper(v[:1]) + v[1:]
+}
 
 func (p *Plugin) hiddenSet() map[string]bool {
 	set := map[string]bool{}

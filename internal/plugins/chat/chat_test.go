@@ -946,6 +946,40 @@ func TestComposerFooterKeepsControlsOutsideInputAndOverflowsAtNarrowWidths(t *te
 	}
 }
 
+func TestComposerOptionsStayInPopoverAndSurfaceActiveBadge(t *testing.T) {
+	active := ""
+	opts := &extension{setup: func(c *kernel.Context) error {
+		return kernel.Contribute(c, chat.ComposerOptions, "extension.agent", 0, chat.ComposerOption{
+			Title:  "Agent",
+			Active: func() string { return active },
+			Render: func(c *ui.Context) { ui.Button(c, "Pick agent").Shrink(0) },
+		})
+	}}
+	_, p, _, _ := start(t, opts.New)
+	p.NewChat(t.TempDir())
+	tt := ui.NewTester(p.view, 900, 600)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	tt.Frame()
+	tt.Frame()
+	if tt.HasText("Pick agent") {
+		t.Fatal("composer option should stay inside the Chat options popover")
+	}
+	if err := tt.Click("Chat options"); err != nil {
+		t.Fatalf("click Chat options: %v in %q", err, tt.Texts())
+	}
+	tt.Frame()
+	if !tt.HasText("Agent") || !tt.HasText("Pick agent") {
+		t.Fatalf("Chat options popover missing option: %q", tt.Texts())
+	}
+	// Non-default option surfaces its active label on the footer trigger.
+	active = "Claude Code"
+	p.chatOptions = false
+	tt.Frame()
+	if !tt.HasText("Claude Code") {
+		t.Fatalf("active option badge missing from footer: %q", tt.Texts())
+	}
+}
+
 func TestTheComposerHintNamesOnlyActiveCompletions(t *testing.T) {
 	hinted := &extension{setup: func(c *kernel.Context) error {
 		return kernel.Contribute(c, chat.Completions, "extension.files", 0, chat.Completion{Trigger: '@', Hint: "mentions a file"})

@@ -102,8 +102,11 @@ func TestHarnessPickerStampsNewChatProvider(t *testing.T) {
 
 	tt := ui.NewTester(p.harnessPickerView, 400, 120)
 	tt.Frame()
-	if !tt.HasText("PiG (Chief Agent)") {
+	if !tt.HasText("PiG") {
 		t.Fatalf("expected harness picker label, got %q", tt.Texts())
+	}
+	if got := p.activeAgentLabel(); got != "" {
+		t.Fatalf("default embedded harness should not badge options, got %q", got)
 	}
 
 	// Unavailable harness rejects on outgoing transform.
@@ -114,6 +117,9 @@ func TestHarnessPickerStampsNewChatProvider(t *testing.T) {
 
 	// Available harness stamps Provider on new drafts, leaves stored sessions untouched.
 	p.selectedProvider = "claude"
+	if got := p.activeAgentLabel(); got != "Claude Code" {
+		t.Fatalf("external harness active label = %q, want Claude Code", got)
+	}
 	out, _, err := p.outgoing(chatcontract.Draft{Directory: "/repo", Text: "hi"})
 	if err != nil || out.Provider != "claude" {
 		t.Fatalf("outgoing new = %+v, err=%v", out, err)
@@ -126,7 +132,7 @@ func TestHarnessPickerStampsNewChatProvider(t *testing.T) {
 	// Picker hides once a stored conversation is active.
 	kernel.Emit(h, chatcontract.Changed, chatcontract.Conversation{Session: "s1", Directory: "/repo"})
 	tt.Frame()
-	if tt.HasText("PiG (Chief Agent)") {
+	if tt.HasText("PiG") || tt.HasText("Claude Code") {
 		t.Fatalf("picker stayed visible on stored session: %q", tt.Texts())
 	}
 }

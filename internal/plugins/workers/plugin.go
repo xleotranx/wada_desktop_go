@@ -110,7 +110,12 @@ func (p *Plugin) Setup(c *kernel.Context) error {
 	// After every transform that adds files or skills.
 	kernel.Transform(c, chat.Outgoing, 5000, p.textOnly)
 
-	kernel.Contribute(c, chat.ComposerAccessory, "workers.harness", -5, shell.View{Render: p.harnessPickerView})
+	kernel.Contribute(c, chat.ComposerOptions, "workers.harness", -10, chat.ComposerOption{
+		Title:  "Agent",
+		Shown:  p.harnessShown,
+		Active: p.activeAgentLabel,
+		Render: p.harnessPickerView,
+	})
 	kernel.Contribute(c, chat.ComposerStrip, "workers.strip", 0, chat.StripView{Shown: p.workShown, Render: p.stripView})
 	kernel.Contribute(c, chat.Work, "workers.panel", 15, chat.WorkSection{
 		Title:  "Agents",

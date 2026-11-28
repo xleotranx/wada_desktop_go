@@ -52,6 +52,7 @@ type Plugin struct {
 	// View state.
 	footer          ui.Handle
 	composerOptions bool
+	chatOptions     bool
 	draft           string
 	focus           bool
 	comp            completion

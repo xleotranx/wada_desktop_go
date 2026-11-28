@@ -113,19 +113,31 @@ func (p *Plugin) view(c *ui.Context) {
 		options = append(options, onechat.Option{ID: m.ID, Label: cmp.Or(m.Name, m.ID), Description: m.Description})
 	}
 	selected := p.selectedMode()
-	label := selected
+	fullLabel := selected
 	for _, o := range options {
 		if o.ID == selected {
-			label = o.Label
+			fullLabel = o.Label
 		}
 	}
+	label := shortModeLabel(selected, fullLabel)
 	picked := onechat.Picker(c, &p.picker, onechat.PickerOptions{
 		Label: label, Options: options, Selected: selected, Width: 280,
 	})
+	picked.Trigger.Tooltip("Mode: " + fullLabel)
 	if chosen := picked.Chosen; chosen != "" {
 		// Choosing is not rendering's job: act once the frame is done.
 		p.ctx.Post(func() { p.pick(chosen) })
 	}
+}
+
+func shortModeLabel(id, name string) string {
+	switch id {
+	case "ask":
+		return "Ask"
+	case "full":
+		return "Auto"
+	}
+	return name
 }
 
 func (p *Plugin) pick(chosen string) {

@@ -63,7 +63,7 @@ func (p *Plugin) Setup(c *kernel.Context) error {
 			p.stop()
 		}
 	})
-	kernel.Contribute(c, chat.ComposerAccessory, "voice.dictate", 20, shell.View{Render: p.button})
+	kernel.Contribute(c, chat.ComposerAccessory, "voice.dictate", -20, shell.View{Render: p.button})
 	return kernel.Contribute(c, kernel.Commands, "voice.dictate", 0, kernel.Command{
 		Title: "Dictate", Menu: "Edit", Keys: []string{"shift+cmd+m"}, Run: p.toggle})
 }

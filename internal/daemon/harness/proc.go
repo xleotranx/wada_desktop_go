@@ -1,5 +1,5 @@
 // Package harness supervises cross-platform external coding CLI processes
-// (ACP, Claude Code, Codex) and normalizes their streams onto protocol.Event.
+// (ACP, Claude Code, Codex, Pi) and normalizes their streams onto protocol.Event.
 package harness
 
 import (
@@ -29,7 +29,7 @@ type ManagedProcess struct {
 // with the daemon's environment plus env.
 func StartProcess(ctx context.Context, dir, bin string, args, env []string) (*ManagedProcess, error) {
 	cmd := exec.CommandContext(ctx, bin, args...)
-	configureCmd(cmd, bin, args)
+	configureCmd(cmd)
 	if dir != "" {
 		cmd.Dir = dir
 	}

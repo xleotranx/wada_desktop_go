@@ -797,14 +797,20 @@ func runPrompt(ctx context.Context, c *client.Client, remote bool, args []string
 			}
 		case protocol.EventApprovalRequested:
 			if ev.Approval != nil {
-				fmt.Fprintf(os.Stderr, "Approve %s %v? [y=once / a=always / n=reject]: ", ev.Approval.Action, ev.Approval.Resources)
+				choices := "y=once / n=reject"
+				if !ev.Approval.NoAlways {
+					choices = "y=once / a=always / n=reject"
+				}
+				fmt.Fprintf(os.Stderr, "Approve %s %v? [%s]: ", ev.Approval.Action, ev.Approval.Resources, choices)
 				line, _ := reader.ReadString('\n')
 				dec := protocol.DecisionReject
 				switch strings.ToLower(strings.TrimSpace(line)) {
 				case "y", "yes":
 					dec = protocol.DecisionOnce
 				case "a", "always":
-					dec = protocol.DecisionAlways
+					if !ev.Approval.NoAlways {
+						dec = protocol.DecisionAlways
+					}
 				}
 				if err := c.Reply(ctx, protocol.ReplyRequest{
 					Session:  ev.Approval.Session,

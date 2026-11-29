@@ -1,5 +1,5 @@
 // Package orchestrator unifies embedded PiG (Chief Agent) with external CLI
-// coding harnesses (ACP, Claude Code, Codex) and Git worktrees inside wadad.
+// coding harnesses (ACP, Claude Code, Codex, Pi) and Git worktrees inside wadad.
 package orchestrator
 
 import (

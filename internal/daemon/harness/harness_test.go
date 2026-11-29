@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -38,6 +39,16 @@ func TestHelperProcess(t *testing.T) {
 		runHelperACPCancel()
 	case "codex":
 		runHelperCodex(os.Args)
+	case "pi":
+		runHelperPi("wada-harness-ready")
+	case "pi-managed-extensions":
+		// An auto-discovered extension would be able to start an independent run.
+		if !slices.Contains(os.Args, "--no-extensions") {
+			os.Exit(2)
+		}
+		runHelperPi("wada-harness-ready")
+	case "pi-missing-bridge":
+		runHelperPi("unrelated-extension")
 	case "hang":
 		// Sleep rather than block forever: the runtime would end a process
 		// whose goroutines are all blocked.
@@ -490,7 +501,7 @@ func setAbortGrace(t *testing.T, d time.Duration) {
 }
 
 // waitFor returns the first event of kind, failing on a failed turn or timeout.
-func waitFor(t *testing.T, sess Session, kind protocol.EventKind) {
+func waitFor(t *testing.T, sess Session, kind protocol.EventKind) protocol.Event {
 	t.Helper()
 	deadline := time.After(5 * time.Second)
 	for {
@@ -500,7 +511,7 @@ func waitFor(t *testing.T, sess Session, kind protocol.EventKind) {
 				t.Fatalf("events closed waiting for %s", kind)
 			}
 			if ev.Kind == kind {
-				return
+				return ev
 			}
 			if ev.Kind == protocol.EventTurnFailed {
 				t.Fatalf("turn failed waiting for %s: %s", kind, ev.Error)

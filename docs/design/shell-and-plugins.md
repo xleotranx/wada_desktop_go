@@ -838,7 +838,7 @@ and `shell.HostKey`, and uses optional `agent.HarnessesKey`, `agent.ProfilesKey`
 - **Harness picker.** Contributes a `chat.ComposerOptions` picker on new chats
   (inside **Chat options**, surfacing a non-default harness or profile on the
   trigger, before `Draft.Provider` is stamped at `chat.Outgoing` order `-15`) so users can
-  target embedded PiG or an external CLI harness (Claude Code, Codex, ACP), or
+  target embedded PiG or an external CLI harness (Claude Code, Codex, Pi, ACP), or
   an agent profile of the new chat's folder, grouped as the user's and the
   project's. A profile sets the harness to its own and stamps `Draft.Profile`;
   when the folder changes to one without it, the choice goes back to PiG.

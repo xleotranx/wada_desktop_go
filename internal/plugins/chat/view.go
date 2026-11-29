@@ -370,20 +370,17 @@ func (p *Plugin) approvalView(c *ui.Context, pal native.Palette, a agent.Approva
 			})
 			for _, res := range a.Resources {
 				ui.Box(c).FillWidth().Radius(7).Padding(6, 10).Background(pal.Bg).Border(1, pal.Hairline).Children(func() {
-					ui.Text(c, res).Font("monospace").FontSize(12).LineHeight(1.5).TextColor(pal.Text).SingleLine()
+					ui.Text(c, res).Font("monospace").FontSize(12).LineHeight(1.5).TextColor(pal.Text)
 				})
 			}
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-				for _, choice := range []struct {
-					label string
-					kind  components.ButtonVariant
-					d     agent.Decision
-				}{{"Allow once", components.ButtonPrimary, agent.Once}, {"Always", components.ButtonSecondary, agent.Always},
-					{"Deny", components.ButtonGhost, agent.Reject}} {
-					components.Button(c, choice.label, choice.kind).OnClick(func() { p.reply(a, choice.d) })
+				components.Button(c, "Allow once", components.ButtonPrimary).OnClick(func() { p.reply(a, agent.Once) })
+				if !a.NoAlways {
+					components.Button(c, "Always", components.ButtonSecondary).OnClick(func() { p.reply(a, agent.Always) })
 				}
+				components.Button(c, "Deny", components.ButtonGhost).OnClick(func() { p.reply(a, agent.Reject) })
 			})
-			if len(a.Save) > 0 {
+			if !a.NoAlways && len(a.Save) > 0 {
 				ui.Text(c, "Always would remember "+strings.Join(a.Save, ", ")+".").FontSize(12).TextColor(pal.Muted).SingleLine()
 			}
 		})

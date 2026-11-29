@@ -94,6 +94,8 @@ func fromProtoHarnessKind(k protocol.HarnessKind) agent.HarnessKind {
 		return agent.HarnessClaude
 	case protocol.HarnessCodex:
 		return agent.HarnessCodex
+	case protocol.HarnessPi:
+		return agent.HarnessPi
 	}
 	return agent.HarnessACP
 }
@@ -424,6 +426,7 @@ func fromProtoApproval(a *protocol.Approval) *agent.Approval {
 		Action:    a.Action,
 		Resources: slices.Clone(a.Resources),
 		Save:      slices.Clone(a.Save),
+		NoAlways:  a.NoAlways,
 	}
 }
 

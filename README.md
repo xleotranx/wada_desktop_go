@@ -58,7 +58,12 @@ transcript text to reply or start a read-only side chat. **Add to main chat**
 copies its answer into the original draft. On desktop, **Dictate** (⇧⌘M)
 uses the embedded browser's speech recognition when available.
 
-The daemon embeds PiG and can also run Claude Code, Codex, and ACP harnesses.
+The daemon embeds PiG and can also run Claude Code, Codex, Pi Coding Agent, and ACP harnesses.
+To use Pi, install and configure the [Pi CLI](https://pi.dev/) 1.1.0 or later on
+the daemon host and put `pi` on its PATH. Check the version with `pi --version`.
+Select **Pi Coding Agent** in the new chat’s agent picker, set it in an agent
+profile, or run `wada run --provider pi "Your prompt"`. Wada loads its bridge
+and Pi’s built-in MCP support for these sessions.
 Agent profiles save launch settings, and schedules and heartbeats run on the
 daemon while the desktop is closed.
 

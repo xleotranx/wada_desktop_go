@@ -107,7 +107,7 @@ checkout. Do not edit cached dependencies or add a permanent local `replace`.
 - `workspaces`: the projects and workspaces registry.
 - `runner`: the shared CLI runner.
 - `worktree`: the Git worktree and Forge PR manager.
-- `harness`: external CLI harness adapters (ACP, Claude Code, Codex).
+- `harness`: external CLI harness adapters (ACP, Claude Code, Codex, Pi).
 - `terminal`: the detached PTY/ConPTY terminal worker and supervisor.
 - `orchestrator`: the multi-provider orchestrator.
 - `mcp`: the loopback MCP server that gives external workers the Chief tools.

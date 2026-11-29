@@ -23,7 +23,7 @@ plugins have no PiG dependency.
 | `SkillsKey` | Skills discovered by PiG for the conversation's project |
 | `RewindKey` | Fork before a selected user message, retaining the original conversation and files |
 | `ChangesKey` | Session file changes against contents before the agent touched them |
-| `HarnessesKey` | Available embedded and external coding CLI harnesses (PiG, Claude Code, Codex, ACP) |
+| `HarnessesKey` | Available embedded and external coding CLI harnesses (PiG, Claude Code, Codex, Pi, ACP) |
 | `ProfilesKey` | Agent profiles for an agent starting in a folder: the user's and the folder's `wada.json` ones (`Profiles`) |
 | `SchedulesKey` | The backend's schedules and heartbeats: list, create, update (pausing is an update), delete and run now; `ScheduleUpdated` carries each change, run and removal |
 | `WorkersKey` | Supervised external worker metadata and status filtered by parent session |
@@ -61,10 +61,23 @@ migrations through schema 7 and rejects newer schemas.
 The timeline is for catch-up only: it keeps the current and previous epochs, the
 last 20000 events of each session per epoch, and nothing for deleted sessions.
 
-A conversation on an external CLI harness (Claude Code, Codex, ACP) takes a
-message's text only: the daemon refuses, as not sent, a send with files or
-skills, and refuses `SetModel` and child conversations under it. Its mode is
-the one it was created with.
+A conversation on an external CLI harness (Claude Code, Codex, Pi, ACP) receives
+text. The daemon expands selected skills into the prompt and rejects attached
+files. Its model configuration comes from the harness, and its mode is set
+when the conversation starts.
+
+Pi 1.1.0 or later runs as a long-lived `pi --mode rpc --no-session` process in
+the conversation's workspace, using Pi's model and authentication settings.
+Wada checks that its extension has registered the readiness command before
+sending any prompts. A stop requested during prompt preparation stays pending
+until Pi starts the run, then Wada sends the abort. Wada keeps the transcript
+and Pi keeps its turn context in memory. Managed Pi sessions load the Wada
+bridge and Pi's built-in MCP extension. Custom extensions can start runs
+independently of the RPC prompt, so Wada disables extension discovery and rejects
+custom extension flags in Pi launch options. In ask mode, the bridge requests
+approval for tools beyond Pi's `read`, `grep`, `find`, and `ls`. The approval shows the command, path,
+or tool arguments and offers a one-time grant or denial. Full mode runs tools
+without Wada approvals.
 
 Ordinary chats use PiG's built-in coding tools
 (`read`, `bash`, `edit`, `write`, `grep`, `find`, `ls`) and, on top-level
@@ -82,9 +95,10 @@ streamable-HTTP MCP server (`internal/daemon/mcp`) on a free loopback port,
 apart from wadad's own listener, and gives each worker its own bearer token
 when it starts: Claude Code through an `--mcp-config` file only the user
 can read, removed when the process ends, Codex through
-`-c mcp_servers.wada.*` with the token in `WADA_MCP_TOKEN`, and an ACP agent
-through `session/new`'s `mcpServers` when its `initialize` says it takes HTTP
-servers. A worker calls the tools as itself: its folder is the conversation's
+`-c mcp_servers.wada.*` with the token in `WADA_MCP_TOKEN`, Pi through a private
+session extension and configuration removed when its process ends, and an ACP
+agent through `session/new`'s `mcpServers` when its `initialize` says it takes
+HTTP servers. A worker calls the tools as itself: its folder is the conversation's
 folder, what it spawns is its own child, and its children run in ask mode
 unless it runs without approvals. Stopping a worker revokes its token and
 stops its children. The server answers each request with one JSON response

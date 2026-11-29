@@ -8,7 +8,7 @@ import (
 
 var (
 	// HarnessesKey is an optional backend capability listing embedded and external
-	// coding-agent harnesses (PiG, Claude Code, Codex, ACP).
+	// coding-agent harnesses (PiG, Claude Code, Codex, Pi, ACP).
 	HarnessesKey = kernel.NewKey[Harnesses]("agent.harnesses")
 	// ProfilesKey is an optional backend capability listing agent profiles.
 	ProfilesKey = kernel.NewKey[Profiles]("agent.profiles")
@@ -29,15 +29,16 @@ const (
 	HarnessACP
 	HarnessClaude
 	HarnessCodex
+	HarnessPi
 )
 
 // EmbeddedHarness is the ID of the embedded PiG harness.
 const EmbeddedHarness = "pig"
 
 // ExternalHarness reports that a conversation's provider is an external CLI
-// harness (Claude Code, Codex, ACP). Such a conversation takes a message's
-// text only: no files, skills, child conversations or model changes. Its mode
-// is chosen when it starts.
+// harness (Claude Code, Codex, Pi, ACP). The harness receives text, including
+// any skills expanded into the prompt. The conversation's mode is chosen when
+// it starts.
 func ExternalHarness(provider string) bool {
 	return provider != "" && provider != EmbeddedHarness
 }

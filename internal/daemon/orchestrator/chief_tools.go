@@ -24,7 +24,7 @@ func (o *Orchestrator) ChiefTools(getCtx func() pig.ChiefContext) []pig.Tool {
 		{
 			Name:        "list_providers",
 			Label:       "List coding agent harnesses",
-			Description: "List available coding-agent providers/harnesses (embedded PiG, Claude Code, Codex, ACP CLIs) and their availability.",
+			Description: "List available coding-agent providers/harnesses (embedded PiG, Claude Code, Codex, Pi, ACP CLIs) and their availability.",
 			Parameters:  map[string]any{"type": "object", "properties": map[string]any{}, "additionalProperties": false},
 			Execute: func(ctx context.Context, _ json.RawMessage) (any, error) {
 				return o.Harnesses(ctx)

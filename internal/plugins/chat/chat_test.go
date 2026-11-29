@@ -273,6 +273,28 @@ func TestEventsBuildTheOpenConversation(t *testing.T) {
 	}
 }
 
+func TestOneTimeApprovalShowsResourceAndHidesAlways(t *testing.T) {
+	h, p, f, _ := start(t)
+	p.Open(agent.Session{ID: "s1"})
+	h.Flush()
+	const command = "printf 'hello'"
+	a := agent.Approval{ID: "ap", Kind: agent.ToolShell, Resources: []string{command}, NoAlways: true}
+	kernel.Emit(h, agent.Events, []agent.Event{{Kind: agent.ApprovalRequested, Session: "s1", Approval: &a}})
+
+	tt := ui.NewTester(p.view, 1000, 800)
+	tt.Frame()
+	if !tt.HasText(command) || !tt.HasText("Deny") || tt.HasText("Always") {
+		t.Fatalf("one-time approval controls: %q", tt.Texts())
+	}
+	if err := tt.Click("Allow once"); err != nil {
+		t.Fatal(err)
+	}
+	h.Flush()
+	if !slices.Contains(f.Calls(), "reply ap") || p.t.waitingApproval() {
+		t.Fatalf("calls %q rows %v", f.Calls(), kinds(p))
+	}
+}
+
 func TestReplyRemovesTheApproval(t *testing.T) {
 	h, p, f, _ := start(t)
 	p.Open(agent.Session{ID: "s1"})

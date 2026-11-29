@@ -15,23 +15,38 @@ import (
 
 const createNoWindow = 0x08000000
 
-func configureCmd(cmd *exec.Cmd, bin string, args []string) {
-	ext := strings.ToLower(filepath.Ext(bin))
-	if ext == ".cmd" || ext == ".bat" {
-		wrapped := make([]string, 0, len(args)+2)
-		wrapped = append(wrapped, "/c", bin)
-		wrapped = append(wrapped, args...)
-		cmd.Path = ""
-		if p, err := exec.LookPath("cmd.exe"); err == nil {
-			cmd.Path = p
-		} else {
-			cmd.Path = "cmd.exe"
-		}
-		cmd.Args = append([]string{cmd.Path}, wrapped...)
-	}
+func configureCmd(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{
 		CreationFlags: windows.CREATE_NEW_PROCESS_GROUP | createNoWindow,
 	}
+	ext := strings.ToLower(filepath.Ext(cmd.Args[0]))
+	if ext != ".cmd" && ext != ".bat" {
+		return
+	}
+	script := cmd.Path
+	cmd.Path = "cmd.exe"
+	if p, err := exec.LookPath(cmd.Path); err == nil {
+		cmd.Path = p
+	}
+	// /s strips the outer quotes surrounding the command. The inner quotes
+	// keep paths with spaces intact when cmd.exe executes the batch file.
+	var line strings.Builder
+	line.WriteString(syscall.EscapeArg(cmd.Path))
+	line.WriteString(` /d /v:off /s /c ""`)
+	line.WriteString(script)
+	line.WriteByte('"')
+	for _, arg := range cmd.Args[1:] {
+		line.WriteByte(' ')
+		escaped := syscall.EscapeArg(arg)
+		if !strings.HasPrefix(escaped, `"`) && strings.ContainsAny(arg, "&|<>()^") {
+			// A leading space makes EscapeArg quote the argument and double
+			// trailing backslashes. Remove the space inside the opening quote.
+			escaped = `"` + syscall.EscapeArg(" " + arg)[2:]
+		}
+		line.WriteString(escaped)
+	}
+	line.WriteByte('"')
+	cmd.SysProcAttr.CmdLine = line.String()
 }
 
 func attachProcessTree(cmd *exec.Cmd) (func() error, error) {

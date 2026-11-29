@@ -91,7 +91,7 @@ func NewRegistry() *Registry {
 }
 
 // DefaultRegistry returns a Registry populated with built-in adapters
-// (Claude Code, Codex, and ACP presets).
+// (Claude Code, Codex, Pi, and ACP presets).
 func DefaultRegistry() *Registry {
 	r := NewRegistry()
 	r.Register(NewClaudeProvider(ClaudeConfig{
@@ -106,6 +106,7 @@ func DefaultRegistry() *Registry {
 		Binary:      "codex",
 		Description: "OpenAI Codex CLI (exec JSON harness).",
 	}))
+	r.Register(piProvider{})
 	r.Register(NewACPProvider(ACPConfig{
 		ID:          "opencode",
 		Name:        "OpenCode (ACP)",

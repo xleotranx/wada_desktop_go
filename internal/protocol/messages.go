@@ -194,6 +194,7 @@ const (
 	HarnessACP      HarnessKind = "acp"
 	HarnessClaude   HarnessKind = "claude"
 	HarnessCodex    HarnessKind = "codex"
+	HarnessPi       HarnessKind = "pi"
 )
 
 const (
@@ -996,6 +997,7 @@ type Approval struct {
 	Action    string   `json:"action,omitempty"`
 	Resources []string `json:"resources,omitempty"`
 	Save      []string `json:"save,omitempty"`
+	NoAlways  bool     `json:"noAlways,omitempty"` // the backend cannot remember an approval
 }
 
 // PendingApproval is an approval still waiting for its reply. ShownIn is the

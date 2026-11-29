@@ -1145,10 +1145,10 @@ export function App() {
                       <strong>Approval needed:</strong> {ap.action}
                     </div>
                     {ap.resources?.length ? (
-                      <div className="muted">{ap.resources.join(", ")}</div>
+                      <div className="muted msg-text">{ap.resources.join("\n")}</div>
                     ) : null}
                     <div className="row">
-                      {(["once", "always", "reject"] as const).map((dec) => (
+                      {(["once", "always", "reject"] as const).filter((dec) => dec !== "always" || !ap.noAlways).map((dec) => (
                         <button
                           key={dec}
                           className={dec === "reject" ? "btn btn-danger" : "btn btn-primary"}

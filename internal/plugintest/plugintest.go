@@ -1010,7 +1010,7 @@ func Outgoing(t *testing.T, o kernel.Owner, d chat.Draft) chat.Draft {
 
 // Tabs provides tabs.ServiceKey over test state. Open, Select and Close
 // keep List and Current and tell pane kinds what comes on and goes off
-// show, as the tabs plugin does; Opened records Open's calls.
+// show, as the tabs plugin does; Opened records successful Open calls.
 type Tabs struct {
 	List    []tabs.Tab
 	Current tabs.Tab
@@ -1051,13 +1051,21 @@ func (t *Tabs) Close(id string) {
 	}
 }
 
-func (t *Tabs) Open(pane, ref, folder string) {
+func (t *Tabs) HasPane(pane string) bool {
+	return slices.ContainsFunc(kernel.Items(t.ctx, tabs.Panes), func(e kernel.Entry[tabs.PaneKind]) bool { return e.ID == pane })
+}
+
+func (t *Tabs) Open(pane, ref, folder string) bool {
+	if !t.HasPane(pane) {
+		return false
+	}
 	t.Opened = append(t.Opened, pane+" "+ref+" "+folder)
 	id := "pane:" + pane + ":" + folder + ":" + ref
 	if !slices.ContainsFunc(t.List, func(x tabs.Tab) bool { return x.ID == id }) {
 		t.List = append(t.List, tabs.Tab{ID: id, Kind: tabs.Pane, Pane: pane, Ref: ref, Folder: folder})
 	}
 	t.Select(id)
+	return true
 }
 
 // show makes next the current tab, telling the pane kinds.

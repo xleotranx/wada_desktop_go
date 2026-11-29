@@ -474,10 +474,9 @@ func (p *Plugin) startService(w agent.Workspace, name string) {
 }
 
 // openService shows a running service's page in a browser tab of the
-// workspace's space, or in the desktop's browser where there are no tabs.
+// workspace's space, or in the system browser if the browser pane is unavailable.
 func (p *Plugin) openService(w agent.Workspace, url string) {
-	if t, ok := kernel.Use(p.ctx, tabs.ServiceKey); ok {
-		t.Open(browser.PaneKind, url, w.Directory)
+	if t, ok := kernel.Use(p.ctx, tabs.ServiceKey); ok && t.Open(browser.PaneKind, url, w.Directory) {
 		return
 	}
 	p.host.OpenURL(url)
@@ -628,6 +627,11 @@ func shortSHA(sha string) string { return sha[:min(len(sha), 7)] }
 func firstLine(s string) string {
 	line, _, _ := strings.Cut(s, "\n")
 	return line
+}
+
+func (p *Plugin) canShowTerminal(id string) bool {
+	t, ok := kernel.Use(p.ctx, tabs.ServiceKey)
+	return id != "" && ok && t.HasPane(contractterm.PaneKind)
 }
 
 // showTerminal opens a terminal's tab in the workspace's space.

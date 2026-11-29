@@ -280,7 +280,9 @@ the `shell.Strip` view and its dialogs (`shell.Overlays`).
   its title for a ref, an icon, how it draws, and `Show` and `Hide`, called when a
   tab of the kind comes on show and when the one on show goes. `tabs.Service.Open`
   shows the tab of a kind, ref and folder, opening it in that folder's space beside
-  the active tab when there is none. The plugin contributes one page, `tabs.pane`,
+  the active tab when there is none. It returns false without changing tabs if
+  the kind is unavailable. `HasPane` checks whether a kind is currently contributed.
+  The plugin contributes one page, `tabs.pane`,
   that draws the active pane tab or the split layout with chat. Selecting a pane
   tab directly opens the full-width pane. Pane tabs belong to their folder's
   space like conversations, keep the
@@ -812,9 +814,10 @@ and `shell.HostKey`, and uses optional `agent.WorktreesKey`:
   (`agent.WorkspacesKey.Config`) when the conversation or the record changes and
   when a terminal in its directory changes. It shows whether the file is trusted
   (Review… asks), the setup's state (not run, running, finished, failed with its
-  exit code) with Output and Run or Run again, and each service with its port and
-  Start or Stop, Output, and Open (`http://localhost:<port>`) while it runs.
-  Output opens the run's terminal tab in the workspace's space.
+  exit code) with Run or Run again, and each service with its port and Start or
+  Stop. While a service runs, Open opens `http://localhost:<port>` in a browser
+  tab or the system browser if the browser pane is unavailable. Setup and service
+  runs show Output when their terminal can be opened in the workspace's space.
 - **Commit… and Create Pull Request…** (`worktrees.commit`, ⌥⌘C, and
   `worktrees.pr`, File; buttons in the Workspace section of a worktree) open a
   dialog while the model drafts the commit message, or the pull request's title
@@ -884,7 +887,7 @@ backend is ready and updated from `agent.ScheduleUpdated`.
 (`internal/contract/browser`), whose tab's `Ref` is the address it opened, and
 **Open Address…** (⇧⌘L), which opens one in the space on show. The worktrees
 plugin opens a running service's **Open** in such a tab of its workspace's
-space, or in the desktop's browser where there are no tabs.
+space, or in the system browser if the browser pane is unavailable.
 
 - Each tab gets a web page from `Host.NewWebView` the first time it shows, which
   loads the tab's address with `LoadURL`, and the page closes once its tab has

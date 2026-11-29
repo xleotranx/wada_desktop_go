@@ -624,14 +624,29 @@ func TestPanesOpenAsTabsInTheirSpace(t *testing.T) {
 func TestPaneTabsCloseWhenTheirKindGoes(t *testing.T) {
 	runs := &runPages{}
 	f := start(t, nil, record(), runs.New)
-	scope := runs.ctx.NewScope()
-	_ = kernel.Contribute(scope, tabs.Panes, "runs.term", 0, tabs.PaneKind{
-		Title: func(ref string) string { return "Terminal " + ref }, Render: func(*ui.Context, tabs.Tab) {}})
-	f.h.Flush()
 	f.open("s1")
-	f.p.Open("runs.term", "1", "/w/app")
+	if f.p.HasPane("runs.term") || f.p.Open("runs.term", "1", "/w/web") {
+		t.Fatal("opened a pane that was never registered")
+	}
+	f.want(t, "[First]")
+	if f.p.Space() != "/w/app" || f.host.PageID != chat.PageID {
+		t.Fatalf("switched to space %q or page %q", f.p.Space(), f.host.PageID)
+	}
+
+	scope := runs.ctx.NewScope()
+	if err := kernel.Contribute(scope, tabs.Panes, "runs.term", 0, tabs.PaneKind{
+		Title: func(ref string) string { return "Terminal " + ref }, Render: func(*ui.Context, tabs.Tab) {}}); err != nil {
+		t.Fatal(err)
+	}
+	f.h.Flush()
+	if !f.p.HasPane("runs.term") || !f.p.Open("runs.term", "1", "/w/app") {
+		t.Fatal("the registered pane did not open")
+	}
 	f.want(t, "First", "[Terminal 1]")
 	scope.Dispose()
+	if f.p.HasPane("runs.term") || f.p.Open("runs.term", "2", "/w/web") {
+		t.Fatal("opened a pane after its registration was disposed")
+	}
 	f.h.Flush()
 	f.want(t, "[First]")
 	if f.host.PageID != chat.PageID {

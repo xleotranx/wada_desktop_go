@@ -98,7 +98,10 @@ type Service interface {
 	// Space is the folder whose tabs the strip shows; empty for the agent's
 	// default folder.
 	Space() string
+	// HasPane reports whether the pane kind is currently contributed.
+	HasPane(pane string) bool
 	// Open shows the tab of a pane and ref in a folder's space, opening one
-	// beside the active tab when there is none.
-	Open(pane, ref, folder string)
+	// beside the active tab when there is none. It returns false without
+	// changing tabs when the pane kind is unavailable.
+	Open(pane, ref, folder string) bool
 }

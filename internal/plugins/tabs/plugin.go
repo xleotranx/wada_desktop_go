@@ -205,7 +205,14 @@ func (p *Plugin) Select(id string) {
 	p.activate(t.ID)
 }
 
-func (p *Plugin) Open(pane, ref, folder string) {
+func (p *Plugin) HasPane(pane string) bool {
+	return slices.ContainsFunc(kernel.Items(p.ctx, tabs.Panes), func(e kernel.Entry[tabs.PaneKind]) bool { return e.ID == pane })
+}
+
+func (p *Plugin) Open(pane, ref, folder string) bool {
+	if !p.HasPane(pane) {
+		return false
+	}
 	folder = p.spaceOf(folder)
 	id := paneTabID(pane, ref, folder)
 	if p.find(id) < 0 {
@@ -215,6 +222,7 @@ func (p *Plugin) Open(pane, ref, folder string) {
 		p.tabs = slices.Insert(p.tabs, p.slot(folder, -1), t)
 	}
 	p.Select(id)
+	return true
 }
 
 func (p *Plugin) Close(id string) {
@@ -439,7 +447,7 @@ func (p *Plugin) restore() {
 			t = tabs.Tab{ID: pageID(s.Page), Kind: tabs.Page, Page: s.Page, Title: p.pageTitle(s.Page)}
 		case tabs.Pane:
 			folder := p.spaceOf(s.Folder)
-			if !p.hasPane(s.Pane) || p.find(paneTabID(s.Pane, s.Ref, folder)) >= 0 {
+			if !p.HasPane(s.Pane) || p.find(paneTabID(s.Pane, s.Ref, folder)) >= 0 {
 				continue
 			}
 			t = tabs.Tab{ID: paneTabID(s.Pane, s.Ref, folder), Kind: tabs.Pane, Pane: s.Pane, Ref: s.Ref, Folder: folder, Title: s.Title}
@@ -524,11 +532,11 @@ func (p *Plugin) panesChanged() {
 	}
 	var gone []string
 	for _, t := range p.tabs {
-		if t.Kind == tabs.Pane && !p.hasPane(t.Pane) {
+		if t.Kind == tabs.Pane && !p.HasPane(t.Pane) {
 			gone = append(gone, t.ID)
 		}
 	}
-	if t, ok := p.paneTab(p.paneOn); !ok || !p.hasPane(t.Pane) {
+	if t, ok := p.paneTab(p.paneOn); !ok || !p.HasPane(t.Pane) {
 		p.paneOn, p.paneKind = "", "" // nothing is left to tell it went
 	}
 	for _, id := range gone {
@@ -622,10 +630,6 @@ func (p *Plugin) invokePane(kind string, fn func(tabs.PaneKind)) {
 			return
 		}
 	}
-}
-
-func (p *Plugin) hasPane(kind string) bool {
-	return slices.ContainsFunc(kernel.Items(p.ctx, tabs.Panes), func(e kernel.Entry[tabs.PaneKind]) bool { return e.ID == kind })
 }
 
 // ---- What conversations are doing

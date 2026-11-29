@@ -359,7 +359,7 @@ func (p *Plugin) setupRow(c *ui.Context, pal native.Palette, w agent.Workspace, 
 	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Height(24).Children(func() {
 		ui.Box(c).Size(6, 6).Radius(3).Background(color).Shrink(0)
 		ui.Text(c, state).FontSize(12).TextColor(pal.Text).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
-		if run != nil {
+		if run != nil && p.canShowTerminal(run.Terminal) {
 			c.Key("show")
 			link(c, pal, "Output", "Show the setup’s output", func() { p.showTerminal(w, run.Terminal) })
 		}
@@ -387,9 +387,9 @@ func (p *Plugin) serviceRow(c *ui.Context, pal native.Palette, w agent.Workspace
 		if running {
 			url := "http://localhost:" + strconv.Itoa(svc.Port)
 			c.Key("open")
-			link(c, pal, "Open", "Open "+url+" in a tab", func() { p.openService(w, url) })
+			link(c, pal, "Open", "Open "+url, func() { p.openService(w, url) })
 		}
-		if svc.Run != nil {
+		if svc.Run != nil && p.canShowTerminal(svc.Run.Terminal) {
 			c.Key("show")
 			link(c, pal, "Output", "Show "+svc.Name+"’s output", func() { p.showTerminal(w, svc.Run.Terminal) })
 		}

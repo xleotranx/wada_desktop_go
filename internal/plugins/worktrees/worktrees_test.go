@@ -7,9 +7,13 @@ import (
 	"testing"
 
 	"wada-desktop-go/internal/contract/agent"
+	"wada-desktop-go/internal/contract/browser"
+	"wada-desktop-go/internal/contract/tabs"
+	"wada-desktop-go/internal/contract/terminal"
 	"wada-desktop-go/internal/plugintest"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/xleotranx/wada-kit/kernel"
 	"github.com/xleotranx/wada-kit/kernel/kerneltest"
 	"github.com/xleotranx/wada-kit/kittest"
 )
@@ -206,7 +210,7 @@ func TestRestoreSaysWhenNothingIsArchived(t *testing.T) {
 
 // startWithRecord adds the backend's record and the tabs to the fixture,
 // with a wada.json for the workspace "parser fix" makes.
-func startWithRecord(t *testing.T, cfg agent.WorkspaceConfig) (*fixture, *plugintest.Projects, *plugintest.Tabs) {
+func startWithRecord(t *testing.T, cfg agent.WorkspaceConfig, extra ...kernel.Factory) (*fixture, *plugintest.Projects, *plugintest.Tabs) {
 	t.Helper()
 	f := &fixture{chat: &plugintest.Chat{}, host: &kittest.Host{},
 		ws: &plugintest.Workspace{Dirs: []string{"/w/app"}, Inbox: "/data/inbox", RefList: agent.Refs{
@@ -215,8 +219,9 @@ func startWithRecord(t *testing.T, cfg agent.WorkspaceConfig) (*fixture, *plugin
 		}}}
 	rec := &plugintest.Projects{Configs: map[agent.WorkspaceID]agent.WorkspaceConfig{"wks:/w/app-x": cfg, "wks:/w/app": cfg}}
 	strip := &plugintest.Tabs{}
-	f.h = kerneltest.New(t, f.chat.New, f.ws.New, f.host.New, rec.New, strip.New,
-		kerneltest.Keep(&f.p, func() *Plugin { return &Plugin{} }))
+	factories := []kernel.Factory{f.chat.New, f.ws.New, f.host.New, rec.New, strip.New,
+		kerneltest.Keep(&f.p, func() *Plugin { return &Plugin{} })}
+	f.h = kerneltest.New(t, append(factories, extra...)...)
 	f.h.Flush()
 	return f, rec, strip
 }
@@ -313,22 +318,89 @@ func TestTheSectionRunsServicesInAProjectsOwnWorkspace(t *testing.T) {
 		t.Fatalf("ran %q", rec.Ran)
 	}
 	st.Frame()
-	for _, want := range []string{"Open", "Output", "Stop"} {
+	for _, want := range []string{"Open", "Stop"} {
 		if !st.HasText(want) {
 			t.Fatalf("%q is missing once running: %q", want, st.Texts())
 		}
 	}
-	if err := st.Click("Show web’s output"); err != nil {
+	if st.HasText("Output") {
+		t.Fatalf("output was offered without a terminal pane: %q", st.Texts())
+	}
+	if err := st.Click("Open http://localhost:41000"); err != nil {
 		t.Fatal(err)
 	}
 	f.h.Flush()
-	if !slices.Equal(strip.Opened, []string{"terminal.shell term-web /w/app"}) {
-		t.Fatalf("opened %q", strip.Opened)
+	if !slices.Equal(f.host.Opened, []string{"http://localhost:41000"}) || len(strip.Opened) != 0 {
+		t.Fatalf("system browser opened %q, tabs opened %q", f.host.Opened, strip.Opened)
 	}
 	f.p.stopService(w, "web")
 	f.h.Flush()
 	if rec.Ran[len(rec.Ran)-1] != "stop wks:/w/app web" {
 		t.Fatalf("ran %q", rec.Ran)
+	}
+}
+
+type testPane struct{ id, kind string }
+
+func (p testPane) Manifest() kernel.Manifest { return kernel.Manifest{ID: p.id} }
+func (p testPane) Setup(c *kernel.Context) error {
+	return kernel.Contribute(c, tabs.Panes, p.kind, 0, tabs.PaneKind{Render: func(*ui.Context, tabs.Tab) {}})
+}
+
+func TestWorkspaceActionsFollowTheAvailablePanes(t *testing.T) {
+	const url = "http://localhost:41000"
+	cfg := npmConfig
+	cfg.Trusted = true
+	cfg.SetupRun = &agent.Run{Terminal: "term-setup"}
+	cfg.Services = []agent.WorkspaceService{{Name: "web", Port: 41000, Run: &agent.Run{Terminal: "term-web", Running: true}}}
+	f, _, strip := startWithRecord(t, cfg,
+		func() kernel.Plugin { return testPane{"browser", browser.PaneKind} },
+		func() kernel.Plugin { return testPane{"terminal", terminal.PaneKind} })
+	f.chat.Open(agent.Session{ID: "s1", Directory: "/w/app"})
+	f.h.Flush()
+	st := ui.NewTester(f.p.section, 320, 300)
+	st.Frame()
+	click := func(name string) {
+		t.Helper()
+		if err := st.Click(name); err != nil {
+			t.Fatal(err)
+		}
+		f.h.Flush()
+	}
+	click("Open " + url)
+	click("Show the setup’s output")
+	click("Show web’s output")
+	wantTabs := []string{browser.PaneKind + " " + url + " /w/app", terminal.PaneKind + " term-setup /w/app", terminal.PaneKind + " term-web /w/app"}
+	if !slices.Equal(strip.Opened, wantTabs) || len(f.host.Opened) != 0 {
+		t.Fatalf("tabs opened %q, system browser opened %q", strip.Opened, f.host.Opened)
+	}
+
+	if err := f.h.Disable("browser"); err != nil {
+		t.Fatal(err)
+	}
+	f.h.Flush()
+	st.Frame()
+	click("Open " + url)
+	if !slices.Equal(f.host.Opened, []string{url}) || !slices.Equal(strip.Opened, wantTabs) {
+		t.Fatalf("system browser opened %q, tabs opened %q", f.host.Opened, strip.Opened)
+	}
+
+	if err := f.h.Disable("terminal"); err != nil {
+		t.Fatal(err)
+	}
+	f.h.Flush()
+	st.Frame()
+	if st.HasText("Output") || !st.HasText("Run again") || !st.HasText("Stop") {
+		t.Fatalf("workspace actions with Terminal disabled: %q", st.Texts())
+	}
+	if err := f.h.Enable("terminal"); err != nil {
+		t.Fatal(err)
+	}
+	f.h.Flush()
+	st.Frame()
+	click("Show the setup’s output")
+	if !slices.Equal(strip.Opened, append(wantTabs, terminal.PaneKind+" term-setup /w/app")) {
+		t.Fatalf("tabs opened %q", strip.Opened)
 	}
 }
 

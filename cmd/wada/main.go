@@ -78,7 +78,7 @@ func main() {
 	case "workspace":
 		err = runWorkspaceCmd(ctx, c, remote, args[1:])
 	case "ls":
-		err = runList(ctx, c, args[1:])
+		err = runList(ctx, c, os.Stdout, args[1:])
 	case "run":
 		err = runPrompt(ctx, c, remote, args[1:])
 	case "logs":
@@ -655,21 +655,33 @@ func runTerminalCmd(ctx context.Context, c *client.Client, remote bool, args []s
 	}
 }
 
-func runList(ctx context.Context, c *client.Client, args []string) error {
+type sessionLister interface {
+	Sessions(context.Context, protocol.SessionQuery) (protocol.SessionPage, error)
+}
+
+func runList(ctx context.Context, c sessionLister, out io.Writer, args []string) error {
 	fs := flag.NewFlagSet("ls", flag.ContinueOnError)
 	dir := fs.String("dir", "", "Filter by directory")
 	workspace := fs.String("workspace", "", "Filter by workspace ID")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	page, err := c.Sessions(ctx, protocol.SessionQuery{Directory: *dir, Workspace: *workspace})
-	if err != nil {
-		return err
+	query := protocol.SessionQuery{Directory: *dir, Workspace: *workspace}
+	for {
+		page, err := c.Sessions(ctx, query)
+		if err != nil {
+			return err
+		}
+		for _, s := range page.Sessions {
+			if _, err := fmt.Fprintf(out, "%s\t%s\t%s\t%s\n", s.ID, s.Workspace, s.Directory, s.Title); err != nil {
+				return err
+			}
+		}
+		if page.Next == "" {
+			return nil
+		}
+		query.Cursor = page.Next
 	}
-	for _, s := range page.Sessions {
-		fmt.Printf("%s\t%s\t%s\t%s\n", s.ID, s.Workspace, s.Directory, s.Title)
-	}
-	return nil
 }
 
 func runLogs(ctx context.Context, c *client.Client, args []string) error {

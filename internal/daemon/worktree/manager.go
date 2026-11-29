@@ -287,8 +287,12 @@ func randomHex(nBytes int) string {
 // applyWorktreeInclude copies the files of repoRoot's checkout that
 // .worktreeinclude lists, and Git doesn't track, into the worktree at dest.
 func applyWorktreeInclude(ctx context.Context, repoRoot, dest string) error {
-	incPath := filepath.Join(repoRoot, ".worktreeinclude")
-	raw, err := os.ReadFile(incPath)
+	source, err := os.OpenRoot(repoRoot)
+	if err != nil {
+		return err
+	}
+	defer source.Close()
+	raw, err := source.ReadFile(".worktreeinclude")
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
@@ -312,6 +316,12 @@ func applyWorktreeInclude(ctx context.Context, repoRoot, dest string) error {
 		return nil
 	}
 
+	target, err := os.OpenRoot(dest)
+	if err != nil {
+		return err
+	}
+	defer target.Close()
+
 	// Only files Git doesn't track are copied: a tracked file comes with the
 	// new worktree's checkout, in its branch's version, and a file that
 	// checkout already has is left as it is.
@@ -324,15 +334,7 @@ func applyWorktreeInclude(ctx context.Context, repoRoot, dest string) error {
 		if rel == "" || !filepath.IsLocal(local) || !matchesAnyInclude(rel, patterns) {
 			continue
 		}
-		info, err := os.Lstat(filepath.Join(repoRoot, local))
-		if err != nil || !info.Mode().IsRegular() {
-			continue
-		}
-		dst := filepath.Join(dest, local)
-		if _, err := os.Lstat(dst); err == nil {
-			continue
-		}
-		if err := copyFile(filepath.Join(repoRoot, local), dst); err != nil {
+		if err := copyIncludedFile(source, target, local); err != nil {
 			return err
 		}
 	}
@@ -362,28 +364,48 @@ func matchesAnyInclude(rel string, patterns []string) bool {
 	return false
 }
 
-func copyFile(src, dst string) error {
-	info, err := os.Stat(src)
-	if err != nil {
+func copyIncludedFile(source, target *os.Root, name string) error {
+	info, err := source.Lstat(name)
+	if err != nil || !info.Mode().IsRegular() {
+		return nil
+	}
+	parent := filepath.Dir(name)
+	for dir := parent; dir != "."; dir = filepath.Dir(dir) {
+		info, err := target.Lstat(dir)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if !info.IsDir() {
+			return fmt.Errorf("worktree include parent %s is not a directory", dir)
+		}
+	}
+	if err := target.MkdirAll(parent, 0o755); err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-		return err
-	}
-	in, err := os.Open(src)
+	in, err := source.Open(name)
 	if err != nil {
 		return err
 	}
 	defer in.Close()
-	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, info.Mode()&0o777)
+	actual, err := in.Stat()
 	if err != nil {
 		return err
 	}
-	_, cerr := io.Copy(out, in)
-	if werr := out.Close(); cerr == nil {
-		cerr = werr
+	if !os.SameFile(info, actual) {
+		return fmt.Errorf("worktree include source %s changed during copy", name)
 	}
-	return cerr
+	out, err := target.OpenFile(name, os.O_CREATE|os.O_WRONLY|os.O_EXCL, info.Mode().Perm())
+	if errors.Is(err, os.ErrExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(out, in)
+	return errors.Join(err, out.Close())
 }
 
 func untrackedPatch(dir, rel string) (string, int) {

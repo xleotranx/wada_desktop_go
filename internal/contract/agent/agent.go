@@ -481,6 +481,11 @@ type TextEvent struct {
 }
 
 // Approval is a permission the agent waits for before acting.
+// PendingApprovals restores tool approvals when a conversation is opened.
+type PendingApprovals interface {
+	PendingApprovals(context.Context, SessionID) ([]Approval, error)
+}
+
 type Approval struct {
 	Session   SessionID // actual owner when presented inside another conversation
 	ID        ApprovalID

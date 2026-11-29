@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/MichaelKinsy/PiG/ai"
+	"github.com/gorilla/websocket"
 	"wada-desktop-go/internal/client"
 	"wada-desktop-go/internal/daemon/pig"
 	"wada-desktop-go/internal/daemon/store"
@@ -616,5 +617,53 @@ func TestAnInterruptedCreationKeepsItsKeyUnknown(t *testing.T) {
 	if _, rerr = srv.withCreationReceipt(t.Context(), "k_refused", "session", "h", existing,
 		func() (string, any, error) { calls++; return "s_1", "made", nil }); rerr != nil || calls != 3 {
 		t.Fatalf("retry after a refusal = %+v after %d calls", rerr, calls)
+	}
+}
+
+type transcriptFixture struct{ *pig.Runtime }
+
+func (*transcriptFixture) Messages(context.Context, string) ([]protocol.Message, error) {
+	return []protocol.Message{
+		{ID: "first", Text: "hello"},
+		{ID: "large", Text: strings.Repeat("🦉", 2<<20)},
+		{ID: "last", Text: "goodbye"},
+	}, nil
+}
+
+func TestLargeTranscriptIsReadWithoutDisconnecting(t *testing.T) {
+	dataDir := t.TempDir()
+	startTestServer(t, dataDir, func(cfg *Config) {
+		cfg.Backend = &transcriptFixture{cfg.Backend.(*pig.Runtime)}
+	})
+	c, err := client.DialLocal(t.Context(), dataDir, client.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	msgs, err := c.Messages(t.Context(), "fixture")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, _ := (&transcriptFixture{}).Messages(t.Context(), "fixture")
+	if len(msgs) != len(want) || msgs[0].Text != want[0].Text || msgs[1].Text != want[1].Text || msgs[2].Text != want[2].Text {
+		t.Fatalf("incomplete transcript with %d messages", len(msgs))
+	}
+	if _, err := c.Status(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDirectSocketHelloSizeLimit(t *testing.T) {
+	_, _, _, addr := startTestServer(t, t.TempDir())
+	ws, _, err := websocket.DefaultDialer.DialContext(t.Context(), "ws://"+addr+"/ws", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ws.Close()
+	if err := ws.WriteMessage(websocket.TextMessage, []byte(strings.Repeat(" ", maxHelloBytes+1))); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := ws.ReadMessage(); !websocket.IsCloseError(err, websocket.CloseMessageTooBig) {
+		t.Fatalf("oversized hello returned %v, want a message-size close", err)
 	}
 }

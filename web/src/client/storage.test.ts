@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { type SavedHost, deleteHost, loadSavedHosts, upsertHost } from "./storage";
+import { type SavedHost, deleteHost, loadSavedHosts, openSavedHost, upsertHost } from "./storage";
 
 function host(id: string, name: string): SavedHost {
   return { id, name, mode: "relay", addedAt: 0 };
@@ -27,4 +27,17 @@ describe("saved hosts", () => {
     expect(loadSavedHosts()).toEqual([host("a", "New")]);
     expect(deleteHost("a")).toEqual([]);
   });
+});
+
+it("leaves the current connection alone while another host needs a password", async () => {
+  const target: SavedHost = { id: "second", name: "Second", mode: "direct", requiresPassword: true, addedAt: 0 };
+  let active = "first";
+  const ask = vi.fn();
+  const connect = vi.fn(async (host: SavedHost) => { active = host.id; });
+  await openSavedHost(target, undefined, ask, connect);
+  expect(ask).toHaveBeenCalledWith(target);
+  expect(connect).not.toHaveBeenCalled();
+  expect(active).toBe("first");
+  await openSavedHost(target, "test-password", ask, connect);
+  expect(active).toBe("second");
 });

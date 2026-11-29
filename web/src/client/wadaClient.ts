@@ -460,8 +460,8 @@ export class WadaClient {
     });
   }
 
-  listSessions(): Promise<{ sessions: SessionInfo[] }> {
-    return this.call("agent.sessions.list", {});
+  listSessions(cursor = ""): Promise<{ sessions: SessionInfo[]; next?: string }> {
+    return this.call("agent.sessions.list", { cursor: cursor || undefined });
   }
 
   listProjects(): Promise<ProjectInfo[]> {
@@ -586,8 +586,48 @@ export class WadaClient {
     return this.call("agent.harnesses.delete", { id });
   }
 
-  getMessages(session: string): Promise<SessionMessage[]> {
-    return this.call("agent.session.messages", { session });
+  async getMessages(session: string): Promise<SessionMessage[]> {
+    type TranscriptPage = {
+      messages?: SessionMessage[];
+      fragment?: string;
+      nextIndex?: number;
+      nextOffset?: number;
+      more?: boolean;
+      revision?: string;
+    };
+    const messages: SessionMessage[] = [];
+    const decoder = new TextDecoder("utf-8", { fatal: true });
+    let fragment = "";
+    let index = 0;
+    let offset = 0;
+    let revision: string | undefined;
+    for (;;) {
+      const page = await this.call<TranscriptPage>("agent.session.messages.page", {
+        session, index, offset, ...(revision && { revision }),
+      }).catch(async (err: unknown): Promise<TranscriptPage> => {
+        if (index === 0 && offset === 0 && err instanceof Error && err.message.startsWith("not_found:")) {
+          return this.call<SessionMessage[]>("agent.session.messages", { session }).then((messages) => ({ messages }));
+        }
+        throw err;
+      });
+      if (page.messages) messages.push(...page.messages);
+      if (page.fragment) {
+        fragment += decoder.decode(decodeBase64Url(page.fragment), { stream: !!page.nextOffset });
+        if (!page.nextOffset) {
+          messages.push(JSON.parse(fragment) as SessionMessage);
+          fragment = "";
+        }
+      }
+      if (!page.more) return messages;
+      const nextIndex = page.nextIndex ?? 0;
+      const nextOffset = page.nextOffset ?? 0;
+      if (nextIndex < index || (nextIndex === index && nextOffset <= offset)) {
+        throw new Error("Transcript cursor did not advance");
+      }
+      index = nextIndex;
+      offset = nextOffset;
+      revision = page.revision;
+    }
   }
 
   /** Sends a message; deliver says what happens to one sent while a turn runs. */

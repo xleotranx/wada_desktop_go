@@ -130,7 +130,8 @@ for conversations whose task is no longer running.
 
 Reopening reads the durable documents and restores Wada's identity, model,
 thinking level, access mode and attachment metadata. Closing the desktop window
-leaves active `wadad` runs intact so re-attaching catches up the timeline.
+leaves active `wadad` runs intact. Desktop chat refreshes pending tool approvals
+through `agent.approvals.pending` when it opens or reconnects to a conversation.
 **Restart Daemon** restarts an attached
 desktop-managed daemon and creates a new connection generation; generations increase
 across plugin activations. Old services return `ErrNotConnected`.
@@ -141,6 +142,14 @@ Plugin UI state stays on the UI thread; daemon RPC and PiG state are synchronize
 `Scope.Spawn` with no bare goroutines inside `internal/plugins/daemon`. Events use
 bounded backpressure: at most 64 events or 256 KiB per batch, collected for at most
 1/60 second, with one UI batch in flight.
+
+## Transcript reads
+
+`agent.session.messages.page` delivers transcript messages in pages bounded by
+encoded bytes. A message that exceeds one page is delivered as base64 JSON
+fragments, with a revision that rejects a continuation if that message changed.
+The Go and web clients assemble the pages. `agent.session.messages` supports
+legacy readers for transcripts that fit in one reply.
 
 ## Sending and completion
 
@@ -378,15 +387,16 @@ each time, with the SHA-256 of its bytes.
 - **Terminals.** Each runs in a terminal of the daemon's
   (`terminal.create` with `command`, `env` and `role`): the shell runs the
   command, as a login shell for bash, zsh, fish and ksh, and the terminal exits
-  with it. Setup is the commands joined with `&&`, role `setup`; a service has
-  role `service:<name>`. Starting one that runs returns its terminal; nothing is
-  retried.
+  with it. Setup is the commands joined with `&&`, role `setup`. A service has
+  role `service:<name>`. Concurrent starts share the running terminal for that
+  directory and role.
 - **Run to the end.** `workspaces.Service.RunSetup` runs a trusted setup with the
   user's shell in the daemon itself, waits up to ten minutes and returns its
   output; the Chief Agent's `create_workspace` does so before it returns, and
   reports setup as run, failed with its output's end, not trusted, or none.
 - **Teardown.** Archiving first stops what runs in the workspace: its
-  conversations' turns and its terminals, services included. Then, before it
+  conversations' turns, its child workers, and its terminals, services included.
+  A failed stop leaves the workspace active. Then, before it
   removes a worktree wadad made, a trusted teardown runs the same way; one that
   fails refuses the archive with `conflict` and its output, unless `force`. An
   untrusted teardown is skipped. Unsaved work is counted again after teardown,
@@ -417,9 +427,8 @@ restricted match either) or `every` (a Go duration, at least a minute).
 A run is never retried: a failed create or send is recorded as `failed` with
 its error, and the schedule waits for its next time. Runs missed while the
 daemon was down are not caught up one by one: a `cron` schedule's next time is
-its first after the daemon starts, and an `every` schedule keeps its interval,
-counted from its last run (or its creation), running once at start when that
-time passed while the daemon was down. `schedules.list|create|update|delete|run` manage them;
+its first after the daemon starts. An `every` schedule keeps its stored next
+run time and runs once at startup if that time passed while the daemon was down. `schedules.list|create|update|delete|run` manage them;
 `schedules.run` runs one now, paused or not, without moving its next time.
 Every change and every run's outcome (`lastRun`, `lastStatus`, `lastError`,
 `lastSession`) is a `schedule_updated` event, and a deletion one with

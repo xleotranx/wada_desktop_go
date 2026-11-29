@@ -1,5 +1,7 @@
 package protocol
 
+import "encoding/json"
+
 // Dotted RPC method names.
 const (
 	MethodDaemonStatus       = "daemon.status"
@@ -7,17 +9,18 @@ const (
 	MethodDaemonPairingOffer = "daemon.pairing.offer"
 	MethodDaemonSetPassword  = "daemon.password.set"
 
-	MethodSessionsList    = "agent.sessions.list"
-	MethodSessionCreate   = "agent.session.create"
-	MethodSessionMessages = "agent.session.messages"
-	MethodSessionSend     = "agent.session.send"
-	MethodSessionAbort    = "agent.session.abort"
-	MethodSessionReply    = "agent.session.reply"
-	MethodSessionRename   = "agent.session.rename"
-	MethodSessionDelete   = "agent.session.delete"
-	MethodSessionSpawn    = "agent.session.spawn"
-	MethodSessionRewind   = "agent.session.rewind"
-	MethodSessionChanges  = "agent.session.changes"
+	MethodSessionsList        = "agent.sessions.list"
+	MethodSessionCreate       = "agent.session.create"
+	MethodSessionMessages     = "agent.session.messages"
+	MethodSessionMessagesPage = "agent.session.messages.page"
+	MethodSessionSend         = "agent.session.send"
+	MethodSessionAbort        = "agent.session.abort"
+	MethodSessionReply        = "agent.session.reply"
+	MethodSessionRename       = "agent.session.rename"
+	MethodSessionDelete       = "agent.session.delete"
+	MethodSessionSpawn        = "agent.session.spawn"
+	MethodSessionRewind       = "agent.session.rewind"
+	MethodSessionChanges      = "agent.session.changes"
 
 	MethodModelsList      = "agent.models.list"
 	MethodModelsDefault   = "agent.models.default"
@@ -274,6 +277,25 @@ type SessionQuery struct {
 	Search    string `json:"search,omitempty"`
 	Directory string `json:"directory,omitempty"`
 	Workspace string `json:"workspace,omitempty"` // only conversations in this workspace's directory
+}
+
+// MessagesRequest continues a transcript at a message and optional byte offset.
+type MessagesRequest struct {
+	Session  string `json:"session"`
+	Index    int    `json:"index,omitempty"`
+	Offset   int    `json:"offset,omitempty"`
+	Revision string `json:"revision,omitempty"`
+}
+
+// MessagesPage holds complete messages or one fragment of an oversized message.
+// Fragment is base64-encoded JSON bytes. NextOffset is zero after its last fragment.
+type MessagesPage struct {
+	Messages   []json.RawMessage `json:"messages,omitempty"`
+	Fragment   []byte            `json:"fragment,omitempty"`
+	NextIndex  int               `json:"nextIndex,omitempty"`
+	NextOffset int               `json:"nextOffset,omitempty"`
+	Revision   string            `json:"revision,omitempty"`
+	More       bool              `json:"more,omitempty"`
 }
 
 type SessionPage struct {

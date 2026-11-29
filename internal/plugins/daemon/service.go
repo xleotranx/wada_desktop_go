@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -128,6 +129,24 @@ func (p *Plugin) Send(ctx context.Context, req agent.Send) (agent.SendDispositio
 		return 0, err
 	}
 	return fromProtoDisposition(disp), nil
+}
+
+func (p *Plugin) PendingApprovals(ctx context.Context, id agent.SessionID) ([]agent.Approval, error) {
+	cli, err := p.current()
+	if err != nil {
+		return nil, err
+	}
+	pending, err := cli.PendingApprovals(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var out []agent.Approval
+	for _, item := range pending {
+		if cmp.Or(item.ShownIn, item.Approval.Session) == string(id) {
+			out = append(out, *fromProtoApproval(&item.Approval))
+		}
+	}
+	return out, nil
 }
 
 func (p *Plugin) Abort(ctx context.Context, id agent.SessionID) error {

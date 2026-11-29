@@ -4,7 +4,7 @@
 //
 // A run is never retried: a failed send's outcome is unknown, so it is
 // recorded and the schedule waits for its next time. Runs missed while the
-// daemon was down are not caught up.
+// daemon was down are not replayed individually.
 package schedules
 
 import (
@@ -364,9 +364,8 @@ func (s *Service) next(spec protocol.ScheduleSpec, t time.Time) int64 {
 }
 
 // resume is when a stored schedule runs next once wadad starts at now. An
-// every schedule keeps its interval across restarts, counted from its last
-// run or, before one, from its creation, and one whose time passed while
-// wadad was down runs now; a cron schedule takes its next time after now.
+// interval schedule keeps its stored due time. An overdue interval runs now,
+// and a cron schedule takes its next time after now.
 func (s *Service) resume(sc protocol.Schedule, now time.Time) int64 {
 	if sc.Paused || sc.Cron != "" {
 		return s.next(sc.ScheduleSpec, now)
@@ -374,6 +373,9 @@ func (s *Service) resume(sc protocol.Schedule, now time.Time) int64 {
 	d, err := time.ParseDuration(sc.Every)
 	if err != nil || d < MinEvery {
 		return 0
+	}
+	if sc.NextRun != 0 {
+		return max(sc.NextRun, now.UnixMilli())
 	}
 	from := cmp.Or(sc.LastRun, sc.Created)
 	if from == 0 {

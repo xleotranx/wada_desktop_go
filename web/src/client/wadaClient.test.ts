@@ -73,6 +73,30 @@ function subscribeOK(req: Envelope): Envelope | undefined {
 }
 
 describe("WadaClient", () => {
+  it("uses the session continuation cursor", async () => {
+    const cli = new WadaClient({ endpoint: "ws://host:6767" });
+    const call = vi.spyOn(cli, "call").mockResolvedValueOnce({ sessions: [{ id: "recent" }], next: "older" })
+      .mockResolvedValueOnce({ sessions: [{ id: "old" }] });
+    const first = await cli.listSessions();
+    const second = await cli.listSessions(first.next);
+    expect(call).toHaveBeenNthCalledWith(2, "agent.sessions.list", { cursor: "older" });
+    expect(second.sessions.map((session) => session.id)).toEqual(["old"]);
+  });
+
+  it("reassembles a transcript fragment across a UTF-8 character boundary", async () => {
+    const cli = new WadaClient({ endpoint: "ws://host:6767" });
+    const message = { id: "large", role: "assistant", text: "🦉" };
+    const bytes = new TextEncoder().encode(JSON.stringify(message));
+    const cut = bytes.indexOf(0xf0) + 1;
+    const encode = (part: Uint8Array) => btoa(String.fromCharCode(...part));
+    const call = vi.spyOn(cli, "call")
+      .mockResolvedValueOnce({ messages: [{ id: "first", role: "user", text: "hello" }], nextIndex: 1, more: true })
+      .mockResolvedValueOnce({ fragment: encode(bytes.subarray(0, cut)), nextIndex: 1, nextOffset: cut, more: true })
+      .mockResolvedValueOnce({ fragment: encode(bytes.subarray(cut)) });
+    expect(await cli.getMessages("chat")).toEqual([{ id: "first", role: "user", text: "hello" }, message]);
+    expect(call).toHaveBeenNthCalledWith(3, "agent.session.messages.page", { session: "chat", index: 1, offset: cut });
+  });
+
   beforeEach(() => {
     vi.stubGlobal("window", globalThis);
     vi.stubGlobal("WebSocket", FakeSocket);

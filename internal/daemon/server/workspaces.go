@@ -167,19 +167,28 @@ func (s *Server) dispatchWorkspaces(ctx context.Context, method string, payload 
 		if rerr := decode(&req); rerr != nil {
 			return nil, rerr
 		}
-		return s.runSetup(ctx, req.Workspace)
+		var result any
+		var rpcErr *protocol.RPCError
+		s.workspaces.WithRun(func() { result, rpcErr = s.runSetup(ctx, req.Workspace) })
+		return result, rpcErr
 	case protocol.MethodServiceStart:
 		var req protocol.WorkspaceServiceRequest
 		if rerr := decode(&req); rerr != nil {
 			return nil, rerr
 		}
-		return s.startService(ctx, req.Workspace, req.Name)
+		var result any
+		var rpcErr *protocol.RPCError
+		s.workspaces.WithRun(func() { result, rpcErr = s.startService(ctx, req.Workspace, req.Name) })
+		return result, rpcErr
 	case protocol.MethodServiceStop:
 		var req protocol.WorkspaceServiceRequest
 		if rerr := decode(&req); rerr != nil {
 			return nil, rerr
 		}
-		return s.stopService(ctx, req.Workspace, req.Name)
+		var result any
+		var rpcErr *protocol.RPCError
+		s.workspaces.WithRun(func() { result, rpcErr = s.stopService(ctx, req.Workspace, req.Name) })
+		return result, rpcErr
 	case protocol.MethodCommitDraft:
 		var req protocol.WorkspaceIDRequest
 		if rerr := decode(&req); rerr != nil {
@@ -238,26 +247,69 @@ func workspaceErr(err error) *protocol.RPCError {
 	return &protocol.RPCError{Code: protocol.ErrCodeInvalid, Message: err.Error()}
 }
 
-// stopWorkIn ends what still runs in a workspace being archived: its conversations'
-// turns and its terminals. Each is tried once; one that fails is left.
-func (s *Server) stopWorkIn(ctx context.Context, w protocol.WorkspaceInfo) {
+// stopWorkIn drains the workspace's conversations and terminals before teardown.
+func (s *Server) stopWorkIn(ctx context.Context, w protocol.WorkspaceInfo) error {
 	if w.Directory == "" {
-		return
+		return nil
 	}
-	if page, err := s.cfg.Backend.Sessions(ctx, protocol.SessionQuery{Directory: w.Directory}); err == nil {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+
+	q := protocol.SessionQuery{Directory: w.Directory}
+	sessions := map[string]bool{}
+	for {
+		page, err := s.cfg.Backend.Sessions(ctx, q)
+		if err != nil {
+			return err
+		}
 		for _, sess := range page.Sessions {
-			_ = s.cfg.Backend.Abort(ctx, sess.ID)
+			sessions[sess.ID] = true
+		}
+		if page.Next == "" {
+			break
+		}
+		q.Cursor = page.Next
+	}
+	if backend, ok := s.cfg.Backend.(interface {
+		WorkspaceChildSessions(context.Context, string) ([]string, error)
+	}); ok {
+		children, err := backend.WorkspaceChildSessions(ctx, w.Directory)
+		if err != nil {
+			return err
+		}
+		for _, id := range children {
+			sessions[id] = true
+		}
+	}
+
+	var failed error
+	for id := range sessions {
+		var err error
+		if backend, ok := s.cfg.Backend.(interface {
+			StopTurn(context.Context, string) error
+		}); ok {
+			err = backend.StopTurn(ctx, id)
+		} else {
+			err = s.cfg.Backend.Abort(ctx, id)
+		}
+		if err != nil {
+			failed = errors.Join(failed, fmt.Errorf("stop conversation %s: %w", id, err))
 		}
 	}
 	if tb, ok := s.cfg.Backend.(TerminalBackend); ok {
-		if list, err := tb.ListTerminals(ctx); err == nil {
-			for _, t := range list {
-				if t.Running && t.Directory == w.Directory {
-					_ = tb.KillTerminal(ctx, t.ID)
+		list, err := tb.ListTerminals(ctx)
+		if err != nil {
+			return errors.Join(failed, err)
+		}
+		for _, t := range list {
+			if t.Running && t.Directory == w.Directory {
+				if err := tb.KillTerminal(ctx, t.ID); err != nil {
+					failed = errors.Join(failed, fmt.Errorf("stop terminal %s: %w", t.ID, err))
 				}
 			}
 		}
 	}
+	return failed
 }
 
 // workspaceDir resolves a request's workspace to its directory. A request may
@@ -315,27 +367,25 @@ func (s *Server) terminals() (TerminalBackend, *protocol.RPCError) {
 	return tb, nil
 }
 
-// roleTerminals is the last terminal of each role started in a directory.
-func (s *Server) roleTerminals(ctx context.Context, dir string) map[string]*protocol.TerminalInfo {
-	out := map[string]*protocol.TerminalInfo{}
-	tb, rerr := s.terminals()
-	if rerr != nil {
-		return out
-	}
+// roleTerminals returns the latest running terminal for each role in a directory,
+// or its most recent completed terminal when none is running.
+func (s *Server) roleTerminals(ctx context.Context, tb TerminalBackend, dir string) (map[string]*protocol.TerminalInfo, error) {
 	list, err := tb.ListTerminals(ctx)
 	if err != nil {
-		return out
+		return nil, err
 	}
+	out := map[string]*protocol.TerminalInfo{}
 	for _, t := range list {
 		if t.Role == "" || t.Directory != dir {
 			continue
 		}
-		if cur, ok := out[t.Role]; !ok || t.CreatedAt >= cur.CreatedAt {
+		cur := out[t.Role]
+		if cur == nil || t.Running && !cur.Running || t.Running == cur.Running && t.CreatedAt >= cur.CreatedAt {
 			placed := s.placeTerminal(t)
 			out[t.Role] = &placed
 		}
 	}
-	return out
+	return out, nil
 }
 
 func (s *Server) workspaceConfig(ctx context.Context, id string) (any, *protocol.RPCError) {
@@ -351,7 +401,10 @@ func (s *Server) workspaceConfig(ctx context.Context, id string) (any, *protocol
 	if !l.Found || l.Err != nil {
 		return out, nil
 	}
-	running := s.roleTerminals(ctx, l.Workspace.Directory)
+	var running map[string]*protocol.TerminalInfo
+	if tb, rerr := s.terminals(); rerr == nil {
+		running, _ = s.roleTerminals(ctx, tb, l.Workspace.Directory)
+	}
 	out.SetupTerminal = running[workspaces.SetupRole]
 	for i, def := range l.Config.Services {
 		out.Services = append(out.Services, protocol.ServiceStatus{Name: def.Name, Command: def.Command,
@@ -378,15 +431,20 @@ func (s *Server) runSetup(ctx context.Context, id string) (any, *protocol.RPCErr
 	if len(l.Config.Setup) == 0 {
 		return nil, &protocol.RPCError{Code: protocol.ErrCodeNotFound, Message: "wada.json has no setup"}
 	}
-	if t := s.roleTerminals(ctx, l.Workspace.Directory)[workspaces.SetupRole]; t != nil && t.Running {
-		return *t, nil
-	}
 	return s.startRun(ctx, tb, protocol.TerminalCreateRequest{Name: "Setup", Directory: l.Workspace.Directory,
 		Command: l.SetupCommand(), Env: l.Env(""), Role: workspaces.SetupRole})
 }
 
-// startRun starts a terminal that runs a command.
+// startRun reuses a running terminal for the directory and role. Its caller
+// holds the workspace service lock through lookup and creation.
 func (s *Server) startRun(ctx context.Context, tb TerminalBackend, req protocol.TerminalCreateRequest) (any, *protocol.RPCError) {
+	running, err := s.roleTerminals(ctx, tb, req.Directory)
+	if err != nil {
+		return nil, internalErr(err)
+	}
+	if t := running[req.Role]; t != nil && t.Running {
+		return *t, nil
+	}
 	info, err := tb.CreateTerminal(ctx, req)
 	if err != nil {
 		return nil, internalErr(err)
@@ -412,9 +470,6 @@ func (s *Server) startService(ctx context.Context, id, name string) (any, *proto
 	if !ok {
 		return nil, &protocol.RPCError{Code: protocol.ErrCodeNotFound, Message: "wada.json has no service " + name}
 	}
-	if t := s.roleTerminals(ctx, l.Workspace.Directory)[workspaces.ServiceRole(name)]; t != nil && t.Running {
-		return *t, nil
-	}
 	return s.startRun(ctx, tb, protocol.TerminalCreateRequest{Name: def.Name, Directory: l.Workspace.Directory,
 		Command: def.Command, Env: l.Env(def.Name), Role: workspaces.ServiceRole(def.Name)})
 }
@@ -429,7 +484,11 @@ func (s *Server) stopService(ctx context.Context, id, name string) (any, *protoc
 	if !ok || w.Archived != 0 {
 		return nil, &protocol.RPCError{Code: protocol.ErrCodeNotFound, Message: "no active workspace " + id}
 	}
-	t := s.roleTerminals(ctx, w.Directory)[workspaces.ServiceRole(name)]
+	running, err := s.roleTerminals(ctx, tb, w.Directory)
+	if err != nil {
+		return nil, internalErr(err)
+	}
+	t := running[workspaces.ServiceRole(name)]
 	if t == nil || !t.Running {
 		return struct{}{}, nil
 	}

@@ -211,10 +211,12 @@ func (p *Plugin) switchTo(conv chat.Conversation) {
 
 // read is one read of a conversation and its readSum.
 type read struct {
-	messages     []agent.Message
-	interactions []agent.Interaction
-	questionsErr error
-	sum          uint64
+	approvals     []agent.Approval
+	approvalsRead bool
+	messages      []agent.Message
+	interactions  []agent.Interaction
+	questionsErr  error
+	sum           uint64
 }
 
 // load reads the open conversation and builds the transcript from it. A read
@@ -234,6 +236,11 @@ func (p *Plugin) load() {
 		if pending, ok := backend.(agent.PendingInteractions); ok && err == nil {
 			r.interactions, r.questionsErr = pending.Pending(ctx, id)
 		}
+		if pending, ok := backend.(agent.PendingApprovals); ok && err == nil {
+			var approvalsErr error
+			r.approvals, approvalsErr = pending.PendingApprovals(ctx, id)
+			r.approvalsRead = approvalsErr == nil
+		}
 		return r, err
 	}, func(r read, err error) {
 		if err != nil {
@@ -247,7 +254,7 @@ func (p *Plugin) load() {
 			return
 		}
 		p.attempt = p.agent.Status().Attempt
-		if r.questionsErr == nil && len(r.interactions) == 0 && r.sum != 0 && r.sum == p.t.read {
+		if len(r.approvals) == 0 && r.questionsErr == nil && len(r.interactions) == 0 && r.sum != 0 && r.sum == p.t.read {
 			return
 		}
 		// App notes survive the reload, but not one saying an earlier read
@@ -255,8 +262,9 @@ func (p *Plugin) load() {
 		var notes []*row
 		var requests []*row
 		questions := map[agent.InteractionID]*row{}
+		snapshotApprovals := r.approvalsRead
 		for _, r := range p.t.rows {
-			if (r.approval != nil && r.approval.Session != "") || (r.interaction != nil && r.interaction.request.Session != "") {
+			if (!snapshotApprovals && r.approval != nil && r.approval.Session != "") || (r.interaction != nil && r.interaction.request.Session != "") {
 				requests = append(requests, r)
 			}
 			if r.kind == rowNote && !r.loadFailed {
@@ -278,6 +286,12 @@ func (p *Plugin) load() {
 		p.t.load(r.messages, r.sum)
 		p.t.rows = append(p.t.rows, notes...)
 		p.t.rows = append(p.t.rows, requests...)
+		for _, approval := range r.approvals {
+			p.t.apply(agent.Event{Kind: agent.ApprovalRequested, Session: id, Approval: &approval})
+			if approval.Session == id {
+				p.t.busy = true
+			}
+		}
 		for _, q := range r.interactions {
 			if existing := questions[q.ID]; existing != nil {
 				p.t.rows = append(p.t.rows, existing)

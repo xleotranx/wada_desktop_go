@@ -164,6 +164,9 @@ Git validates the prefix when the daemon starts.
   `localStorage` stores pairing profiles. Nonce counters strictly increment per
   message; tampered or replayed ciphertext closes the tunnel. A client that falls
   more than 4 MiB behind is disconnected rather than losing frames.
+- **Direct WebSocket size limits:** The daemon caps the initial hello at 16 KiB
+  and permits up to 144 MiB per message after authentication to accommodate
+  attachment payloads. The relay uses a 4 MiB frame limit.
 - **Liveness:** `wadad` pings the relay every 15 s and Go clients ping `wadad`
   every 10 s; a connection that receives nothing, not even a pong, for three
   intervals is closed and reconnected, so a half-open connection after sleep or

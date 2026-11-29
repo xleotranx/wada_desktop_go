@@ -801,7 +801,7 @@ func (o *Orchestrator) CreateWorktreePR(ctx context.Context, req protocol.Worktr
 
 func (o *Orchestrator) ListTerminals(ctx context.Context) ([]protocol.TerminalInfo, error) {
 	if o.terminals == nil {
-		return nil, errors.New("terminal subsystem is unavailable")
+		return []protocol.TerminalInfo{}, nil
 	}
 	return o.terminals.List(ctx)
 }
@@ -1101,6 +1101,35 @@ func (o *Orchestrator) emitWorker(info protocol.WorkerInfo) {
 		updateSess = info.ID
 	}
 	o.emit(protocol.Event{Kind: protocol.EventWorkerUpdated, Session: updateSess, Worker: &info})
+}
+
+// WorkspaceChildSessions lists embedded side chats and supervised external workers.
+func (o *Orchestrator) WorkspaceChildSessions(ctx context.Context, dir string) ([]string, error) {
+	ids, err := o.pig.WorkspaceChildSessions(ctx, dir)
+	if err != nil {
+		return nil, err
+	}
+	workers, err := o.Workers(ctx, "")
+	if err != nil {
+		return nil, err
+	}
+	for _, w := range workers {
+		if w.ParentSession != "" && w.Provider != "pig" && w.Directory == dir {
+			ids = append(ids, w.ID)
+		}
+	}
+	return ids, nil
+}
+
+// StopTurn waits for a workspace conversation or worker to settle.
+func (o *Orchestrator) StopTurn(ctx context.Context, id string) error {
+	if w := o.getWorker(id); w != nil && !w.isPiG {
+		if w.sess == nil {
+			return nil
+		}
+		return o.clearWorker(ctx, w, protocol.DeliverInterrupt)
+	}
+	return o.pig.StopTurn(ctx, id)
 }
 
 func (o *Orchestrator) Abort(ctx context.Context, id string) error {

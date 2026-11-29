@@ -39,8 +39,10 @@ const (
 	maxOutboundBytes = 8 << 20 // 8 MiB per-socket high-water mark
 	writeWait        = 10 * time.Second
 
-	maxSubscriptionIDLen = 128
-	binaryFrameTimeout   = 2 * time.Second
+	maxHelloBytes                = 16 << 10
+	maxAuthenticatedMessageBytes = 144 << 20 // Ten 10 MiB attachments plus JSON and base64.
+	maxSubscriptionIDLen         = 128
+	binaryFrameTimeout           = 2 * time.Second
 )
 
 // Backend is the agent runtime contract hosted by wadad.
@@ -472,6 +474,10 @@ func (s *Server) ServeTransport(tr relay.Transport, peer string) {
 	}
 
 	// First frame must be hello with valid credential or password.
+	socket, direct := tr.(*websocket.Conn)
+	if direct {
+		socket.SetReadLimit(maxHelloBytes)
+	}
 	_ = tr.SetReadDeadline(time.Now().Add(15 * time.Second))
 	_, raw, err := tr.ReadMessage()
 	if err != nil {
@@ -501,6 +507,9 @@ func (s *Server) ServeTransport(tr relay.Transport, peer string) {
 		conn.writeImmediateError(env.RequestID, protocol.ErrCodeUnauthorized, "invalid daemon credential or password")
 		_ = tr.Close()
 		return
+	}
+	if direct {
+		socket.SetReadLimit(maxAuthenticatedMessageBytes)
 	}
 	conn.local = local
 	conn.previewDesktop = local && hello.ClientType == "desktop" && net.ParseIP(peer).IsLoopback()
@@ -1046,8 +1055,8 @@ func (s *Server) dispatchRPC(ctx context.Context, c *clientConn, method string, 
 			return nil, invalidErr(err)
 		}
 		return s.spawnWithReceipt(ctx, req)
-	case protocol.MethodSessionMessages:
-		var req protocol.SessionIDRequest
+	case protocol.MethodSessionMessages, protocol.MethodSessionMessagesPage:
+		var req protocol.MessagesRequest
 		if err := json.Unmarshal(payload, &req); err != nil {
 			return nil, invalidErr(err)
 		}
@@ -1055,7 +1064,20 @@ func (s *Server) dispatchRPC(ctx context.Context, c *clientConn, method string, 
 		if err != nil {
 			return nil, internalErr(err)
 		}
-		return msgs, nil
+		if method == protocol.MethodSessionMessages {
+			req.Index, req.Offset = 0, 0
+		}
+		page, rpcErr := pageMessages(msgs, req)
+		if rpcErr != nil {
+			return nil, rpcErr
+		}
+		if method == protocol.MethodSessionMessages {
+			if page.More || len(page.Fragment) > 0 {
+				return nil, invalidErr(errors.New("transcript exceeds the single-response limit; use paged messages"))
+			}
+			return msgs, nil
+		}
+		return page, nil
 	case protocol.MethodSessionSend:
 		var req protocol.SendRequest
 		if err := json.Unmarshal(payload, &req); err != nil {

@@ -306,3 +306,111 @@ func TestSetupAndServicesRunOnceTrusted(t *testing.T) {
 		t.Fatalf("unknown service = %v", err)
 	}
 }
+
+type archiveBackend struct {
+	Backend
+	stopped []string
+}
+
+func (*archiveBackend) Sessions(_ context.Context, q protocol.SessionQuery) (protocol.SessionPage, error) {
+	if q.Cursor == "" {
+		return protocol.SessionPage{Sessions: []protocol.Session{{ID: "recent"}}, Next: "next"}, nil
+	}
+	return protocol.SessionPage{Sessions: []protocol.Session{{ID: "older"}}}, nil
+}
+
+func (*archiveBackend) WorkspaceChildSessions(context.Context, string) ([]string, error) {
+	return []string{"child"}, nil
+}
+
+func (a *archiveBackend) Abort(_ context.Context, id string) error {
+	a.stopped = append(a.stopped, id)
+	if id == "child" {
+		return errors.New("child still running")
+	}
+	return nil
+}
+
+func TestArchiveDrainChecksAllPagesAndReportsStopFailures(t *testing.T) {
+	a := &archiveBackend{}
+	s := &Server{cfg: Config{Backend: a}}
+	if err := s.stopWorkIn(t.Context(), protocol.WorkspaceInfo{Directory: t.TempDir()}); err == nil {
+		t.Fatal("workspace drain hid a failed stop")
+	}
+	slices.Sort(a.stopped)
+	if !slices.Equal(a.stopped, []string{"child", "older", "recent"}) {
+		t.Fatalf("stopped %v, want both pages and the child", a.stopped)
+	}
+}
+
+type delayedTerminalStart struct {
+	fakeTerminals
+	started chan struct{}
+	release chan struct{}
+}
+
+func (a *delayedTerminalStart) CreateTerminal(ctx context.Context, req protocol.TerminalCreateRequest) (protocol.TerminalInfo, error) {
+	a.started <- struct{}{}
+	select {
+	case <-a.release:
+	case <-ctx.Done():
+		return protocol.TerminalInfo{}, ctx.Err()
+	}
+	return a.fakeTerminals.CreateTerminal(ctx, req)
+}
+
+func TestConcurrentServiceStartsShareOneTerminal(t *testing.T) {
+	terms := &delayedTerminalStart{started: make(chan struct{}, 2), release: make(chan struct{})}
+	dataDir := t.TempDir()
+	startTestServer(t, dataDir, func(cfg *Config) {
+		terms.Runtime = cfg.Backend.(*pig.Runtime)
+		cfg.Backend = terms
+	})
+	c, err := client.DialLocal(t.Context(), dataDir, client.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "wada.json"), []byte(`{"services":{"web":"echo ready"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	added, err := c.AddProject(t.Context(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := added.Workspace.ID
+	cfg, err := c.WorkspaceConfig(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.TrustWorkspaceConfig(t.Context(), id, cfg.Hash); err != nil {
+		t.Fatal(err)
+	}
+
+	type result struct {
+		id  string
+		err error
+	}
+	results := make(chan result, 2)
+	start := func() {
+		term, err := c.StartService(t.Context(), id, "web")
+		results <- result{term.ID, err}
+	}
+	go start()
+	select {
+	case <-terms.started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("first start did not reach terminal backend")
+	}
+	go start()
+	select {
+	case <-terms.started:
+	case <-time.After(200 * time.Millisecond):
+	}
+	close(terms.release)
+	first, second := <-results, <-results
+	if first.err != nil || second.err != nil || first.id == "" || first.id != second.id {
+		t.Fatalf("concurrent starts returned %+v and %+v", first, second)
+	}
+}

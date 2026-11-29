@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"flag"
 	"fmt"
 	"strings"
@@ -77,5 +78,27 @@ func TestWorktreeFlags(t *testing.T) {
 			req.PR != tc.pr || req.Path != tc.path || req.IdempotencyKey == "" {
 			t.Fatalf("%v: %+v %v", tc.args, req, err)
 		}
+	}
+}
+
+type pagedSessions struct{ queries []protocol.SessionQuery }
+
+func (p *pagedSessions) Sessions(_ context.Context, q protocol.SessionQuery) (protocol.SessionPage, error) {
+	p.queries = append(p.queries, q)
+	if q.Cursor == "" {
+		return protocol.SessionPage{Sessions: []protocol.Session{{ID: "newer"}}, Next: "second"}, nil
+	}
+	return protocol.SessionPage{Sessions: []protocol.Session{{ID: "older"}}}, nil
+}
+
+func TestListPrintsEveryPageWithTheSameFilter(t *testing.T) {
+	pages := &pagedSessions{}
+	var out strings.Builder
+	if err := runList(t.Context(), pages, &out, []string{"--workspace", "project"}); err != nil {
+		t.Fatal(err)
+	}
+	if out.String() != "newer\t\t\t\nolder\t\t\t\n" || len(pages.queries) != 2 ||
+		pages.queries[1].Workspace != "project" || pages.queries[1].Cursor != "second" {
+		t.Fatalf("unexpected output %q or queries %+v", out.String(), pages.queries)
 	}
 }

@@ -220,7 +220,13 @@ func (m *Manager) Recreate(ctx context.Context, dir, path, branch string) error 
 	if _, err := gitOut(ctx, root, "worktree", "add", "--", path, branch); err != nil {
 		return fmt.Errorf("worktree: %w", err)
 	}
-	return applyWorktreeInclude(ctx, root, path)
+	if err := applyWorktreeInclude(ctx, root, path); err != nil {
+		cleanCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
+		_, cleanupErr := gitOut(cleanCtx, root, "worktree", "remove", "--force", "--", path)
+		return errors.Join(err, cleanupErr)
+	}
+	return nil
 }
 
 // Pending counts what removing the worktree at dir would lose: uncommitted

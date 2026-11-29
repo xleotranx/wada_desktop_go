@@ -578,7 +578,43 @@ func (c *Client) Spawn(ctx context.Context, req protocol.SpawnRequest) (protocol
 
 func (c *Client) Messages(ctx context.Context, id string) ([]protocol.Message, error) {
 	var out []protocol.Message
-	return out, c.Call(ctx, protocol.MethodSessionMessages, protocol.SessionIDRequest{Session: id}, &out)
+	var fragments []byte
+	req := protocol.MessagesRequest{Session: id}
+	for {
+		var page protocol.MessagesPage
+		if err := c.Call(ctx, protocol.MethodSessionMessagesPage, req, &page); err != nil {
+			var rpcErr *protocol.RPCError
+			if req.Index == 0 && req.Offset == 0 && errors.As(err, &rpcErr) && rpcErr.Code == protocol.ErrCodeNotFound {
+				return out, c.Call(ctx, protocol.MethodSessionMessages, protocol.SessionIDRequest{Session: id}, &out)
+			}
+			return nil, err
+		}
+		for _, raw := range page.Messages {
+			var msg protocol.Message
+			if err := json.Unmarshal(raw, &msg); err != nil {
+				return nil, err
+			}
+			out = append(out, msg)
+		}
+		if len(page.Fragment) > 0 {
+			fragments = append(fragments, page.Fragment...)
+			if page.NextOffset == 0 {
+				var msg protocol.Message
+				if err := json.Unmarshal(fragments, &msg); err != nil {
+					return nil, err
+				}
+				out = append(out, msg)
+				fragments = nil
+			}
+		}
+		if !page.More {
+			return out, nil
+		}
+		if page.NextIndex < req.Index || page.NextIndex == req.Index && page.NextOffset <= req.Offset {
+			return nil, errors.New("client: transcript cursor did not advance")
+		}
+		req.Index, req.Offset, req.Revision = page.NextIndex, page.NextOffset, page.Revision
+	}
 }
 
 func (c *Client) Send(ctx context.Context, req protocol.SendRequest) (protocol.SendDisposition, error) {
@@ -676,6 +712,11 @@ func (c *Client) CancelProviderLogin(ctx context.Context, loginID string) error 
 
 func (c *Client) LogoutProvider(ctx context.Context, providerID string) error {
 	return c.Call(ctx, protocol.MethodProviderLogout, protocol.ProviderLogoutRequest{ProviderID: providerID}, nil)
+}
+
+func (c *Client) PendingApprovals(ctx context.Context) ([]protocol.PendingApproval, error) {
+	var out []protocol.PendingApproval
+	return out, c.Call(ctx, protocol.MethodApprovalsPending, struct{}{}, &out)
 }
 
 func (c *Client) PendingInteractions(ctx context.Context, id string) ([]protocol.Interaction, error) {

@@ -60,12 +60,12 @@ type Service struct {
 	mu  sync.Mutex
 	// stopWork ends what runs in a workspace being archived; it is called
 	// with s.mu held, once archiving is going ahead.
-	stopWork func(context.Context, protocol.WorkspaceInfo)
+	stopWork func(context.Context, protocol.WorkspaceInfo) error
 }
 
 // SetStopWork has Archive call stop, before teardown and before a worktree
 // is removed, to end the conversations' turns and terminals in the workspace.
-func (s *Service) SetStopWork(stop func(context.Context, protocol.WorkspaceInfo)) {
+func (s *Service) SetStopWork(stop func(context.Context, protocol.WorkspaceInfo) error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.stopWork = stop
@@ -74,6 +74,13 @@ func (s *Service) SetStopWork(stop func(context.Context, protocol.WorkspaceInfo)
 // NewService serves r, making worktrees with git.
 func NewService(r *Registry, git *worktree.Manager) *Service {
 	return &Service{Registry: r, git: git}
+}
+
+// WithRun serializes a setup or service change with archive and other starts.
+func (s *Service) WithRun(run func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	run()
 }
 
 // Create makes a workspace in a new or existing worktree of an active
@@ -184,7 +191,9 @@ func (s *Service) Archive(ctx context.Context, id string, force bool) error {
 	// Nothing may still run in the directory while teardown runs and the
 	// worktree goes.
 	if s.stopWork != nil {
-		s.stopWork(ctx, w)
+		if err := s.stopWork(ctx, w); err != nil {
+			return fmt.Errorf("stop workspace work: %w", err)
+		}
 	}
 	if remove {
 		if out, err := s.teardown(ctx, id); err != nil && !force {

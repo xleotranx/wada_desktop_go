@@ -245,3 +245,34 @@ func TestReopenKeepsAnEveryScheduleInterval(t *testing.T) {
 		t.Fatalf("overdue schedule created %d conversations, want 1", len(run.created))
 	}
 }
+
+func TestManualRunPreservesNextTimeAcrossRestart(t *testing.T) {
+	st, err := store.Open(t.Context(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	clock := time.Date(2026, 11, 1, 10, 0, 0, 0, time.UTC)
+	now := func() time.Time { return clock }
+	runner := &fakeRunner{}
+	service, err := open(t.Context(), st, runner, nil, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	created, err := service.Create(t.Context(), protocol.ScheduleSpec{Prompt: "summarize", Every: "24h"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	clock = clock.Add(time.Hour)
+	if err := service.RunNow(created.ID); err != nil {
+		t.Fatal(err)
+	}
+	service.wg.Wait()
+	reopened, err := open(t.Context(), st, runner, nil, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := reopened.get(created.ID).NextRun; got != created.NextRun {
+		t.Fatalf("restart moved the next run by %s", time.UnixMilli(got).Sub(time.UnixMilli(created.NextRun)))
+	}
+}

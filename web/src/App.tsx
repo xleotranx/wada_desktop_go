@@ -32,6 +32,7 @@ import {
   type SavedHost,
   deleteHost,
   loadActiveHostId,
+  openSavedHost,
   loadSavedHosts,
   saveActiveHostId,
   upsertHost,
@@ -82,7 +83,7 @@ export function App() {
   const reconnectAttemptsRef = useRef(0);
 
   const [hosts, setHosts] = useState<SavedHost[]>(() => loadSavedHosts());
-  const [activeHostId, setActiveHostId] = useState<string>(() => loadActiveHostId());
+  const [activeHostId, setActiveHostId] = useState<string>("");
   const [connState, setConnState] = useState<"disconnected" | "connecting" | "connected">(
     "disconnected"
   );
@@ -98,6 +99,8 @@ export function App() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
   const [sessions, setSessions] = useState<SessionInfo[]>([]);
+  const [sessionCursor, setSessionCursor] = useState("");
+  const [loadingSessions, setLoadingSessions] = useState(false);
   const [projects, setProjects] = useState<ProjectInfo[]>([]);
   const [fileBuffers, setFileBuffers] = useState<Record<string, FileBuffer>>({});
   const [workspaces, setWorkspaces] = useState<WorkspaceInfo[]>([]);
@@ -210,7 +213,7 @@ export function App() {
         setConnError(errorText(err, "Invalid pairing link"));
       }
     } else if (hosts.length > 0) {
-      const target = hosts.find((h) => h.id === activeHostId) || hosts[0];
+      const target = hosts.find((h) => h.id === loadActiveHostId()) || hosts[0];
       void openHost(target);
     }
     return () => {
@@ -251,15 +254,11 @@ export function App() {
 
   // openHost is a connection the user asked for: it starts the backoff afresh.
   async function openHost(host: SavedHost, password?: string): Promise<void> {
-    setActiveHostId(host.id);
-    saveActiveHostId(host.id);
     if (password !== undefined) passwordsRef.current.set(host.id, password);
-    if (host.requiresPassword && !passwordsRef.current.get(host.id)) {
-      openPairFor(host);
-      return;
-    }
-    reconnectAttemptsRef.current = 0;
-    await connectHost(host);
+    await openSavedHost(host, passwordsRef.current.get(host.id), openPairFor, (target) => {
+      reconnectAttemptsRef.current = 0;
+      return connectHost(target);
+    });
   }
 
   function setBusy(session: string, busy: boolean): void {
@@ -282,6 +281,8 @@ export function App() {
     termGenRef.current++;
     termAttachRef.current = null;
     setSessions([]);
+    setSessionCursor("");
+    setLoadingSessions(false);
     setProjects([]);
     setWorkspaces([]);
     setSchedules([]);
@@ -350,6 +351,8 @@ export function App() {
       await cli.connect();
       if (!current()) return;
       reconnectAttemptsRef.current = 0;
+      setActiveHostId(host.id);
+      saveActiveHostId(host.id);
       setE2eeMode(cli.mode);
       setConnState("connected");
       const [sessRes, projRes, spaceRes, harnessRes, termRes, pendingRes] = await Promise.all([
@@ -374,6 +377,8 @@ export function App() {
       }
       const list = sessRes.sessions || [];
       setSessions(list);
+      setSessionCursor(sessRes.next || "");
+      setLoadingSessions(false);
       setProjects(projRes || []);
       setWorkspaces(spaceRes || []);
       for (const ev of workspaceUpdates) handleEvent(cli, ev);
@@ -400,6 +405,25 @@ export function App() {
         return;
       }
       scheduleReconnect(host);
+    }
+  }
+
+  async function loadOlderSessions(): Promise<void> {
+    const cli = clientRef.current;
+    if (!cli || !sessionCursor || loadingSessions) return;
+    setLoadingSessions(true);
+    try {
+      const page = await cli.listSessions(sessionCursor);
+      if (clientRef.current !== cli) return;
+      setSessions((previous) => {
+        const seen = new Set(previous.map((session) => session.id));
+        return [...previous, ...(page.sessions || []).filter((session) => !seen.has(session.id))];
+      });
+      setSessionCursor(page.next || "");
+    } catch (err) {
+      if (clientRef.current === cli) setConnError(errorText(err, "Could not load older sessions"));
+    } finally {
+      if (clientRef.current === cli) setLoadingSessions(false);
     }
   }
 
@@ -944,6 +968,12 @@ export function App() {
                 </div>
               ))}
             </div>
+            {sessionCursor && (
+              <button className="btn btn-small" disabled={loadingSessions || connState !== "connected"}
+                onClick={() => void loadOlderSessions()}>
+                {loadingSessions ? "Loading…" : "Load older sessions"}
+              </button>
+            )}
           </div>
         </aside>
 

@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"slices"
@@ -1145,5 +1146,30 @@ func TestMessagesDuringATurnSteerQueueOrInterrupt(t *testing.T) {
 	last := p.t.rows[len(p.t.rows)-1]
 	if !strings.Contains(last.text, "The message was not sent: a message for a running turn takes text only.") {
 		t.Fatalf("last row %+v", last)
+	}
+}
+
+type approvalSnapshotAgent struct {
+	agent.Service
+	pending []agent.Approval
+}
+
+func (a *approvalSnapshotAgent) PendingApprovals(context.Context, agent.SessionID) ([]agent.Approval, error) {
+	return a.pending, nil
+}
+
+func TestReconnectRestoresPendingToolApproval(t *testing.T) {
+	h, p, f, _ := start(t)
+	a := &approvalSnapshotAgent{Service: f}
+	p.agent = a
+	p.Open(agent.Session{ID: "s1"})
+	h.Flush()
+	kernel.Emit(h, agent.Events, []agent.Event{{Kind: agent.TurnStarted, Session: "s1"}})
+	kernel.Emit(h, agent.StatusChanged, agent.Status{State: agent.Down, Attempt: 1})
+	a.pending = []agent.Approval{{ID: "approval", Session: "s1", Kind: agent.ToolShell, Action: "run tests"}}
+	kernel.Emit(h, agent.StatusChanged, agent.Status{State: agent.Ready, Attempt: 2})
+	h.Flush()
+	if !p.t.waitingApproval() || !p.running() {
+		t.Fatal("the reconnected conversation lost its pending approval or running state")
 	}
 }

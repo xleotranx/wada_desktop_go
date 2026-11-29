@@ -131,8 +131,23 @@ func TestSetupRunsToTheEndAndTeardownGuardsArchiving(t *testing.T) {
 	// A failing teardown keeps the workspace unless forced; one that passes
 	// runs before the worktree goes.
 	// The work in it was stopped before teardown, and the refusal says so.
+	stopErr := errors.New("conversation still running")
+	s.SetStopWork(func(context.Context, protocol.WorkspaceInfo) error { return stopErr })
+	if err := s.Archive(t.Context(), w.ID, true); !errors.Is(err, stopErr) {
+		t.Fatalf("forced archive after failed stop = %v", err)
+	}
+	if current, ok := s.Workspace(w.ID); !ok || current.Archived != 0 {
+		t.Fatalf("workspace was archived after failed stop: %+v", current)
+	}
+	if _, err := os.Stat(w.WorktreeRoot); err != nil {
+		t.Fatalf("failed stop removed the worktree: %v", err)
+	}
+
 	stopped := 0
-	s.SetStopWork(func(context.Context, protocol.WorkspaceInfo) { stopped++ })
+	s.SetStopWork(func(context.Context, protocol.WorkspaceInfo) error {
+		stopped++
+		return nil
+	})
 	var td *TeardownError
 	if err := s.Archive(t.Context(), w.ID, false); !errors.As(err, &td) {
 		t.Fatalf("archive with a failing teardown = %v", err)

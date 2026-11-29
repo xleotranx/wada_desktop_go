@@ -225,6 +225,30 @@ type ChildSession struct {
 	Busy    bool
 }
 
+// WorkspaceChildSessions lists every embedded child in a workspace, including side chats.
+func (r *Runtime) WorkspaceChildSessions(ctx context.Context, dir string) ([]string, error) {
+	e, release, err := r.acquire()
+	defer release()
+	if err != nil {
+		return nil, err
+	}
+	e.mu.Lock()
+	all := make([]*conversation, 0, len(e.sessions))
+	for _, c := range e.sessions {
+		all = append(all, c)
+	}
+	e.mu.Unlock()
+	var ids []string
+	for _, c := range all {
+		c.mu.Lock()
+		if !c.deleted && c.rec.Parent != "" && c.rec.Session.Directory == dir {
+			ids = append(ids, c.rec.Session.ID)
+		}
+		c.mu.Unlock()
+	}
+	return ids, ctx.Err()
+}
+
 // Children returns all non-deleted child conversations persisted in pig/durable.sqlite.
 func (r *Runtime) Children(ctx context.Context) ([]ChildSession, error) {
 	e, release, err := r.acquire()
@@ -517,21 +541,22 @@ func (r *Runtime) Abort(ctx context.Context, id string) error {
 	return c.conv.Abort(ctx, nil)
 }
 
-// AbortAndDelete stops a conversation's turn, waits until it has settled and
-// deletes the conversation. A turn still going when ctx ends is reported.
-func (r *Runtime) AbortAndDelete(ctx context.Context, id string) error {
-	if err := r.Abort(ctx, id); err != nil {
+// StopTurn aborts the turn and waits until the conversation is idle.
+func (r *Runtime) StopTurn(ctx context.Context, id string) error {
+	e, c, release, err := r.acquireConversation(id)
+	defer release()
+	if err != nil {
+		return err
+	}
+	if err := e.interrupt(ctx, c); err != nil {
 		return err
 	}
 	tick := time.NewTicker(50 * time.Millisecond)
 	defer tick.Stop()
 	for {
-		busy, err := r.busy(ctx, id)
-		if err != nil {
+		busy, err := e.isBusy(ctx, c)
+		if err != nil || !busy {
 			return err
-		}
-		if !busy {
-			return r.Delete(ctx, id)
 		}
 		select {
 		case <-ctx.Done():
@@ -541,13 +566,13 @@ func (r *Runtime) AbortAndDelete(ctx context.Context, id string) error {
 	}
 }
 
-func (r *Runtime) busy(ctx context.Context, id string) (bool, error) {
-	e, c, release, err := r.acquireConversation(id)
-	defer release()
-	if err != nil {
-		return false, err
+// AbortAndDelete stops a conversation's turn, waits until it has settled and
+// deletes the conversation. A turn still going when ctx ends is reported.
+func (r *Runtime) AbortAndDelete(ctx context.Context, id string) error {
+	if err := r.StopTurn(ctx, id); err != nil {
+		return err
 	}
-	return e.isBusy(ctx, c)
+	return r.Delete(ctx, id)
 }
 
 func (r *Runtime) Rename(ctx context.Context, id, title string) error {

@@ -53,3 +53,17 @@ export function saveActiveHostId(id: string): void {
   if (!id) localStorage.removeItem(ACTIVE_KEY);
   else localStorage.setItem(ACTIVE_KEY, id);
 }
+
+// openSavedHost checks for a missing password before touching the connection.
+export async function openSavedHost(
+  host: SavedHost,
+  password: string | undefined,
+  requestPassword: (host: SavedHost) => void,
+  connect: (host: SavedHost) => Promise<void>,
+): Promise<void> {
+  if (host.requiresPassword && !password) {
+    requestPassword(host);
+    return;
+  }
+  await connect(host);
+}

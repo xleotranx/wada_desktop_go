@@ -295,3 +295,32 @@ func TestDiscardDeletesOnlyTheBranchAddCreated(t *testing.T) {
 		t.Fatal("discarding a checkout deleted the branch it checked out")
 	}
 }
+
+func TestIncludeRejectsSymlinkedDestinationParent(t *testing.T) {
+	source, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer source.Close()
+	dest, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dest.Close()
+	outside := t.TempDir()
+	if err := source.Mkdir("config", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := source.WriteFile("config/settings", []byte("fixture"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(dest.Name(), "config")); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	if err := copyIncludedFile(source, dest, "config/settings"); err == nil {
+		t.Fatal("include accepted a symlinked parent")
+	}
+	if entries, err := os.ReadDir(outside); err != nil || len(entries) != 0 {
+		t.Fatalf("outside directory changed: %v %v", entries, err)
+	}
+}

@@ -69,6 +69,11 @@ func (s *Server) previewAvailable(ctx context.Context, req *protocol.PreviewRequ
 	if !ok || req.Origin != fmt.Sprintf("http://127.0.0.1:%d", port) {
 		return false
 	}
-	t := s.roleTerminals(ctx, loaded.Workspace.Directory)[workspaces.ServiceRole(req.Service)]
-	return t != nil && t.Running
+	tb, rerr := s.terminals()
+	if rerr != nil {
+		return false
+	}
+	running, err := s.roleTerminals(ctx, tb, loaded.Workspace.Directory)
+	t := running[workspaces.ServiceRole(req.Service)]
+	return err == nil && t != nil && t.Running
 }

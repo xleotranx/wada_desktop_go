@@ -9,8 +9,11 @@ import (
 
 	"wada-desktop-go/internal/contract/agent"
 	"wada-desktop-go/internal/contract/chat"
+	chatplugin "wada-desktop-go/internal/plugins/chat"
 	"wada-desktop-go/internal/plugintest"
 
+	"github.com/egoist/mygo/ui"
+	"github.com/xleotranx/wada-kit/contract/shell"
 	"github.com/xleotranx/wada-kit/kernel"
 	"github.com/xleotranx/wada-kit/kernel/kerneltest"
 	"github.com/xleotranx/wada-kit/kittest"
@@ -137,6 +140,57 @@ func TestAChosenFileGoesWithTheMessageAsItsPath(t *testing.T) {
 	}
 	if d, _ = send(h, "again @src/main.go"); len(d.Files) != 0 {
 		t.Fatalf("a sent mention attached again: %q", fileNames(d))
+	}
+}
+
+func TestMentionedFilesGoWithTheMessage(t *testing.T) {
+	a := plugintest.NewAgent()
+	files := plugintest.NewFiles(map[string]string{
+		"src/main.go": "package main\n",
+		"src/mail.go": "package main // mail\n",
+		"docs/map.md": "# map\n",
+	})
+	h := kerneltest.New(t, a.New, files.New, (&kittest.Host{}).New, chatplugin.New, New)
+	ctl, ok := kernel.Use(h, chat.ControllerKey)
+	if !ok {
+		t.Fatal("chat controller is unavailable")
+	}
+	ctl.Open(agent.Session{ID: "s1", Directory: "/work/app"})
+	h.Flush()
+	page := kernel.Items(h, shell.Pages)[0]
+	tt := ui.NewTester(page.Value.Render, 900, 700)
+	tt.Frame()
+	if err := tt.Click("Compose"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Type("review @ma")
+	h.Flush()
+	tt.Frame()
+	for _, want := range []string{"mail.go", "main.go", "src"} {
+		if !tt.HasText(want) {
+			t.Fatalf("%q is missing from the suggestions: %q", want, tt.Texts())
+		}
+	}
+	if got := files.Calls(); !slices.Contains(got, "find /work/app|ma") {
+		t.Fatalf("files were looked up in the wrong folder: %q", got)
+	}
+	// The list is docs/map.md, src/mail.go, src/main.go.
+	tt.Key(0, ui.KeyDown)
+	tt.Key(0, ui.KeyDown)
+	tt.Key(0, ui.KeyEnter)
+	tt.Frame()
+	h.Flush()
+	tt.Frame()
+	tt.Type("now")
+	tt.Key(0, ui.KeyEnter)
+	tt.Frame()
+	h.Flush()
+	tt.Frame()
+	if got := a.Calls(); !slices.Contains(got, "send s1 review @src/main.go now +src/main.go") {
+		t.Fatalf("calls %q", got)
+	}
+	if !tt.HasText("review @src/main.go now") || !tt.HasText("src/main.go") {
+		t.Fatalf("the transcript does not show the message and its file: %q", tt.Texts())
 	}
 }
 

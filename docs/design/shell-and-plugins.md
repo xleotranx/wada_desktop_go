@@ -21,6 +21,10 @@ and [dependency maintenance](kit-dependency.md). Wada's `main.go` runs it as:
 The tabs plugin's strip fills the title strip, so the page title shows only in the
 window title.
 
+`main.go` lists the desktop's plugin factories. The app tests and benchmarks use
+that list with in-memory backend services. The desktop smoke test cycles each
+optional plugin through disable and enable and draws the chat after each change.
+
 ## Chat page
 
 `internal/plugins/chat` (locked) requires `agent.ServiceKey` and `shell.HostKey`,

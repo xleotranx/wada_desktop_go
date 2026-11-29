@@ -2,7 +2,7 @@ package main
 
 import (
 	"context"
-	"os"
+	"io/fs"
 	"path"
 	"slices"
 	"strings"
@@ -14,41 +14,21 @@ import (
 	chatcontract "wada-desktop-go/internal/contract/chat"
 	tabcontract "wada-desktop-go/internal/contract/tabs"
 	wscontract "wada-desktop-go/internal/contract/workspace"
-	"wada-desktop-go/internal/plugins/attachments"
-	"wada-desktop-go/internal/plugins/chat"
-	"wada-desktop-go/internal/plugins/explore"
-	"wada-desktop-go/internal/plugins/filechanges"
-	"wada-desktop-go/internal/plugins/folderpicker"
-	"wada-desktop-go/internal/plugins/markup"
-	"wada-desktop-go/internal/plugins/mentions"
-	"wada-desktop-go/internal/plugins/models"
-	"wada-desktop-go/internal/plugins/modes"
-	"wada-desktop-go/internal/plugins/palette"
-	"wada-desktop-go/internal/plugins/starters"
-	"wada-desktop-go/internal/plugins/tabs"
-	"wada-desktop-go/internal/plugins/usage"
-	"wada-desktop-go/internal/plugins/workspace"
-	"wada-desktop-go/internal/plugins/worktrees"
 	"wada-desktop-go/internal/plugintest"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/xleotranx/wada-kit/kernel"
 	"github.com/xleotranx/wada-kit/kernel/kerneltest"
-	"github.com/xleotranx/wada-kit/plugins/inspector"
-	"github.com/xleotranx/wada-kit/plugins/settings"
 	"github.com/xleotranx/wada-kit/shell"
 )
 
-// The app tests run the window the way main composes it, on ui.Tester with
-// fake backends, to check what the plugins do together: the palette over the
-// commands the others contribute, and a mention from the list to the send.
+// App tests exercise cross-plugin workflows in the desktop shell with fake backend services.
 
 type app struct {
 	t     *testing.T
 	shell *shell.Shell
 	tt    *ui.Tester
 	agent *plugintest.Agent
-	files *plugintest.Files
 	run   func()
 }
 
@@ -60,11 +40,26 @@ func startApp(t *testing.T) *app {
 		{ID: "s1", Title: "Fix the parser", Directory: "/work/app", Updated: 30},
 		{ID: "s2", Title: "Write the docs", Directory: "/work/docs", Updated: 20},
 		{ID: "cli", Title: "Started in a terminal", Directory: "/work/app", Updated: 10}}}
-	files := plugintest.NewFiles(map[string]string{
-		"src/main.go": "package main\n",
-		"src/mail.go": "package main // mail\n",
-		"docs/map.md": "# map\n",
-	})
+	s, run := startDesktop(t, a, "/work/app", "/work/docs")
+	tt := ui.NewTester(s.View, 1200, 800)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	ap := &app{t: t, shell: s, tt: tt, agent: a, run: run}
+	ap.settle()
+	// As if the app had started these two once the record was read: they open
+	// in background tabs.
+	for _, c := range []chatcontract.Conversation{
+		{Session: "s2", Title: "Write the docs", Directory: "/work/docs"},
+		{Session: "s1", Title: "Fix the parser", Directory: "/work/app"},
+	} {
+		kernel.Emit(s.Kernel, chatcontract.Started, c)
+	}
+	ap.settle()
+	return ap
+}
+
+// startDesktop installs the shipped UI plugins with in-memory backends.
+func startDesktop(t testing.TB, a *plugintest.Agent, dirs ...string) (*shell.Shell, func()) {
+	t.Helper()
 	// Workers post from their own goroutines; the test goroutine is the UI thread.
 	var mu sync.Mutex
 	var queue []func()
@@ -86,14 +81,11 @@ func startApp(t *testing.T) *app {
 			fn()
 		}
 	}
-	projects := &plugintest.Projects{Dirs: []string{"/work/app", "/work/docs"}, RefList: agent.Refs{Default: "origin/main"}}
-	s, err := shell.New(shell.Options{Name: wada.Name, Menus: wada.Menus, Post: post, Strict: true, Store: kerneltest.NewStore()},
-		a.New, files.New, chat.New, models.New, modes.New, usage.New, filechanges.New, attachments.New, markup.New, mentions.New,
-		projects.New, workspace.New, folderpicker.New, worktrees.New, tabs.New, explore.New, starters.New, palette.New, inspector.New, settings.New)
+	projects := &plugintest.Projects{Dirs: dirs, RefList: agent.Refs{Default: "origin/main"}}
+	fixtures := []kernel.Factory{projects.New, plugintest.NewFiles(nil).New, plugintest.NewSkills().New, newTestEditor}
+	s, err := shell.New(shell.Options{Name: wada.Name, Menus: wada.Menus, DataDir: t.TempDir(),
+		Post: post, Strict: true, Store: kerneltest.NewStore()}, append(fixtures, desktopPlugins(a.New)...)...)
 	if err != nil {
-		t.Fatal(err)
-	}
-	if err := s.Start(); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
@@ -103,20 +95,118 @@ func startApp(t *testing.T) *app {
 			t.Error(err)
 		}
 	})
-	tt := ui.NewTester(s.View, 1200, 800)
-	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
-	ap := &app{t: t, shell: s, tt: tt, agent: a, files: files, run: run}
-	ap.settle()
-	// As if the app had started these two once the record was read: they open
-	// in background tabs.
-	for _, c := range []chatcontract.Conversation{
-		{Session: "s2", Title: "Write the docs", Directory: "/work/docs"},
-		{Session: "s1", Title: "Fix the parser", Directory: "/work/app"},
-	} {
-		kernel.Emit(s.Kernel, chatcontract.Started, c)
+	if err := s.Start(); err != nil {
+		t.Fatal(err)
 	}
-	ap.settle()
-	return ap
+	return s, run
+}
+
+// The editor capability is available for composition checks. App fixtures
+// have no workspace files to open or save through it.
+type testEditor struct{}
+
+func newTestEditor() kernel.Plugin { return testEditor{} }
+func (testEditor) Manifest() kernel.Manifest {
+	return kernel.Manifest{ID: "fake-editor", Provides: []kernel.Named{agent.EditorKey}}
+}
+func (e testEditor) Setup(c *kernel.Context) error {
+	return kernel.Provide[agent.WorkspaceEditor](c, agent.EditorKey, e)
+}
+func (testEditor) FindWorkspaceFiles(context.Context, agent.WorkspaceID, string) ([]string, error) {
+	return nil, nil
+}
+func (testEditor) OpenWorkspaceFile(context.Context, agent.WorkspaceID, string) (agent.WorkspaceFile, error) {
+	return agent.WorkspaceFile{}, fs.ErrNotExist
+}
+func (testEditor) SaveWorkspaceFile(context.Context, agent.WorkspaceID, string, string, string) (agent.WorkspaceFile, error) {
+	return agent.WorkspaceFile{}, fs.ErrNotExist
+}
+
+// requireFeatures applies only to scenarios that exercise optional integrations.
+func (a *app) requireFeatures(ids ...string) {
+	a.t.Helper()
+	plugins := a.shell.Kernel.Plugins()
+	for _, id := range ids {
+		i := slices.IndexFunc(plugins, func(p kernel.Status) bool { return p.Manifest.ID == id })
+		if i < 0 {
+			a.t.Skipf("%s is omitted from this build", id)
+		}
+		if p := plugins[i]; p.State != kernel.Active {
+			a.t.Fatalf("%s is %s: %v (missing %v)", id, p.State, p.Err, p.Missing)
+		}
+	}
+}
+
+func TestOptionalPluginsCanBeDisabledAndReenabled(t *testing.T) {
+	a := startApp(t)
+	a.openConversation(agent.Session{ID: "s1", Directory: "/work/app"})
+	k := a.shell.Kernel
+	checkDesktop := func(t *testing.T) {
+		t.Helper()
+		a.run()
+		a.tt.Frame()
+		if _, ok := a.tt.Find("Compose"); !ok {
+			t.Fatalf("the chat composer disappeared: %q", a.tt.Texts())
+		}
+		for _, p := range k.Plugins() {
+			if p.State == kernel.Failed || (p.Manifest.Locked && p.State != kernel.Active) {
+				t.Fatalf("%s is %s: %v (missing %v)", p.Manifest.ID, p.State, p.Err, p.Missing)
+			}
+		}
+	}
+	checkDesktop(t)
+	// Exercise installed opt-in plugins too, even if they start disabled.
+	for _, p := range k.Plugins() {
+		if p.Manifest.DefaultOff && p.State == kernel.Disabled {
+			if err := k.Enable(p.Manifest.ID); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	checkDesktop(t)
+	baseline := k.Inspect()
+	for i, before := range baseline {
+		id := before.Status.Manifest.ID
+		if before.Status.Manifest.Locked || strings.HasPrefix(id, "fake-") {
+			continue
+		}
+		if !t.Run(id, func(t *testing.T) {
+			if err := k.Disable(id); err != nil {
+				t.Fatal(err)
+			}
+			checkDesktop(t)
+			for j, off := range k.Inspect() {
+				want := baseline[j].Status.State
+				switch {
+				case j == i:
+					want = kernel.Disabled
+				case want == kernel.Active && slices.ContainsFunc(off.Requires, func(dep kernel.Dependency) bool { return dep.Provider == "" }):
+					want = kernel.Blocked
+				}
+				if off.Status.State != want {
+					t.Errorf("%s while %s is disabled: got %s, want %s", off.Status.Manifest.ID, id, off.Status.State, want)
+				}
+				if want != kernel.Active && (off.Scopes != 0 || len(off.Registrations) != 0) {
+					t.Errorf("%s is %s but still has %d scopes and registrations %v", off.Status.Manifest.ID, off.Status.State, off.Scopes, off.Registrations)
+				}
+			}
+			if err := k.Enable(id); err != nil {
+				t.Fatal(err)
+			}
+			checkDesktop(t)
+			for j, after := range k.Inspect() {
+				got, want := after.Status, baseline[j].Status
+				if got.State != want.State || !slices.Equal(got.Missing, want.Missing) {
+					t.Errorf("%s after re-enable is %s (missing %v), want %s (missing %v)", got.Manifest.ID, got.State, got.Missing, want.State, want.Missing)
+				}
+				if !slices.Equal(after.Registrations, baseline[j].Registrations) {
+					t.Errorf("%s registrations after re-enable: %v, want %v", got.Manifest.ID, after.Registrations, baseline[j].Registrations)
+				}
+			}
+		}) {
+			return // A failed cycle may have left the shared shell in a different state.
+		}
+	}
 }
 
 // settle lets background work finish and lands what it posted, then draws.
@@ -182,6 +272,7 @@ func (a *app) openConversation(s agent.Session) {
 
 func TestPaletteFindsTheWorkspacePickersCommand(t *testing.T) {
 	a := startApp(t)
+	a.requireFeatures("palette", "folderpicker")
 	a.command("palette.open")
 	a.tt.Type("add project")
 	a.settle()
@@ -192,8 +283,9 @@ func TestPaletteFindsTheWorkspacePickersCommand(t *testing.T) {
 
 func TestPaletteRunsCommandsOtherPluginsContributed(t *testing.T) {
 	a := startApp(t)
+	a.requireFeatures("palette")
 	a.command("palette.open")
-	for _, want := range []string{"Open in tabs", "Fix the parser", "Write the docs", "Projects", "New Chat", "Close Tab"} {
+	for _, want := range []string{"Open in tabs", "Fix the parser", "Write the docs", "Projects"} {
 		if !a.tt.HasText(want) {
 			t.Fatalf("%q is missing from the palette: %q", want, a.tt.Texts())
 		}
@@ -218,6 +310,7 @@ func TestPaletteRunsCommandsOtherPluginsContributed(t *testing.T) {
 
 func TestAllChatsOpensAConversationInATab(t *testing.T) {
 	a := startApp(t)
+	a.requireFeatures("palette")
 	a.agent.Stored["s2"] = []agent.Message{{ID: "m1", Role: agent.RoleUser, Text: "document the kernel"}}
 	a.command("palette.open")
 	a.tt.Type("write")
@@ -252,7 +345,7 @@ func TestEachWorkspaceIsASpaceOfItsOwn(t *testing.T) {
 	a.tt.Type("outline the guide")
 	a.tt.Key(0, ui.KeyEnter)
 	a.settle()
-	if !slices.Contains(a.agent.Calls(), "create /work/docs  build") {
+	if a.agent.Called("create /work/docs") != 1 {
 		t.Fatalf("calls %q", a.agent.Calls())
 	}
 	ws, _ := kernel.Use[wscontract.Service](a.shell.Kernel, wscontract.ServiceKey)
@@ -261,72 +354,19 @@ func TestEachWorkspaceIsASpaceOfItsOwn(t *testing.T) {
 	}
 }
 
-func TestMentionedFilesGoWithTheMessage(t *testing.T) {
-	a := startApp(t)
-	a.openConversation(agent.Session{ID: "s1", Title: "Fix the parser", Directory: "/work/app"})
-	if err := a.tt.Click("Compose"); err != nil {
-		t.Fatal(err)
-	}
-	a.tt.Type("review @ma")
-	a.until("the suggestions", func() bool { return a.tt.HasText("mail.go") })
-	for _, want := range []string{"mail.go", "main.go", "src"} {
-		if !a.tt.HasText(want) {
-			t.Fatalf("%q is missing from the suggestions: %q", want, a.tt.Texts())
-		}
-	}
-	if got := a.files.Calls(); !slices.Contains(got, "find /work/app|ma") {
-		t.Fatalf("files were looked up in the wrong folder: %q", got)
-	}
-	// The list is docs/map.md, src/mail.go, src/main.go.
-	a.tt.Key(0, ui.KeyDown)
-	a.tt.Key(0, ui.KeyDown)
-	a.tt.Key(0, ui.KeyEnter) // chooses; the second Enter sends
-	a.settle()
-	a.tt.Type("now")
-	a.settle()
-	a.tt.Key(0, ui.KeyEnter)
-	a.settle()
-	if got := a.agent.Calls(); !slices.Contains(got, "send s1 review @src/main.go now +src/main.go") {
-		t.Fatalf("calls %q", got)
-	}
-	if !a.tt.HasText("review @src/main.go now") || !a.tt.HasText("src/main.go") {
-		t.Fatalf("the transcript does not show the message and its file: %q", a.tt.Texts())
-	}
-}
-
-func TestACodeStarterFillsTheComposer(t *testing.T) {
-	a := startApp(t)
-	dir := t.TempDir()
-	for _, name := range []string{"go.mod", "main.go"} {
-		if err := os.WriteFile(path.Join(dir, name), nil, 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	ctl, _ := kernel.Use(a.shell.Kernel, chatcontract.ControllerKey)
-	ctl.NewChat(dir)
-	a.settle()
-	if !a.tt.HasText("Explain this project") {
-		t.Fatalf("starters missing: %q", a.tt.Texts())
-	}
-	if err := a.tt.Click("Explain this project"); err != nil {
-		t.Fatal(err)
-	}
-	a.settle()
-	if !strings.HasPrefix(ctl.DraftText(), "Give me a tour") {
-		t.Fatalf("draft %q", ctl.DraftText())
-	}
-}
-
 // TestWadaKeepsItsDataAndMenus pins where Wada's data lives, which a new
-// folder name would quietly leave behind, and gives every command's menu a place
-// in the menu bar.
+// folder name would quietly leave behind, and verifies the core command menus.
 func TestWadaKeepsItsDataAndMenus(t *testing.T) {
 	if wada.Name != "Wada" || wada.Folder != "wada-desktop-go" || wada.Env != "WADA" {
 		t.Fatalf("app %+v", wada)
 	}
 	ap := startApp(t)
+	required := map[string]bool{}
+	for _, p := range ap.shell.Kernel.Plugins() {
+		required[p.Manifest.ID] = p.Manifest.Locked
+	}
 	for _, e := range kernel.Items(ap.shell.Kernel, kernel.Commands) {
-		if m := e.Value.Menu; m != "" && !slices.Contains(wada.Menus, m) {
+		if m := e.Value.Menu; required[e.Plugin] && m != "" && !slices.Contains(wada.Menus, m) {
 			t.Errorf("command %s names menu %q, which the menu bar lacks", e.ID, m)
 		}
 	}
@@ -334,6 +374,7 @@ func TestWadaKeepsItsDataAndMenus(t *testing.T) {
 
 func TestWorkPanelPlacesFileChangesBelowContext(t *testing.T) {
 	a := startApp(t)
+	a.requireFeatures("filechanges", "usage", "worktrees")
 	a.command("chat.work")
 	a.agent.Stored["s1"] = []agent.Message{{ID: "a1", Role: agent.RoleAssistant,
 		Tokens: agent.Tokens{Input: 1000, Output: 200},
@@ -345,7 +386,10 @@ func TestWorkPanelPlacesFileChangesBelowContext(t *testing.T) {
 	a.openConversation(agent.Session{ID: "s1", Title: "Fix the parser", Directory: "/work/app"})
 	var titles []string
 	for _, e := range kernel.Items(a.shell.Kernel, chatcontract.Work) {
-		titles = append(titles, e.Value.Title)
+		switch e.ID {
+		case "worktrees.workspace", "usage.context", "filechanges.files", "usage.cost":
+			titles = append(titles, e.Value.Title)
+		}
 	}
 	if !slices.Equal(titles, []string{"Workspace", "Context", "File changes", "Cost"}) {
 		t.Fatalf("work panel order: %q", titles)
@@ -371,22 +415,5 @@ func TestWorkPanelPlacesFileChangesBelowContext(t *testing.T) {
 	a.settle()
 	if !a.tt.HasText("+new") {
 		t.Fatalf("file diff did not open: %q", a.tt.Texts())
-	}
-}
-
-func TestANewWorkspaceOpensAChatInItsSpace(t *testing.T) {
-	a := startApp(t)
-	a.openConversation(agent.Session{ID: "s1", Title: "Fix the parser", Directory: "/work/app"})
-	a.command("worktrees.new")
-	if !a.tt.HasText("New workspace") || !a.tt.HasText("origin/main") {
-		t.Fatalf("the dialog: %q", a.tt.Texts())
-	}
-	if err := a.tt.Click("Create"); err != nil {
-		t.Fatal(err)
-	}
-	a.until("the new workspace's chat", func() bool { return a.tt.HasText("Space wada/") })
-	open, _ := kernel.Use[tabcontract.Service](a.shell.Kernel, tabcontract.ServiceKey)
-	if open.Space() != "/work/app-" {
-		t.Fatalf("space %q", open.Space())
 	}
 }

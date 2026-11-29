@@ -10,6 +10,7 @@ import (
 	"wada-desktop-go/internal/contract/browser"
 	"wada-desktop-go/internal/contract/tabs"
 	"wada-desktop-go/internal/contract/terminal"
+	tabsplugin "wada-desktop-go/internal/plugins/tabs"
 	"wada-desktop-go/internal/plugintest"
 
 	"github.com/egoist/mygo/ui"
@@ -26,7 +27,7 @@ type fixture struct {
 	host *kittest.Host
 }
 
-func start(t *testing.T) *fixture {
+func start(t *testing.T, extra ...kernel.Factory) *fixture {
 	t.Helper()
 	f := &fixture{chat: &plugintest.Chat{}, host: &kittest.Host{},
 		ws: &plugintest.Workspace{Dirs: []string{"/w/app"}, Inbox: "/data/inbox", RefList: agent.Refs{
@@ -36,9 +37,35 @@ func start(t *testing.T) *fixture {
 			PRs:       []agent.PullRequest{{Number: 7, Title: "Fix the parser", Branch: "fix"}},
 			Worktrees: []agent.Worktree{{Path: "/w/app", Branch: "main", IsMain: true}, {Path: "/w/old", Branch: "old"}},
 		}}}
-	f.h = kerneltest.New(t, f.chat.New, f.ws.New, f.host.New, kerneltest.Keep(&f.p, func() *Plugin { return &Plugin{} }))
+	f.h = kerneltest.New(t, append([]kernel.Factory{f.chat.New, f.ws.New, f.host.New,
+		kerneltest.Keep(&f.p, func() *Plugin { return &Plugin{} })}, extra...)...)
 	f.h.Flush()
 	return f
+}
+
+func TestANewWorkspaceOpensAChatInItsSpace(t *testing.T) {
+	f := start(t, plugintest.NewAgent().New, tabsplugin.New)
+	f.chat.Open(agent.Session{ID: "s1", Directory: "/w/app"})
+	for _, e := range kernel.Items(f.h, kernel.Commands) {
+		if e.ID == NewID {
+			kernel.Invoke(f.h, e, func(c kernel.Command) { c.Run() })
+		}
+	}
+	f.h.Flush()
+	tt := ui.NewTester(f.p.dialogs, 600, 600)
+	tt.Frame()
+	if err := tt.Click("Create"); err != nil {
+		t.Fatalf("%v in %q", err, tt.Texts())
+	}
+	f.h.Flush()
+	strip, ok := kernel.Use(f.h, tabs.ServiceKey)
+	if !ok {
+		t.Fatal("tabs service is unavailable")
+	}
+	tab, active := strip.Active()
+	if !active || tab.Kind != tabs.Draft || tab.Folder != "/w/app-" || strip.Space() != tab.Folder {
+		t.Fatalf("tab %+v in space %q", tab, strip.Space())
+	}
 }
 
 func TestNewWorkspaceBranchesOffTheDefault(t *testing.T) {

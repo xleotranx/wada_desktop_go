@@ -62,8 +62,12 @@ func main() {
 		}
 	}
 
-	shell.Run(wada, append([]kernel.Factory{
-		daemon.New,
+	shell.Run(wada, append(desktopPlugins(daemon.New), measured...)...)
+}
+
+func desktopPlugins(backend kernel.Factory) []kernel.Factory {
+	return []kernel.Factory{
+		backend,
 		chat.New,
 		models.New,
 		modes.New, // the mode for outgoing messages
@@ -89,5 +93,5 @@ func main() {
 		notifications.New,
 		inspector.New,
 		settings.New,
-	}, measured...)...)
+	}
 }

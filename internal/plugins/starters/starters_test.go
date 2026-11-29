@@ -6,11 +6,15 @@ import (
 	"strings"
 	"testing"
 
+	"wada-desktop-go/internal/contract/chat"
+	chatplugin "wada-desktop-go/internal/plugins/chat"
 	"wada-desktop-go/internal/plugintest"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/xleotranx/wada-kit/contract/shell"
 	"github.com/xleotranx/wada-kit/kernel"
 	"github.com/xleotranx/wada-kit/kernel/kerneltest"
+	"github.com/xleotranx/wada-kit/kittest"
 )
 
 func start(t *testing.T, extra ...kernel.Factory) (*kerneltest.Harness, *Plugin, *plugintest.Chat) {
@@ -56,6 +60,28 @@ func TestAProjectOffersCodeStarters(t *testing.T) {
 	}
 	if !strings.HasPrefix(ctl.Draft, "Give me a tour") {
 		t.Fatalf("draft %q", ctl.Draft)
+	}
+}
+
+func TestACodeStarterFillsTheComposer(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "go.mod", "main.go")
+	h := kerneltest.New(t, plugintest.NewAgent().New, (&kittest.Host{}).New, chatplugin.New, New)
+	ctl, ok := kernel.Use(h, chat.ControllerKey)
+	if !ok {
+		t.Fatal("chat controller is unavailable")
+	}
+	ctl.NewChat(dir)
+	h.Flush()
+	page := kernel.Items(h, shell.Pages)[0]
+	tt := ui.NewTester(page.Value.Render, 900, 700)
+	tt.Frame()
+	if err := tt.Click("Explain this project"); err != nil {
+		t.Fatalf("%v in %q", err, tt.Texts())
+	}
+	h.Flush()
+	if !strings.HasPrefix(ctl.DraftText(), "Give me a tour") {
+		t.Fatalf("draft %q", ctl.DraftText())
 	}
 }
 

@@ -6,9 +6,8 @@ from UI-only benchmarks and distinguish Go heap, RSS and physical footprint.
 
 ## Benchmarks
 
-`bench_test.go` draws a representative set of UI plugins on `ui.Tester`,
-substituting fake backend, workspace, file and skill services (`modes`,
-`folderpicker`, `starters`, `workers` and `terminal` are excluded). The window is
+`bench_test.go` draws the desktop's UI plugin list on `ui.Tester` with fake
+agent, project, file, editor and skill services. The window is
 1400 × 900 with thirteen tabs in three folders. `wadad`/PiG and native GPU
 presentation are excluded. Plugin failures panic so a failed feature cannot
 silently reduce the workload.

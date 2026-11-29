@@ -54,6 +54,7 @@ func (a *app) selectText(text string) {
 
 func TestASideChatFromSelectedTextReturnsAnAnswerToTheOriginalDraft(t *testing.T) {
 	a := startApp(t)
+	a.requireFeatures("explore")
 	a.agent.Stored["s1"] = []agent.Message{
 		{ID: "u1", Role: agent.RoleUser, Text: "Could the parser be simpler?"},
 		{ID: "a1", Role: agent.RoleAssistant, Parts: []agent.Part{{Kind: agent.PartText, Text: "We can use a state machine."}}},

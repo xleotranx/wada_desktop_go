@@ -20,6 +20,7 @@ import (
 
 func TestScreenshotMarkupTravelsWithTheMessageAndLeavesTheSourceFileUntouched(t *testing.T) {
 	a := startApp(t)
+	a.requireFeatures("attachments", "markup")
 	a.tt.SetSize(900, 600)
 	a.openConversation(agent.Session{ID: "s1", Title: "Fix the parser", Directory: "/work/app"})
 	img := image.NewNRGBA(image.Rect(0, 0, 200, 100))

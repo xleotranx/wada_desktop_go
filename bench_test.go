@@ -1,38 +1,20 @@
 package main
 
 import (
-	"context"
 	"fmt"
 	"path"
 	"runtime"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
 	"wada-desktop-go/internal/contract/agent"
 	chatcontract "wada-desktop-go/internal/contract/chat"
 	tabcontract "wada-desktop-go/internal/contract/tabs"
-	wscontract "wada-desktop-go/internal/contract/workspace"
-	"wada-desktop-go/internal/plugins/attachments"
-	"wada-desktop-go/internal/plugins/chat"
-	"wada-desktop-go/internal/plugins/explore"
-	"wada-desktop-go/internal/plugins/filechanges"
-	"wada-desktop-go/internal/plugins/markup"
-	"wada-desktop-go/internal/plugins/mentions"
-	"wada-desktop-go/internal/plugins/models"
-	"wada-desktop-go/internal/plugins/notifications"
-	"wada-desktop-go/internal/plugins/palette"
-	"wada-desktop-go/internal/plugins/skills"
-	"wada-desktop-go/internal/plugins/tabs"
-	"wada-desktop-go/internal/plugins/usage"
 	"wada-desktop-go/internal/plugintest"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/xleotranx/wada-kit/kernel"
-	"github.com/xleotranx/wada-kit/kernel/kerneltest"
-	"github.com/xleotranx/wada-kit/plugins/inspector"
-	"github.com/xleotranx/wada-kit/plugins/settings"
 	"github.com/xleotranx/wada-kit/shell"
 )
 
@@ -86,7 +68,6 @@ func benchMessages(n int) []agent.Message {
 func benchApp(b *testing.B, messages []agent.Message) (*shell.Shell, *ui.Tester, func()) {
 	b.Helper()
 	f := plugintest.NewAgent()
-	f.State = agent.Status{State: agent.Ready, Attempt: 1}
 	f.Stored[benchSession] = messages
 	for i := range 12 { // the open tabs' conversations
 		f.Stored[agent.SessionID(fmt.Sprintf("t%d", i))] = messages
@@ -96,60 +77,23 @@ func benchApp(b *testing.B, messages []agent.Message) (*shell.Shell, *ui.Tester,
 		page.Sessions[i] = agent.Session{ID: agent.SessionID(fmt.Sprintf("s%d", i)),
 			Title: fmt.Sprintf("Conversation %d about the registry", i), Updated: 1760000000000 + int64(i)}
 	}
-	f.Pages["|"] = page
 	f.Catalog = []agent.Model{{Ref: agent.ModelRef{Provider: "p", ID: "bench-1"}, Name: "Bench 1"},
 		{Ref: agent.ModelRef{Provider: "p", ID: "bench-2"}, Name: "Bench 2"}}
 
 	// The record holds twelve conversations in three folders, all open as
 	// tabs, and the benchmark's own.
-	ws := &plugintest.Workspace{}
-	for i, folder := range []string{"/work/app", "/work/web", "/work/docs"} {
-		ws.Dirs = append(ws.Dirs, folder)
+	dirs := []string{"/work/app", "/work/web", "/work/docs"}
+	var conversations []agent.Session
+	for i, folder := range dirs {
 		for j := range 4 {
-			ws.Convs = append(ws.Convs, wscontract.Conversation{ID: agent.SessionID(fmt.Sprintf("t%d", i*4+j)),
+			conversations = append(conversations, agent.Session{ID: agent.SessionID(fmt.Sprintf("t%d", i*4+j)),
 				Title: fmt.Sprintf("Tab %d of %s", j+1, path.Base(folder)), Directory: folder})
 		}
 	}
-	ws.Convs = append(ws.Convs, wscontract.Conversation{ID: benchSession, Title: "Benchmark", Directory: "/work/app"})
-
-	// Workers post from their own goroutines; run drains on this one.
-	var mu sync.Mutex
-	var queue []func()
-	run := func() {
-		for {
-			mu.Lock()
-			if len(queue) == 0 {
-				mu.Unlock()
-				return
-			}
-			fn := queue[0]
-			queue = queue[1:]
-			mu.Unlock()
-			fn()
-		}
-	}
-	post := func(fn func()) {
-		mu.Lock()
-		queue = append(queue, fn)
-		mu.Unlock()
-	}
-	s, err := shell.New(shell.Options{Post: post, Strict: true,
-		Store: kerneltest.NewStore()}, f.New, ws.New, plugintest.NewFiles(nil).New, plugintest.NewSkills().New,
-		chat.New, models.New, usage.New, filechanges.New, attachments.New, markup.New, mentions.New, skills.New,
-		tabs.New, explore.New, palette.New, notifications.New, inspector.New, settings.New)
-	if err != nil {
-		b.Fatal(err)
-	}
-	if err := s.Start(); err != nil {
-		b.Fatal(err)
-	}
-	b.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-		defer cancel()
-		if err := s.Close(ctx); err != nil {
-			b.Error(err)
-		}
-	})
+	page.Sessions = append(page.Sessions, conversations...)
+	page.Sessions = append(page.Sessions, agent.Session{ID: benchSession, Title: "Benchmark", Directory: "/work/app"})
+	f.Pages["|"] = page
+	s, run := startDesktop(b, f, dirs...)
 
 	// Background workers run on real goroutines: run posts until quiet.
 	flush := func(rounds int) {
@@ -160,7 +104,7 @@ func benchApp(b *testing.B, messages []agent.Message) (*shell.Shell, *ui.Tester,
 	}
 	flush(50) // startup: the session list loads
 	for _, plugin := range s.Kernel.Plugins() {
-		if plugin.State != kernel.Active {
+		if plugin.State == kernel.Failed || (plugin.Manifest.Locked && plugin.State != kernel.Active) {
 			b.Fatalf("benchmark plugin %s is %s: %v", plugin.Manifest.ID, plugin.State, plugin.Err)
 		}
 	}
@@ -172,8 +116,8 @@ func benchApp(b *testing.B, messages []agent.Message) (*shell.Shell, *ui.Tester,
 	if !ok {
 		b.Fatal("the chat controller did not install")
 	}
-	for _, conv := range ws.Convs[:12] {
-		controller.Open(conv.Session())
+	for _, conv := range conversations {
+		controller.Open(conv)
 		flush(2)
 	}
 	if len(messages) > 0 {

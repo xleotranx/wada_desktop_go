@@ -50,6 +50,7 @@ func (*Plugin) Manifest() kernel.Manifest {
 		ID:          "daemon",
 		Title:       "Daemon",
 		Description: "Connects Wada to its headless wadad coding-agent daemon.",
+		Locked:      true,
 		// Runtime recovery is explicit; a failure must not replay initialization.
 		Restart:  &kernel.Restart{},
 		Requires: []kernel.Named{shell.HostKey},

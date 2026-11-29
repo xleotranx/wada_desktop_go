@@ -17,9 +17,12 @@ import (
 
 	"github.com/MichaelKinsy/PiG/ai"
 	"github.com/egoist/mygo/ui"
+	"github.com/xleotranx/wada-kit/contract/settings"
+	"github.com/xleotranx/wada-kit/contract/shell"
 	"github.com/xleotranx/wada-kit/kernel"
 	"github.com/xleotranx/wada-kit/kernel/kerneltest"
 	"github.com/xleotranx/wada-kit/kittest"
+	settingsplugin "github.com/xleotranx/wada-kit/plugins/settings"
 	"wada-desktop-go/internal/client"
 	"wada-desktop-go/internal/contract/agent"
 	"wada-desktop-go/internal/contract/terminal"
@@ -166,9 +169,9 @@ func TestBackendContract(t *testing.T) {
 	h, p, _, _, backend := startDaemonHarness(t)
 	s := createChat(t, h, p, t.TempDir())
 	plugintest.CheckBackend(t, plugintest.BackendCase{
-		Harness:  h,
-		PluginID: "daemon",
-		Session:  s.ID,
+		Harness:   h,
+		Session:   s.ID,
+		Reconnect: p.Reconnect,
 		RejectSend: func() (string, func() int) {
 			return "refuse", func() int { return int(backend.attempts.Load()) }
 		},
@@ -339,6 +342,63 @@ func TestProvidesTerminalService(t *testing.T) {
 	}
 }
 
+func TestDaemonIsRequiredInSettings(t *testing.T) {
+	store := kerneltest.NewStore()
+	if err := store.Save(t.Context(), []kernel.Value{{Namespace: "kernel", Key: "daemon", JSON: []byte("false")}}); err != nil {
+		t.Fatal(err)
+	}
+	host := &kittest.Host{Data: t.TempDir()}
+	var p *Plugin
+	factory := kerneltest.Keep(&p, func() *Plugin {
+		return &Plugin{dial: func(context.Context) (*client.Client, protocol.DaemonStatusResponse, error) {
+			return nil, protocol.DaemonStatusResponse{}, &protocol.RPCError{Code: protocol.ErrCodeUnauthorized, Message: "refused by test daemon"}
+		}}
+	})
+	h := kerneltest.Start(t, kerneltest.Config{Store: store}, host.New, factory, settingsplugin.New)
+	if _, ok := kernel.Use(h, agent.ServiceKey); !ok {
+		t.Fatal("the saved disabled preference suppressed the daemon service")
+	}
+	if err := h.Disable("daemon"); err == nil {
+		t.Fatal("the kernel disabled the required Daemon plugin")
+	}
+	host.PluginList = h.Plugins()
+	pages := kernel.Items(h, shell.Pages)
+	i := slices.IndexFunc(pages, func(e kernel.Entry[shell.Page]) bool { return e.ID == settings.PageID })
+	if i < 0 {
+		t.Fatal("the Settings page is missing")
+	}
+	tt := ui.NewTester(pages[i].Value.Render, 900, 700)
+	tt.Frame()
+	if err := tt.Click("Plugins"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !tt.HasText("Required plugins") || !tt.HasText("Daemon") || !tt.HasText("Required") {
+		t.Fatalf("Daemon is missing from the required plugins: %q", tt.Texts())
+	}
+	for _, label := range []string{"Turn off Daemon", "Turn on Daemon"} {
+		if _, ok := tt.Find(label); ok {
+			t.Fatalf("Settings offers %q for a required plugin", label)
+		}
+	}
+
+	waitFor(t, h, "the refused connection", func() bool { return p.Status().State == agent.Down })
+	if err := tt.Click("Daemon"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !tt.HasText("Restart Daemon") {
+		t.Fatalf("local restart is missing: %q", tt.Texts())
+	}
+	attempt := p.Status().Attempt
+	if err := tt.Click("Reconnect"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, h, "the reconnect attempt", func() bool {
+		return p.Status().State == agent.Down && p.Status().Attempt > attempt
+	})
+}
+
 func TestDaemonSettingsPairingAndMultiHost(t *testing.T) {
 	h, p, _, _, _ := startDaemonHarness(t)
 	hostFake := p.host.(*kittest.Host)
@@ -361,6 +421,17 @@ func TestDaemonSettingsPairingAndMultiHost(t *testing.T) {
 		if !tt.HasText(want) {
 			t.Fatalf("daemonSection missing %q: %q", want, tt.Texts())
 		}
+	}
+	for _, choice := range []struct{ label, host string }{{"Use This Mac", ""}, {"Use remote-box", "remote-box"}} {
+		attempt := p.Status().Attempt
+		if err := tt.Click(choice.label); err != nil {
+			t.Fatal(err)
+		}
+		waitFor(t, h, choice.label, func() bool {
+			st := p.Status()
+			return st.State == agent.Ready && st.Attempt > attempt && st.RemoteHost == choice.host
+		})
+		tt.Frame()
 	}
 }
 

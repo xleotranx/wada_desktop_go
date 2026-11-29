@@ -17,12 +17,12 @@ import (
 // counter. The backend is the harness's provider of agent.ServiceKey.
 type BackendCase struct {
 	Harness    *kerneltest.Harness
-	PluginID   string
 	Session    agent.SessionID
 	RejectSend func() (text string, attempts func() int)
+	Reconnect  func()
 }
 
-// CheckBackend checks mutation failure, withdrawal, reactivation, and connection
+// CheckBackend checks mutation failure, disconnected calls, and connection
 // generations through the same public contract for every backend adapter.
 func CheckBackend(t *testing.T, b BackendCase) {
 	t.Helper()
@@ -50,11 +50,9 @@ func CheckBackend(t *testing.T, b BackendCase) {
 			b.Harness.Flush()
 		}
 	}
-	if err := b.Harness.Disable(b.PluginID); err != nil {
-		t.Fatal(err)
-	}
-	// A consumer that kept the service past its provider's end hears that
-	// nothing is connected.
+	b.Reconnect()
+	// The service reports that nothing is connected until the new connection
+	// is installed on the UI thread.
 	ctx := context.Background()
 	checks := map[string]func() error{
 		"sessions": func() error { _, err := service.Sessions(ctx, agent.SessionQuery{}); return err },
@@ -89,11 +87,8 @@ func CheckBackend(t *testing.T, b BackendCase) {
 	}
 	for name, check := range checks {
 		if err := check(); !errors.Is(err, agent.ErrNotConnected) {
-			t.Errorf("%s after disable: %v", name, err)
+			t.Errorf("%s while reconnecting: %v", name, err)
 		}
-	}
-	if err := b.Harness.Enable(b.PluginID); err != nil {
-		t.Fatal(err)
 	}
 	if got := waitReady(t, b.Harness).Status().Attempt; got <= before {
 		t.Errorf("connection generation did not advance: %d -> %d", before, got)

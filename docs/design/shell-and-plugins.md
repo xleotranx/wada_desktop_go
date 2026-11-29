@@ -914,10 +914,12 @@ end the app when it asks for the microphone.
 
 ## Daemon pairing & multi-host settings
 
-`internal/plugins/daemon` contributes Settings → Daemon: the connection's state,
-with Reconnect and Restart Daemon while it is down; the hosts as radio rows
-(this Mac first) that switch on click; and Share this daemon, with Copy Pairing
-Link (`daemon.pairing.offer`) and the remote password (`daemon.password.set`).
+`internal/plugins/daemon` is locked and appears under Required plugins in
+Settings → Plugins. Settings → Daemon shows the connection state and hosts as
+radio rows (this Mac first) that switch on click. Reconnect is available when the
+connection is down or stopped, and Restart Daemon is available there for the
+local host. A connected daemon offers Copy Pairing Link (`daemon.pairing.offer`)
+and Password… (`daemon.password.set`) under Share this daemon.
 Add a host… and Password… open dialogs, so their fields and failures stay off
 the page.
 Add a host takes a name and an `#offer=` link, direct WebSocket endpoint,

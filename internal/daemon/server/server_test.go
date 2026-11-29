@@ -250,6 +250,26 @@ func TestSetPasswordDisconnectsRemoteClientsAndRotatesToken(t *testing.T) {
 	_ = c.Close()
 }
 
+func TestRemoteClientRegistrationRequiresCurrentCredentials(t *testing.T) {
+	srv := &Server{
+		remoteToken: "initial-token",
+		authLimit:   newAuthLimiter(),
+		clients:     make(map[*clientConn]struct{}),
+	}
+	hello := protocol.HelloPayload{Credential: srv.RemoteToken()}
+	local, ok, wait, generation := srv.authenticate(hello, "test-peer")
+	if local || !ok || wait != 0 {
+		t.Fatalf("initial remote credentials refused: local=%t ok=%t wait=%s", local, ok, wait)
+	}
+
+	if err := srv.setPassword(nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	if srv.registerClient(&clientConn{}, generation) {
+		t.Fatal("registered a remote client with credentials verified before rotation")
+	}
+}
+
 func TestLiveStreamingApprovalAndTimelineCatchup(t *testing.T) {
 	dataDir := t.TempDir()
 	_, _, faux, addr := startTestServer(t, dataDir)

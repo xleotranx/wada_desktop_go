@@ -35,7 +35,7 @@ projects, inspect changes, and avoid granting access to unrelated sensitive file
 
 ## Maintainer checks
 
-Run `make audit` before a release, review dependency changes, and scan the source
-and publishable Git history for secrets. A clean scan is evidence from known
-rules and advisories, not a guarantee that every vulnerability is absent.
+Run `make audit` and `make web-audit` before a release. Review dependency changes
+and scan the source and publishable Git history for secrets. A clean scan reports
+the results of checking against known rules and advisories.
 Never commit provider credentials or code-signing/update keys.

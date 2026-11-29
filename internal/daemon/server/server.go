@@ -11,10 +11,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log"
 	"net"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -178,9 +180,10 @@ type Server struct {
 	keypair     relay.Keypair
 	hostname    string
 
-	authMu       sync.RWMutex
-	passwordHash []byte
-	authLimit    *authLimiter
+	authMu         sync.RWMutex // acquired before clientsMu when both are needed
+	passwordHash   []byte
+	authGeneration uint64
+	authLimit      *authLimiter
 
 	ctx       context.Context
 	cancel    context.CancelFunc
@@ -496,7 +499,7 @@ func (s *Server) ServeTransport(tr relay.Transport, peer string) {
 		_ = tr.Close()
 		return
 	}
-	local, ok, wait := s.authenticate(hello, peer)
+	local, ok, wait, generation := s.authenticate(hello, peer)
 	if wait > 0 {
 		conn.writeImmediateError(env.RequestID, protocol.ErrCodeUnauthorized,
 			fmt.Sprintf("too many failed sign-ins; try again in %s", wait.Round(time.Second)))
@@ -536,15 +539,10 @@ func (s *Server) ServeTransport(tr relay.Transport, peer string) {
 		return
 	}
 
-	s.clientsMu.Lock()
-	if s.shutting {
-		s.clientsMu.Unlock()
+	if !s.registerClient(conn, generation) {
 		_ = tr.Close()
 		return
 	}
-	s.clients[conn] = struct{}{}
-	s.wg.Add(2) // writeLoop + readLoop
-	s.clientsMu.Unlock()
 
 	go func() {
 		defer s.wg.Done()
@@ -552,6 +550,21 @@ func (s *Server) ServeTransport(tr relay.Transport, peer string) {
 	}()
 	defer s.wg.Done()
 	conn.readLoop()
+}
+
+// registerClient admits the connection only while its remote credentials are
+// current. Rotation holds authMu through its snapshot of registered clients.
+func (s *Server) registerClient(conn *clientConn, generation uint64) bool {
+	s.authMu.RLock()
+	defer s.authMu.RUnlock()
+	s.clientsMu.Lock()
+	defer s.clientsMu.Unlock()
+	if s.shutting || (!conn.local && generation != s.authGeneration) {
+		return false
+	}
+	s.clients[conn] = struct{}{}
+	s.wg.Add(2) // writeLoop + readLoop
+	return true
 }
 
 func writeJSONFrame(tr relay.Transport, v any) error {
@@ -564,18 +577,20 @@ func writeJSONFrame(tr relay.Transport, v any) error {
 }
 
 // authenticate reports whether hello may connect, and whether it did so with
-// the local credential. A peer with too many recent failures gets wait > 0
-// and is not checked; the local credential is never throttled.
-func (s *Server) authenticate(hello protocol.HelloPayload, peer string) (local, ok bool, wait time.Duration) {
+// the local credential. A remote check also returns its credential generation.
+// A peer with too many recent failures gets wait > 0 and is not checked; the
+// local credential is never throttled.
+func (s *Server) authenticate(hello protocol.HelloPayload, peer string) (local, ok bool, wait time.Duration, generation uint64) {
 	if hello.Credential != "" && subtle.ConstantTimeCompare([]byte(hello.Credential), []byte(s.credential)) == 1 {
-		return true, true, 0
+		return true, true, 0, 0
 	}
 	if wait := s.authLimit.attempt(peer); wait > 0 {
-		return false, false, wait
+		return false, false, wait, 0
 	}
 	s.authMu.RLock()
 	pwHash := slices.Clone(s.passwordHash)
 	remoteTok := s.remoteToken
+	generation = s.authGeneration
 	s.authMu.RUnlock()
 	if len(pwHash) > 0 {
 		ok = hello.Password != "" && bcrypt.CompareHashAndPassword(pwHash, []byte(hello.Password)) == nil
@@ -585,7 +600,7 @@ func (s *Server) authenticate(hello protocol.HelloPayload, peer string) (local, 
 	if ok {
 		s.authLimit.succeed(peer)
 	}
-	return false, ok, 0
+	return false, ok, 0, generation
 }
 
 func (s *Server) pumpEvents() {
@@ -1727,17 +1742,18 @@ func (s *Server) setPassword(caller *clientConn, password string) error {
 			return err
 		}
 	}
-	tok, err := RotateRemoteToken(s.cfg.DataDir)
-	if err != nil {
-		return err
-	}
-	if err := SavePasswordHash(s.cfg.DataDir, hash); err != nil {
-		return err
-	}
 	s.authMu.Lock()
+	tok, err := RotateRemoteToken(s.cfg.DataDir)
+	if err == nil {
+		err = SavePasswordHash(s.cfg.DataDir, hash)
+	}
+	if err != nil {
+		s.authMu.Unlock()
+		return err
+	}
 	s.passwordHash = hash
 	s.remoteToken = tok
-	s.authMu.Unlock()
+	s.authGeneration++
 
 	s.clientsMu.Lock()
 	var remote []*clientConn
@@ -1747,6 +1763,7 @@ func (s *Server) setPassword(caller *clientConn, password string) error {
 		}
 	}
 	s.clientsMu.Unlock()
+	s.authMu.Unlock()
 	for _, c := range remote {
 		c.closeNow()
 	}
@@ -1754,22 +1771,25 @@ func (s *Server) setPassword(caller *clientConn, password string) error {
 }
 
 func newWebHandler(dir string) http.Handler {
-	fsys := os.DirFS(dir)
-	fileServer := http.FileServer(http.FS(fsys))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			http.NotFound(w, r)
 			return
 		}
-		clean := strings.TrimPrefix(filepath.ToSlash(filepath.Clean("/"+r.URL.Path)), "/")
-		if clean == "" {
-			clean = "index.html"
+		root, err := os.OpenRoot(dir)
+		if err != nil {
+			http.NotFound(w, r)
+			return
 		}
-		if info, err := os.Stat(filepath.Join(dir, filepath.FromSlash(clean))); err == nil && !info.IsDir() {
+		defer root.Close()
+		fsys := root.FS()
+		fileServer := http.FileServerFS(fsys)
+		clean := strings.TrimPrefix(path.Clean("/"+r.URL.Path), "/")
+		if info, err := fs.Stat(fsys, clean); err == nil && info.Mode().IsRegular() {
 			fileServer.ServeHTTP(w, r)
 			return
 		}
-		if _, err := os.Stat(filepath.Join(dir, clean, "index.html")); err == nil {
+		if info, err := fs.Stat(fsys, path.Join(clean, "index.html")); err == nil && info.Mode().IsRegular() {
 			fileServer.ServeHTTP(w, r)
 			return
 		}
@@ -1777,7 +1797,7 @@ func newWebHandler(dir string) http.Handler {
 			http.NotFound(w, r)
 			return
 		}
-		http.ServeFile(w, r, filepath.Join(dir, "index.html"))
+		http.ServeFileFS(w, r, fsys, "index.html")
 	})
 }
 

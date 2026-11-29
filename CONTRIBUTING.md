@@ -3,9 +3,9 @@
 Wada is an experimental native Go desktop app. The supported development platform
 is macOS; Windows compilation is checked, but interactive Windows behavior has
 not been verified. Install the Go version in `go.mod`, Apple's Command Line
-Tools (`xcode-select --install`), and Python 3 before building on macOS, plus Node 22
-and pnpm 10 if changing `web/`. MyGo downloads its
-native dependencies on first use, so the first run needs network access.
+Tools (`xcode-select --install`), and Python 3 before building on macOS. For web
+changes, use Node 22 and the pnpm version pinned in `web/package.json`. MyGo
+downloads its native dependencies on first use, so the first run needs network access.
 
 ## Start locally
 
@@ -42,12 +42,14 @@ GOWORK=off make check
 GOWORK=off go build ./...
 make audit
 make secrets
+make web-audit
 make web-test
 make web-build
 ```
 
 `make check` runs MyGo lifetime vet, pinned lint, license inventory verification,
 race tests and no-cgo tests. `make audit` runs the pinned Go vulnerability scanner.
+`make web-audit` checks the web lockfile, including build and test dependencies.
 When a dependency changes, run `make licenses` and commit the generated inventory
 and notices. License generation covers macOS and Windows on amd64 and arm64.
 

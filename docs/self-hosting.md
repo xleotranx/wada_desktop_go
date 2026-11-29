@@ -58,7 +58,8 @@ HTTPS URL and choose **Pair / Host**, then enter the WebSocket endpoint and
 daemon password. The browser client needs a secure origin for connection IDs
 and PWA installation. For testing on the daemon machine, plain HTTP on
 `localhost` also qualifies. The PWA caches its app shell for offline loading
-and offers **Reload** when an update is available.
+and offers **Reload** when an update is available. The daemon serves assets
+from within the configured `--web-dir`, including when it resolves symlinks.
 
 For project and workspace operations, see the [workspace guide](workspaces.md).
 
@@ -182,7 +183,8 @@ Git validates the prefix when the daemon starts.
   from `#offer=` links and requires bcrypt verification inside the encrypted
   Noise `hello` handshake. Setting or clearing the password also issues a new pairing
   token and disconnects every remote client except the one that made the change,
-  so earlier links and sessions must authenticate again. After five failed
+  so earlier links and sessions must authenticate again. A pending remote sign-in
+  can finish only if its credentials are still current. After five failed
   sign-ins in a row, each further attempt from that address must wait a doubling
   delay (1 s up to 5 min). A relay client's address is the one the relay
   reports for it; clients of a relay that reports none share one. `wada daemon set-password` asks twice and never clears the

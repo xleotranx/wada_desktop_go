@@ -72,3 +72,35 @@ func TestTranslateSendsTheTextTheLiveMessageNeverShowed(t *testing.T) {
 		t.Fatalf("text events = %s (ended %v), want %s", got, ended, want)
 	}
 }
+
+// A tool slot carries no arguments, so the command its rows show comes from
+// the committed call that started the round.
+func TestTranslateToolEventsCarryTheCommand(t *testing.T) {
+	call := []durable.EntryRecord{{Id: 1, Model: []ai.Message{
+		ai.AssistantMessage{Content: []ai.AssistantContentBlock{
+			ai.ToolCall{ID: "c1", Name: "bash", Arguments: ai.JsonObject{"command": "python3 -m unittest"}},
+		}},
+	}}}
+	slot := func(status durableharness.ToolSlotStatus) *durableharness.LiveState {
+		return &durableharness.LiveState{Run: &durableharness.LiveRun{}, Tools: []durableharness.ToolSlot{
+			{CallId: "c1", Name: "bash", Status: status},
+		}}
+	}
+	tr := &translator{session: "s"}
+	evs, _ := tr.translate(slot(durableharness.ToolSlotRunning), call)
+	more, _ := tr.translate(slot(durableharness.ToolSlotDone), call)
+	var got []string
+	for _, ev := range append(evs, more...) {
+		if ev.Tool != nil {
+			got = append(got, fmt.Sprintf("%s %q", ev.Kind, ev.Tool.Command))
+		}
+	}
+	want := fmt.Sprint([]string{
+		fmt.Sprintf("%s %q", protocol.EventToolStarted, "python3 -m unittest"),
+		fmt.Sprintf("%s %q", protocol.EventToolCalled, "python3 -m unittest"),
+		fmt.Sprintf("%s %q", protocol.EventToolFinished, "python3 -m unittest"),
+	})
+	if fmt.Sprint(got) != want {
+		t.Fatalf("tool events = %v, want %s", got, want)
+	}
+}

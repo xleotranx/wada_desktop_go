@@ -89,8 +89,8 @@ func (e *engine) beforeTool(ctx context.Context, call durableharness.ToolHookCal
 				ID:        aid,
 				Kind:      displayKind(call.Name),
 				Action:    call.Name,
-				Resources: []string{string(argsJSON)},
-				Save:      []string{key},
+				Resources: []string{approvalResource(argsJSON)},
+				Save:      []string{call.Name + " " + approvalResource(argsJSON)},
 			}
 			added, err := e.addPendingApproval(ctx, pendingApprovalRecord{
 				TaskID:   api.TaskId(),
@@ -334,4 +334,24 @@ func (r *Runtime) AnswerInteraction(ctx context.Context, req protocol.Interactio
 	default:
 		return errors.New("this question was already answered")
 	}
+}
+
+// approvalResource is what an approval shows of a call's arguments: its
+// command or path, or else the arguments as plain JSON.
+func approvalResource(args json.RawMessage) string {
+	var v map[string]any
+	if json.Unmarshal(args, &v) == nil {
+		for _, k := range []string{"command", "path", "file_path", "url", "query", "pattern"} {
+			if s, ok := v[k].(string); ok && s != "" {
+				return s
+			}
+		}
+	}
+	var b strings.Builder
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	if v == nil || enc.Encode(v) != nil {
+		return string(args)
+	}
+	return strings.TrimSpace(b.String())
 }

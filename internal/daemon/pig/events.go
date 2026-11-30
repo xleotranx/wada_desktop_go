@@ -25,6 +25,7 @@ type translator struct {
 	emittedText map[int]string
 	toolStatus  map[string]durableharness.ToolSlotStatus
 	toolOutput  map[string]string
+	toolCmd     map[string]string
 }
 
 type convObserver struct {
@@ -90,6 +91,9 @@ func (t *translator) translate(live *durableharness.LiveState, entries []durable
 	if t.toolOutput == nil {
 		t.toolOutput = map[string]string{}
 	}
+	if t.toolCmd == nil {
+		t.toolCmd = map[string]string{}
+	}
 
 	emit := func(ev protocol.Event) { ev.Session = t.session; events = append(events, ev) }
 	emitText := func(kind protocol.EventKind, index int, delta, full string) {
@@ -121,6 +125,7 @@ func (t *translator) translate(live *durableharness.LiveState, entries []durable
 		clear(t.emittedText)
 		clear(t.toolStatus)
 		clear(t.toolOutput)
+		clear(t.toolCmd)
 		emit(protocol.Event{Kind: protocol.EventTurnStarted})
 	}
 
@@ -161,13 +166,17 @@ func (t *translator) translate(live *durableharness.LiveState, entries []durable
 	for _, slot := range live.Tools {
 		prevStatus, seen := t.toolStatus[slot.CallId]
 		if !seen {
+			// The slot has no arguments; the committed call that started
+			// the round has them.
+			cmd := callCommand(lastAssistant(entries), slot.CallId)
+			t.toolCmd[slot.CallId] = cmd
 			emit(protocol.Event{
 				Kind: protocol.EventToolStarted,
-				Tool: &protocol.Tool{ID: slot.CallId, Name: slot.Name, Kind: displayKind(slot.Name)},
+				Tool: &protocol.Tool{ID: slot.CallId, Name: slot.Name, Kind: displayKind(slot.Name), Command: cmd},
 			})
 			emit(protocol.Event{
 				Kind: protocol.EventToolCalled,
-				Tool: &protocol.Tool{ID: slot.CallId, Name: slot.Name, Kind: displayKind(slot.Name)},
+				Tool: &protocol.Tool{ID: slot.CallId, Name: slot.Name, Kind: displayKind(slot.Name), Command: cmd},
 			})
 		}
 		if slot.Output != nil {
@@ -202,7 +211,7 @@ func (t *translator) translate(live *durableharness.LiveState, entries []durable
 			}
 			emit(protocol.Event{
 				Kind: protocol.EventToolFinished,
-				Tool: &protocol.Tool{ID: slot.CallId, Name: slot.Name, Kind: displayKind(slot.Name), Status: status, Output: output},
+				Tool: &protocol.Tool{ID: slot.CallId, Name: slot.Name, Kind: displayKind(slot.Name), Command: t.toolCmd[slot.CallId], Status: status, Output: output},
 			})
 		}
 		t.toolStatus[slot.CallId] = slot.Status
@@ -217,6 +226,7 @@ func (t *translator) translate(live *durableharness.LiveState, entries []durable
 		t.genAttempt = 0
 		clear(t.toolStatus)
 		clear(t.toolOutput)
+		clear(t.toolCmd)
 
 		kind := protocol.EventTurnSucceeded
 		errMsg := ""
@@ -249,6 +259,17 @@ func lastAssistant(entries []durable.EntryRecord) []ai.AssistantContentBlock {
 		}
 	}
 	return nil
+}
+
+// callCommand is the command of the call id among an assistant message's
+// content, or "" when it isn't there.
+func callCommand(content []ai.AssistantContentBlock, id string) string {
+	for _, block := range content {
+		if c, ok := block.(ai.ToolCall); ok && c.ID == id {
+			return toolCommand(c.Arguments)
+		}
+	}
+	return ""
 }
 
 func (e *engine) refreshConversationMeta(ctx context.Context, c *conversation) {

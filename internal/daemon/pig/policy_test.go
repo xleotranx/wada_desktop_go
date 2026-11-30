@@ -1,7 +1,9 @@
 package pig
 
 import (
+	"encoding/json"
 	"testing"
+
 	"wada-desktop-go/internal/protocol"
 )
 
@@ -64,6 +66,21 @@ func TestChiefToolsShowTheirName(t *testing.T) {
 	} {
 		if got := displayKind(name); got != want {
 			t.Errorf("displayKind(%q) = %v, want %v", name, got, want)
+		}
+	}
+}
+
+// An approval shows the call's command or path as written, and other
+// arguments as JSON that keeps & < > readable.
+func TestApprovalResourceIsReadable(t *testing.T) {
+	for args, want := range map[string]string{
+		`{"command":"cd /w && git status"}`: "cd /w && git status",
+		`{"path":"main.go","content":"x"}`:  "main.go",
+		`{"name":"a<b","n":2}`:              `{"n":2,"name":"a<b"}`,
+		`[1]`:                               `[1]`,
+	} {
+		if got := approvalResource(json.RawMessage(args)); got != want {
+			t.Errorf("approvalResource(%s) = %q, want %q", args, got, want)
 		}
 	}
 }

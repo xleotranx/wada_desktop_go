@@ -2,6 +2,7 @@ package pig
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -69,7 +70,8 @@ func TestHeadlessRuntimeApprovalAndChanges(t *testing.T) {
 			case protocol.EventApprovalRequested:
 				// A client that missed the event finds the approval still pending.
 				pending, err := rt.PendingApprovals(t.Context())
-				if err != nil || len(pending) != 1 || pending[0].ShownIn != s.ID || pending[0].Approval.ID != ev.Approval.ID || pending[0].Approval.Action != "write" {
+				if err != nil || len(pending) != 1 || pending[0].ShownIn != s.ID || pending[0].Approval.ID != ev.Approval.ID || pending[0].Approval.Action != "write" ||
+					fmt.Sprint(ev.Approval.Resources, ev.Approval.Save) != "[main.go] [write main.go]" {
 					t.Fatalf("pending approvals = %+v, err = %v", pending, err)
 				}
 				if err := rt.Reply(t.Context(), protocol.ReplyRequest{

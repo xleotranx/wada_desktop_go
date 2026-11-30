@@ -3,6 +3,7 @@ package daemon
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"image"
 	"image/png"
@@ -514,5 +515,19 @@ func TestSetPasswordWithAnEmptyFieldClearsNothing(t *testing.T) {
 	h.Flush()
 	if !strings.Contains(p.remote.passwordErr, "Enter a password") || !p.remote.passwordOpen {
 		t.Fatalf("passwordErr = %q, open = %v", p.remote.passwordErr, p.remote.passwordOpen)
+	}
+}
+
+// A refusal says once that the message was not sent, though the daemon's
+// own message says it too.
+func TestRefusedSendSaysItOnce(t *testing.T) {
+	h, p, _, _, _ := startDaemonHarness(t)
+	s := createChat(t, h, p, t.TempDir())
+	err := call(t, h, func(ctx context.Context) (error, error) {
+		_, err := p.Send(ctx, agent.Send{Session: s.ID, Text: "refuse"})
+		return err, nil
+	})
+	if !errors.Is(err, agent.ErrNotSent) || err.Error() != "the message was not sent: scripted refusal" {
+		t.Fatalf("err = %v", err)
 	}
 }

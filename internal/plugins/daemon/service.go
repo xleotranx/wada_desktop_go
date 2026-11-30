@@ -99,6 +99,14 @@ func (p *Plugin) Messages(ctx context.Context, id agent.SessionID) ([]agent.Mess
 	return out, nil
 }
 
+func (p *Plugin) Running(ctx context.Context, id agent.SessionID) (bool, error) {
+	cli, err := p.current()
+	if err != nil {
+		return false, err
+	}
+	return cli.Running(ctx, string(id))
+}
+
 func (p *Plugin) Send(ctx context.Context, req agent.Send) (agent.SendDisposition, error) {
 	cli, err := p.current()
 	if err != nil {
@@ -124,7 +132,7 @@ func (p *Plugin) Send(ctx context.Context, req agent.Send) (agent.SendDispositio
 	if err != nil {
 		var rpcErr *protocol.RPCError
 		if errors.As(err, &rpcErr) && rpcErr.Code == protocol.ErrCodeNotSent {
-			return 0, fmt.Errorf("%w: %s", agent.ErrNotSent, rpcErr.Message)
+			return 0, fmt.Errorf("%w: %s", agent.ErrNotSent, strings.TrimPrefix(rpcErr.Message, agent.ErrNotSent.Error()+": "))
 		}
 		return 0, err
 	}

@@ -1195,3 +1195,40 @@ func TestReconnectRestoresPendingToolApproval(t *testing.T) {
 		t.Fatal("the reconnected conversation lost its pending approval or running state")
 	}
 }
+
+type runningAgent struct {
+	agent.Service
+	running bool
+}
+
+func (a *runningAgent) Running(context.Context, agent.SessionID) (bool, error) { return a.running, nil }
+
+// A conversation opened while a turn started elsewhere is running shows its
+// history and steers that turn instead of sending a new one.
+func TestOpenMidTurnSteers(t *testing.T) {
+	h, p, f, _ := start(t)
+	f.Stored["s1"] = []agent.Message{{ID: "u1", Role: agent.RoleUser, Text: "do the work"}}
+	var delivered []agent.Delivery
+	f.OnSend = func(req agent.Send) { delivered = append(delivered, req.Deliver) }
+	a := &runningAgent{Service: f, running: true}
+	p.agent = a
+	p.Open(agent.Session{ID: "s1"})
+	h.Flush()
+	if !p.running() || p.t.lastUser() < 0 {
+		t.Fatalf("running %v, rows %d: the open turn or its history is missing", p.running(), len(p.t.rows))
+	}
+	p.draft = "also check the headers"
+	p.send()
+	h.Flush()
+	if !slices.Equal(delivered, []agent.Delivery{agent.DeliverSteer}) {
+		t.Fatalf("delivered %v, want a steer", delivered)
+	}
+
+	// Its end settles the conversation as usual.
+	a.running = false
+	kernel.Emit(h, agent.Events, []agent.Event{{Kind: agent.TurnSucceeded, Session: "s1"}})
+	h.Flush()
+	if p.running() {
+		t.Fatal("still running after the turn ended")
+	}
+}

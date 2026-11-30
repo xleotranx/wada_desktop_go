@@ -147,7 +147,10 @@ for conversations whose task is no longer running.
 Reopening reads the durable documents and restores Wada's identity, model,
 thinking level, access mode and attachment metadata. Closing the desktop window
 leaves active `wadad` runs intact. Desktop chat refreshes pending tool approvals
-through `agent.approvals.pending` when it opens or reconnects to a conversation.
+through `agent.approvals.pending` when it opens or reconnects to a conversation,
+and asks `agent.session.running` whether a turn has started and not ended, which
+`wadad` answers from the turn events it has sent; a conversation opened mid-turn
+then steers that turn rather than sending a new message.
 **Restart Daemon** restarts an attached
 desktop-managed daemon and creates a new connection generation; generations increase
 across plugin activations. Old services return `ErrNotConnected`.

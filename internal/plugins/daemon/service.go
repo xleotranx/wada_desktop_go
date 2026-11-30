@@ -124,7 +124,7 @@ func (p *Plugin) Send(ctx context.Context, req agent.Send) (agent.SendDispositio
 	if err != nil {
 		var rpcErr *protocol.RPCError
 		if errors.As(err, &rpcErr) && rpcErr.Code == protocol.ErrCodeNotSent {
-			return 0, fmt.Errorf("%w: %s", agent.ErrNotSent, rpcErr.Message)
+			return 0, fmt.Errorf("%w: %s", agent.ErrNotSent, strings.TrimPrefix(rpcErr.Message, agent.ErrNotSent.Error()+": "))
 		}
 		return 0, err
 	}

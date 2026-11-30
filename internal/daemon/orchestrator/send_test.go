@@ -101,8 +101,26 @@ func TestWorkerSendStatusAndOutcome(t *testing.T) {
 		t.Fatal(err)
 	}
 	sess.events <- protocol.Event{Kind: protocol.EventTurnStarted}
+	// A finished tool keeps its call's command unless the finish names one:
+	// an agent may report what a call runs only after it starts.
+	sess.events <- protocol.Event{Kind: protocol.EventToolCalled, Tool: &protocol.Tool{ID: "t1", Name: "bash", Status: "running"}}
+	sess.events <- protocol.Event{Kind: protocol.EventToolFinished, Tool: &protocol.Tool{ID: "t1", Command: "ls", Status: "completed"}}
+	sess.events <- protocol.Event{Kind: protocol.EventToolCalled, Tool: &protocol.Tool{ID: "t2", Name: "read", Command: "go.mod", Status: "running"}}
+	sess.events <- protocol.Event{Kind: protocol.EventToolFinished, Tool: &protocol.Tool{ID: "t2", Status: "completed"}}
 	sess.events <- protocol.Event{Kind: protocol.EventTurnSucceeded}
 	waitStatus(protocol.WorkerCompleted)
+	msgs, _ := o.Messages(t.Context(), info.ID)
+	var tools []string
+	for _, m := range msgs {
+		for _, part := range m.Parts {
+			if part.Tool != nil {
+				tools = append(tools, part.Tool.Name+" "+part.Tool.Command+" "+part.Tool.Status)
+			}
+		}
+	}
+	if got, want := fmt.Sprint(tools), "[bash ls completed read go.mod completed]"; got != want {
+		t.Fatalf("worker tools = %s, want %s", got, want)
+	}
 
 	// A wait right after the next send must not see the first turn's result.
 	if err := send("second"); err != nil {

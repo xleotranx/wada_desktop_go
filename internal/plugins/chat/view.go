@@ -557,9 +557,12 @@ func (p *Plugin) composerFooter(c *ui.Context, pal native.Palette, accessories [
 				c.Key(e.ID)
 				kernel.Invoke(p.ctx, e, func(o chat.ComposerOption) {
 					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
+						// The title keeps its width; the control, such as the
+						// workspace chip with a long name, gives way.
 						if o.Title != "" {
-							ui.Text(c, o.Title).FontSize(12).TextColor(pal.Muted).Grow(1).MinWidth(0)
+							ui.Text(c, o.Title).FontSize(12).TextColor(pal.Muted).SingleLine().Shrink(0)
 						}
+						ui.Box(c).Grow(1).MinWidth(0)
 						o.Render(c)
 					})
 				})
@@ -587,7 +590,7 @@ func (p *Plugin) composerFooter(c *ui.Context, pal native.Palette, accessories [
 				}
 				trigger.OnClick(func() { p.chatOptions = !p.chatOptions })
 				components.Popover(c, trigger, &p.chatOptions, func(panel ui.Element) {
-					panel.Label("Chat options").Width(280).Children(func() {
+					panel.Label("Chat options").Width(300).Children(func() {
 						renderOptions(c)
 					})
 				})
@@ -599,7 +602,7 @@ func (p *Plugin) composerFooter(c *ui.Context, pal native.Palette, accessories [
 			trigger := onechat.IconAction(c.Key("overflow"), "More composer options", lucide.Ellipsis)
 			trigger.OnClick(func() { p.composerOptions = !p.composerOptions })
 			components.Popover(c, trigger, &p.composerOptions, func(panel ui.Element) {
-				panel.Label("Composer options").Width(280).Children(func() {
+				panel.Label("Composer options").Width(300).Children(func() {
 					if len(accessories)+len(trailing) > 0 {
 						ui.Row(c).FillWidth().Wrap().Gap(8).Children(func() {
 							render(accessories)

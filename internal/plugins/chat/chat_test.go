@@ -1003,6 +1003,41 @@ func TestComposerOptionsStayInPopoverAndSurfaceActiveBadge(t *testing.T) {
 	}
 }
 
+// An option's title keeps its line beside a wide control, as the workspace
+// chip with a long name.
+func TestAComposerOptionTitleStaysOnOneLine(t *testing.T) {
+	opts := &extension{setup: func(c *kernel.Context) error {
+		kernel.Contribute(c, chat.ComposerOptions, "extension.agent", 0, chat.ComposerOption{
+			Title:  "Agent",
+			Render: func(c *ui.Context) { ui.Button(c, "PiG").Shrink(0) },
+		})
+		return kernel.Contribute(c, chat.ComposerOptions, "extension.workspace", -1, chat.ComposerOption{
+			Title: "Workspace",
+			Render: func(c *ui.Context) {
+				ui.Box(c).Width(180).Shrink(0).Children(func() {
+					ui.Text(c, "Fix Inventory.total() and remove()").SingleLine().Ellipsis("…").MinWidth(0)
+				})
+			},
+		})
+	}}
+	_, p, _, _ := start(t, opts.New)
+	p.NewChat(t.TempDir())
+	tt := ui.NewTester(p.view, 900, 600)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	tt.Frame()
+	if err := tt.Click("Chat options"); err != nil {
+		t.Fatalf("click Chat options: %v in %q", err, tt.Texts())
+	}
+	tt.Frame()
+	alone := ui.NewTester(func(c *ui.Context) { ui.Row(c).Children(func() { ui.Text(c, "Workspace").FontSize(12) }) }, 400, 100)
+	alone.Frame()
+	natural, _ := alone.Find("Workspace")
+	title, ok := tt.Find("Workspace")
+	if !ok || title.H > natural.H*1.5 || title.W < natural.W {
+		t.Fatalf("the Workspace title is %+v, %+v on its own", title, natural)
+	}
+}
+
 func TestTheComposerHintNamesOnlyActiveCompletions(t *testing.T) {
 	hinted := &extension{setup: func(c *kernel.Context) error {
 		return kernel.Contribute(c, chat.Completions, "extension.files", 0, chat.Completion{Trigger: '@', Hint: "mentions a file"})

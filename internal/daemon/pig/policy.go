@@ -34,6 +34,19 @@ func permissionFor(mode string, policy *protocol.ToolPolicy, kind protocol.ToolK
 	return ask
 }
 
+// displayKind is what a call is shown as. PiG's coding tools show their kind;
+// the Chief tools and any others show their own name, since their permission
+// kind says what they may do ("edit" for create_workspace), not what they are.
+func displayKind(name string) protocol.ToolKind {
+	switch name {
+	case "bash", "shell", "read", "grep", "find", "ls", "write", "edit", "apply_patch", "fetch", "web", "web_search":
+		return toolKind(name)
+	default:
+		return protocol.ToolOther
+	}
+}
+
+// toolKind is the kind a call's permission is decided by.
 func toolKind(name string) protocol.ToolKind {
 	switch name {
 	case "bash", "shell":

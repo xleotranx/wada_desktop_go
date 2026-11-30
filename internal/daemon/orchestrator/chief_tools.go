@@ -84,17 +84,7 @@ func (o *Orchestrator) ChiefTools(getCtx func() pig.ChiefContext) []pig.Tool {
 				if err != nil {
 					return nil, err
 				}
-				out, err := o.workspaces.RunSetup(ctx, w.ID)
-				setup := "ran"
-				switch {
-				case errors.Is(err, workspaces.ErrUntrusted):
-					setup = "not run: the project's wada.json isn't trusted yet; the user can trust it in the app"
-				case err != nil:
-					setup = "failed: " + err.Error() + "\n" + tail(out, 2000)
-				case out == "":
-					setup = "none"
-				}
-				return map[string]any{"workspace": w, "setup": setup}, nil
+				return map[string]any{"workspace": w, "setup": newWorkspaceSetup(ctx, o.workspaces, w.ID)}, nil
 			},
 		},
 		{
@@ -723,6 +713,32 @@ func (o *Orchestrator) waitAnyWorker(ctx context.Context, parentID string, worke
 }
 
 // tail is the end of s, at most n bytes.
+// newWorkspaceSetup runs a new workspace's wada.json setup and says what it
+// did. A project without a wada.json, or one without setup steps, has none
+// to run: that is not a failure.
+func newWorkspaceSetup(ctx context.Context, spaces *workspaces.Service, id string) string {
+	l, err := spaces.LoadConfig(ctx, id)
+	switch {
+	case err != nil:
+		return "failed: " + err.Error()
+	case !l.Found:
+		return "none: the project has no wada.json"
+	case l.Err == nil && len(l.Config.Setup) == 0:
+		return "none: its wada.json has no setup"
+	}
+	out, err := spaces.RunSetup(ctx, id)
+	switch {
+	case errors.Is(err, workspaces.ErrUntrusted):
+		return "not run: the project's wada.json isn't trusted yet; the user can trust it in the app"
+	case err != nil:
+		return "failed: " + err.Error() + "\n" + tail(out, 2000)
+	}
+	if out == "" {
+		return "ran"
+	}
+	return "ran:\n" + tail(out, 2000)
+}
+
 func tail(s string, n int) string {
 	if len(s) <= n {
 		return s

@@ -47,3 +47,23 @@ func TestChiefToolKinds(t *testing.T) {
 		t.Fatalf("stop_agent permission in ask mode = %v, want ask", got)
 	}
 }
+
+// A Chief tool is shown by its name: its permission kind says what it may do,
+// not what it is, so create_workspace must not read as "Edited files".
+func TestChiefToolsShowTheirName(t *testing.T) {
+	for name, want := range map[string]protocol.ToolKind{
+		"bash":             protocol.ToolShell,
+		"read":             protocol.ToolRead,
+		"grep":             protocol.ToolSearch,
+		"edit":             protocol.ToolEdit,
+		"web_search":       protocol.ToolFetch,
+		"create_workspace": protocol.ToolOther,
+		"list_profiles":    protocol.ToolOther,
+		"wait_agent":       protocol.ToolOther,
+		"stop_agent":       protocol.ToolOther,
+	} {
+		if got := displayKind(name); got != want {
+			t.Errorf("displayKind(%q) = %v, want %v", name, got, want)
+		}
+	}
+}

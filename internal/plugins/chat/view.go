@@ -349,7 +349,7 @@ func (p *Plugin) toolView(c *ui.Context, pal native.Palette, r *row) {
 			ui.Text(c, r.tool.label).FontSize(12.5).FontWeight(500).TextColor(pal.Muted).
 				Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
 			if r.tool.failed {
-				ui.Text(c, "Failed").FontSize(11.5).FontWeight(500).TextColor(pal.DangerText).Shrink(0)
+				ui.Text(c, "Failed").FontSize(11.5).FontWeight(500).TextColor(pal.Danger).Shrink(0)
 			}
 			chev := lucide.ChevronRight()
 			if open {

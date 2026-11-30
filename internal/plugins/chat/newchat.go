@@ -66,7 +66,39 @@ func (p *Plugin) chooseFolder() {
 	})
 }
 
-// folderGateView asks for the project that everything else depends on.
+// gateChoices is how many of the backend's workspaces the folder gate offers.
+const gateChoices = 6
+
+// knownWorkspace is a workspace the folder gate offers by name.
+type knownWorkspace struct {
+	ID        agent.WorkspaceID
+	Name      string
+	Directory string
+}
+
+// knownWorkspaces lists the backend's active workspaces outside the inbox, in
+// the order of their projects, so a new chat can start in one without asking
+// for its folder again.
+func (p *Plugin) knownWorkspaces() []knownWorkspace {
+	ws, ok := kernel.Use(p.ctx, workspace.ServiceKey)
+	if !ok {
+		return nil
+	}
+	var known []knownWorkspace
+	for _, w := range ws.Workspaces() {
+		if pr, ok := ws.Project(w.Project); !ok || pr.Inbox || w.Directory == "" {
+			continue
+		}
+		known = append(known, knownWorkspace{ID: w.ID, Name: ws.Name(w.Directory), Directory: w.Directory})
+		if len(known) == gateChoices {
+			break
+		}
+	}
+	return known
+}
+
+// folderGateView asks for the project that everything else depends on,
+// offering the ones the backend already has.
 func (p *Plugin) folderGateView(c *ui.Context, pal native.Palette) {
 	ui.Column(c).Fill().Center().Padding(32).Children(func() {
 		ui.Column(c).AlignItems(ui.Center).MaxWidth(440).Gap(16).Children(func() {
@@ -78,8 +110,24 @@ func (p *Plugin) folderGateView(c *ui.Context, pal native.Palette) {
 				ui.Text(c, "Wada reads and writes in the project you choose, so the work stays where you can see it.").
 					FontSize(13).TextColor(pal.Muted).TextAlign(ui.Center)
 			})
+			known := p.knownWorkspaces()
+			if len(known) > 0 {
+				ui.Row(c).Wrap().Justify(ui.Center).Gap(8).Children(func() {
+					for _, w := range known {
+						c.Key(string(w.ID))
+						components.Button(c, w.Name, components.ButtonSecondary).OnClick(func() {
+							p.SetDirectory(w.Directory)
+							p.focus = true
+						})
+					}
+				})
+			}
+			add := components.ButtonPrimary
+			if len(known) > 0 {
+				add = components.ButtonGhost
+			}
 			ui.Row(c).Gap(8).Children(func() {
-				components.Button(c, "Add a project", components.ButtonPrimary).OnClick(p.chooseFolder)
+				components.Button(c, "Add a project", add).OnClick(p.chooseFolder)
 				components.Button(c, "Ask in the Inbox", components.ButtonGhost).OnClick(p.askWithoutFolder)
 			})
 			ui.Text(c, "You can change the workspace from the composer.").FontSize(11.5).TextColor(pal.Faint).TextAlign(ui.Center)

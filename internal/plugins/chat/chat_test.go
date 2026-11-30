@@ -1108,6 +1108,27 @@ func TestANewChatWithoutAFolderAsksForOne(t *testing.T) {
 	}
 }
 
+func TestTheFolderGateOffersTheBackendsProjects(t *testing.T) {
+	ws := &plugintest.Workspace{Dirs: []string{"/work/inventory", "/inbox"}, Inbox: "/inbox"}
+	_, p, _, _ := start(t, ws.New)
+	p.NewChat("")
+	tt := ui.NewTester(p.view, 1000, 800)
+	tt.Frame()
+	if !tt.HasText("Choose a project") || tt.HasText("inbox") {
+		t.Fatalf("gate %q", tt.Texts())
+	}
+	if err := tt.Click("inventory"); err != nil {
+		t.Fatalf("the gate does not offer the project: %v %q", err, tt.Texts())
+	}
+	tt.Frame()
+	if p.conv.Directory != "/work/inventory" {
+		t.Fatalf("folder %q", p.conv.Directory)
+	}
+	if _, ok := tt.Find("Compose"); !ok {
+		t.Fatal("the composer does not show after choosing a project")
+	}
+}
+
 func TestAskingWithoutAFolderOpensTheComposer(t *testing.T) {
 	_, p, _, _ := start(t)
 	p.NewChat("")

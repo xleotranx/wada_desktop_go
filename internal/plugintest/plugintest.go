@@ -289,6 +289,18 @@ func (a *Agent) Modes(context.Context) ([]agent.Mode, error) {
 	return a.ModeList, a.record("Modes", "modes")
 }
 
+// Starter provides chat.StarterKey: a new chat starts Start.
+type Starter struct{ Start chat.Start }
+
+func (f *Starter) New() kernel.Plugin { return f }
+func (*Starter) Manifest() kernel.Manifest {
+	return kernel.Manifest{ID: "fake-starter", Provides: []kernel.Named{chat.StarterKey}}
+}
+func (f *Starter) Setup(c *kernel.Context) error {
+	return kernel.Provide[chat.Starter](c, chat.StarterKey, f)
+}
+func (f *Starter) Starting() chat.Start { return f.Start }
+
 // Chat provides chat.ControllerKey without a page. Draft is the composer's
 // text: it goes out on chat.Leaving and empties when another conversation
 // opens, as in the chat.

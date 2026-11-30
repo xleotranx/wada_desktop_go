@@ -105,6 +105,20 @@ func TestListPrintsEveryPageWithTheSameFilter(t *testing.T) {
 
 // Trusting a wada.json allows every command in it, so the listing shows
 // them all, teardown included.
+func TestWorkspaceListShowsTitles(t *testing.T) {
+	var out strings.Builder
+	if err := printWorkspacesTo(&out, []protocol.WorkspaceInfo{
+		{ID: "wks_1", Project: "prj_1", Directory: "/w/app", Isolation: protocol.IsolationWorktree, Branch: "wada/fix", Title: "Fix the remove guard"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"wks_1", "wada/fix", "/w/app", "worktree", "Fix the remove guard"} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("missing %q in %q", want, out.String())
+		}
+	}
+}
+
 func TestConfigListsEveryCommand(t *testing.T) {
 	var out strings.Builder
 	printConfigTo(&out, protocol.WorkspaceConfig{Found: true, Setup: []string{"npm ci"},

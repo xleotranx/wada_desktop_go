@@ -103,8 +103,13 @@ func (p *Plugin) selectedMode() string {
 }
 
 // view picks the mode for outgoing messages; with fewer than two modes it shows nothing.
+//
+// A new chat's chosen agent may fix the mode: an external harness keeps its
+// own, and a profile's mode shows instead of the choice, which it overrides.
 func (p *Plugin) view(c *ui.Context) {
-	if agent.ExternalHarness(p.chat.Current().Provider) || len(p.modes) <= 1 {
+	conv := p.chat.Current()
+	start := p.starting(conv)
+	if agent.ExternalHarness(cmp.Or(conv.Provider, start.Provider)) || len(p.modes) <= 1 {
 		return
 	}
 	c.Key("mode")
@@ -119,6 +124,17 @@ func (p *Plugin) view(c *ui.Context) {
 			fullLabel = o.Label
 		}
 	}
+	if start.Mode != "" {
+		fullLabel = start.Mode
+		for _, o := range options {
+			if o.ID == start.Mode {
+				fullLabel = o.Label
+			}
+		}
+		onechat.Chip(c, shortModeLabel(start.Mode, fullLabel), onechat.ChipOptions{ReadOnly: true}).
+			Tooltip("Mode: " + fullLabel + ", set by " + start.Profile)
+		return
+	}
 	label := shortModeLabel(selected, fullLabel)
 	picked := onechat.Picker(c, &p.picker, onechat.PickerOptions{
 		Label: label, Options: options, Selected: selected, Width: 280,
@@ -128,6 +144,18 @@ func (p *Plugin) view(c *ui.Context) {
 		// Choosing is not rendering's job: act once the frame is done.
 		p.ctx.Post(func() { p.pick(chosen) })
 	}
+}
+
+// starting is what the chosen agent fixes for a new chat; a stored
+// conversation already has its mode.
+func (p *Plugin) starting(conv chat.Conversation) chat.Start {
+	if conv.Session != "" {
+		return chat.Start{}
+	}
+	if s, ok := kernel.Use(p.ctx, chat.StarterKey); ok {
+		return s.Starting()
+	}
+	return chat.Start{}
 }
 
 func shortModeLabel(id, name string) string {

@@ -104,6 +104,18 @@ func TestWorkerSendStatusAndOutcome(t *testing.T) {
 	// A finished tool keeps its call's command unless the finish names one:
 	// an agent may report what a call runs only after it starts.
 	sess.events <- protocol.Event{Kind: protocol.EventToolCalled, Tool: &protocol.Tool{ID: "t1", Name: "bash", Status: "running"}}
+	// A turn still going shows its work so far, as the message it becomes.
+	var liveID string
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		msgs, _ := o.Messages(t.Context(), info.ID)
+		if last := msgs[len(msgs)-1]; last.Role == protocol.RoleAssistant && len(last.Parts) == 1 && last.Parts[0].Tool.Status == "running" {
+			liveID = last.ID
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the running turn's tool is not in the transcript: %+v", msgs)
+		}
+	}
 	sess.events <- protocol.Event{Kind: protocol.EventToolFinished, Tool: &protocol.Tool{ID: "t1", Command: "ls", Status: "completed"}}
 	sess.events <- protocol.Event{Kind: protocol.EventToolCalled, Tool: &protocol.Tool{ID: "t2", Name: "read", Command: "go.mod", Status: "running"}}
 	sess.events <- protocol.Event{Kind: protocol.EventToolFinished, Tool: &protocol.Tool{ID: "t2", Status: "completed"}}
@@ -120,6 +132,9 @@ func TestWorkerSendStatusAndOutcome(t *testing.T) {
 	}
 	if got, want := fmt.Sprint(tools), "[bash ls completed read go.mod completed]"; got != want {
 		t.Fatalf("worker tools = %s, want %s", got, want)
+	}
+	if last := msgs[len(msgs)-1]; last.ID != liveID {
+		t.Fatalf("the finished turn is %s, shown as %s while it ran", last.ID, liveID)
 	}
 
 	// A wait right after the next send must not see the first turn's result.

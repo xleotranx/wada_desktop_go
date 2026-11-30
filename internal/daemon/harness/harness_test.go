@@ -84,7 +84,11 @@ func runHelperACP() {
 			fmt.Println(`{"jsonrpc":"2.0","id":99,"method":"session/request_permission","params":{"toolCall":{"toolCallId":"tc1","title":"bash","kind":"execute"},"options":[{"optionId":"allow_once","kind":"allow_once"},{"optionId":"reject_once","kind":"reject_once"}]}}`)
 			// Wait for permission response on stdin.
 			if sc.Scan() {
-				fmt.Println(`{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call_update","toolCallId":"tc1","title":"bash","kind":"execute","status":"completed","rawOutput":"ok"}}}`)
+				// As OpenCode sends it: content is a list and rawOutput an object.
+				fmt.Println(`{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call_update","toolCallId":"tc1","status":"in_progress","kind":"execute","title":"ls","rawInput":{"command":"ls"}}}}`)
+				fmt.Println(`{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call_update","toolCallId":"tc1","status":"completed","title":"ls","content":[{"type":"content","content":{"type":"text","text":"README.md\n"}}],"rawOutput":{"output":"README.md\n","metadata":{"exit":0,"truncated":false}}}}}`)
+				fmt.Println(`{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call","toolCallId":"tc2","title":"read","kind":"read","status":"pending"}}}`)
+				fmt.Println(`{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call_update","toolCallId":"tc2","status":"failed","title":"missing.md","rawOutput":"no such file"}}}`)
 				fmt.Println(`{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"ACP done."}}}}`)
 				fmt.Printf(`{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}`+"\n", string(env.ID))
 			}
@@ -250,11 +254,14 @@ func TestACPAdapterStreamingAndPermissionReply(t *testing.T) {
 
 	var gotText strings.Builder
 	var succeeded bool
+	finished := map[string]protocol.Tool{}
 	deadline := time.After(5 * time.Second)
 	for !succeeded {
 		select {
 		case ev := <-sess.Events():
 			switch ev.Kind {
+			case protocol.EventToolFinished:
+				finished[ev.Tool.ID] = *ev.Tool
 			case protocol.EventApprovalRequested:
 				if ev.Approval == nil || ev.Approval.Kind != protocol.ToolShell {
 					t.Fatalf("unexpected approval = %+v", ev.Approval)
@@ -269,7 +276,7 @@ func TestACPAdapterStreamingAndPermissionReply(t *testing.T) {
 			case protocol.EventTurnFailed:
 				t.Fatalf("turn failed: %s", ev.Error)
 			case protocol.EventTextStarted, protocol.EventTextEnded, protocol.EventToolStarted,
-				protocol.EventToolCalled, protocol.EventToolFinished, protocol.EventInteractionRequested,
+				protocol.EventToolCalled, protocol.EventInteractionRequested,
 				protocol.EventTurnStarted, protocol.EventTurnInterrupted, protocol.EventModelChanged,
 				protocol.EventSessionRenamed, protocol.EventSessionDeleted, protocol.EventModelsChanged,
 				protocol.EventProviderAuth, protocol.EventWorkerUpdated, protocol.EventTerminalUpdated, protocol.EventWorkspaceUpdated, protocol.EventScheduleUpdated:
@@ -280,6 +287,12 @@ func TestACPAdapterStreamingAndPermissionReply(t *testing.T) {
 	}
 	if gotText.String() != "ACP done." {
 		t.Fatalf("text = %q, want %q", gotText.String(), "ACP done.")
+	}
+	if got := finished["tc1"]; got.Status != "completed" || !slices.Equal(got.Output, []string{"README.md\n"}) {
+		t.Fatalf("tc1 finished = %+v, want completed with its content", got)
+	}
+	if got := finished["tc2"]; got.Status != "failed" || !slices.Equal(got.Output, []string{"no such file"}) {
+		t.Fatalf("tc2 finished = %+v, want failed with its raw output", got)
 	}
 }
 

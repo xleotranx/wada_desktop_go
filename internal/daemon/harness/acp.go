@@ -464,11 +464,10 @@ func (s *acpSession) readLoop(reader *bufio.Reader) {
 					Title         string `json:"title"`
 					Kind          string `json:"kind"`
 					Status        string `json:"status"`
-					Content       struct {
-						Type string `json:"type"`
-						Text string `json:"text"`
-					} `json:"content"`
-					RawOutput any `json:"rawOutput"`
+					// Content is one content block on a message chunk and
+					// a list of tool call content on a tool call.
+					Content   json.RawMessage `json:"content"`
+					RawOutput json.RawMessage `json:"rawOutput"`
 				} `json:"update"`
 			}
 			if json.Unmarshal(env.Params, &p) != nil {
@@ -477,19 +476,23 @@ func (s *acpSession) readLoop(reader *bufio.Reader) {
 			u := p.Update
 			switch u.SessionUpdate {
 			case "agent_message_chunk":
-				if u.Content.Text != "" {
+				var chunk struct {
+					Text string `json:"text"`
+				}
+				_ = json.Unmarshal(u.Content, &chunk)
+				if chunk.Text != "" {
 					if textBuf.Len() == 0 {
 						s.emit(protocol.Event{
 							Kind: protocol.EventTextStarted,
 							Text: &protocol.TextEvent{Message: fmt.Sprintf("acp_msg_%d", msgCounter+1)},
 						})
 					}
-					textBuf.WriteString(u.Content.Text)
+					textBuf.WriteString(chunk.Text)
 					s.emit(protocol.Event{
 						Kind: protocol.EventTextDelta,
 						Text: &protocol.TextEvent{
 							Message: fmt.Sprintf("acp_msg_%d", msgCounter+1),
-							Delta:   u.Content.Text,
+							Delta:   chunk.Text,
 						},
 					})
 				}
@@ -508,22 +511,12 @@ func (s *acpSession) readLoop(reader *bufio.Reader) {
 						Status:  "running",
 					},
 				})
+				if u.Status == "completed" || u.Status == "failed" {
+					s.emit(acpToolFinished(u.ToolCallID, u.Title, u.Kind, u.Status, u.Content, u.RawOutput))
+				}
 			case "tool_call_update":
 				if u.Status == "completed" || u.Status == "failed" {
-					var out []string
-					if sOut, ok := u.RawOutput.(string); ok && sOut != "" {
-						out = []string{sOut}
-					}
-					s.emit(protocol.Event{
-						Kind: protocol.EventToolFinished,
-						Tool: &protocol.Tool{
-							ID:     u.ToolCallID,
-							Name:   u.Title,
-							Kind:   normalizeToolKind(u.Kind),
-							Status: u.Status,
-							Output: out,
-						},
-					})
+					s.emit(acpToolFinished(u.ToolCallID, u.Title, u.Kind, u.Status, u.Content, u.RawOutput))
 				}
 			}
 		case "session/request_permission":
@@ -570,6 +563,44 @@ func (s *acpSession) readLoop(reader *bufio.Reader) {
 			})
 		}
 	}
+}
+
+// acpToolFinished is the event for a tool call the agent reports completed or
+// failed. Its output is the text of the call's content, or else its raw
+// output: a string, or an object's "output" string.
+func acpToolFinished(id, title, kind, status string, content, rawOutput json.RawMessage) protocol.Event {
+	t := &protocol.Tool{ID: id, Name: title, Kind: normalizeToolKind(kind), Status: status}
+	var items []struct {
+		Type    string `json:"type"`
+		Content struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		} `json:"content"`
+	}
+	if json.Unmarshal(content, &items) == nil {
+		for _, it := range items {
+			if it.Type == "content" && it.Content.Type == "text" && it.Content.Text != "" {
+				t.Output = append(t.Output, it.Content.Text)
+			}
+		}
+	}
+	var raw struct {
+		Output   string `json:"output"`
+		Metadata struct {
+			Exit      int  `json:"exit"`
+			Truncated bool `json:"truncated"`
+		} `json:"metadata"`
+	}
+	var rawText string
+	if json.Unmarshal(rawOutput, &rawText) != nil && json.Unmarshal(rawOutput, &raw) == nil {
+		rawText = raw.Output
+		t.Exit = raw.Metadata.Exit
+		t.Truncated = raw.Metadata.Truncated
+	}
+	if len(t.Output) == 0 && rawText != "" {
+		t.Output = []string{rawText}
+	}
+	return protocol.Event{Kind: protocol.EventToolFinished, Tool: t}
 }
 
 // acpMCPServers is session/new's mcpServers: the server over HTTP when the

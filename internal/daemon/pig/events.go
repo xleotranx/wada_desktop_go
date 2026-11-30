@@ -231,7 +231,9 @@ func (t *translator) translate(live *durableharness.LiveState, entries []durable
 		kind := protocol.EventTurnSucceeded
 		errMsg := ""
 		if live.RunFailure != nil {
-			if string(live.RunFailure.Reason) == "interrupted" {
+			// Aborted is a stop the user asked for; interrupted is PiG's
+			// word for a run the host's crashes cut off, a failure.
+			if live.RunFailure.Reason == durableharness.RunAborted {
 				kind = protocol.EventTurnInterrupted
 			} else {
 				kind = protocol.EventTurnFailed

@@ -104,3 +104,24 @@ func TestTranslateToolEventsCarryTheCommand(t *testing.T) {
 		t.Fatalf("tool events = %v, want %s", got, want)
 	}
 }
+
+// A run the user stopped ends as interrupted; one the host's crashes cut off
+// is a failure that says what happened.
+func TestTranslateTurnEndReasons(t *testing.T) {
+	ended := func(reason durableharness.RunFailureReason, detail string) protocol.Event {
+		tr := &translator{session: "s"}
+		tr.translate(&durableharness.LiveState{Run: &durableharness.LiveRun{}}, nil)
+		end := &durableharness.RunFailure{Reason: reason}
+		if detail != "" {
+			end.Detail = &detail
+		}
+		evs, _ := tr.translate(&durableharness.LiveState{RunFailure: end}, nil)
+		return evs[len(evs)-1]
+	}
+	if ev := ended(durableharness.RunAborted, ""); ev.Kind != protocol.EventTurnInterrupted || ev.Error != "" {
+		t.Fatalf("aborted run ended as %s %q", ev.Kind, ev.Error)
+	}
+	if ev := ended(durableharness.RunInterrupted, "the host stopped 3 times"); ev.Kind != protocol.EventTurnFailed || ev.Error != "the host stopped 3 times" {
+		t.Fatalf("interrupted run ended as %s %q", ev.Kind, ev.Error)
+	}
+}

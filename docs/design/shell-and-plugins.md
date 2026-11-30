@@ -910,8 +910,9 @@ backend is ready and updated from `agent.ScheduleUpdated`.
   shows a toast.
 - **Dialog.** **New Schedule…** and **Add Heartbeat…** open one
   `shell.Overlays` form: name, prompt, every or cron, and for a schedule the
-  access mode and a profile. A new schedule's conversations start in the open
-  conversation's folder. A failed save stays in the form and is not retried.
+  access mode and a profile. A new schedule's conversations start in the space
+  on show (`tabs.Service.Space`), or without tabs in the open conversation's
+  folder. A failed save stays in the form and is not retried.
 
 ## Browser
 

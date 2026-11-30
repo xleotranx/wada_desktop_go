@@ -172,10 +172,15 @@ func (p *Plugin) heartbeats() []agent.Schedule {
 }
 
 // openNew opens the dialog to add a heartbeat to the open conversation, or a
-// schedule that starts one in its folder.
+// schedule that starts one in the space on show: its folder, or the open
+// conversation's without tabs.
 func (p *Plugin) openNew(heartbeat bool) {
+	dir := p.conv.Directory
+	if t, ok := kernel.Use(p.ctx, tabs.ServiceKey); ok {
+		dir = t.Space()
+	}
 	p.form = form{on: true, heartbeat: heartbeat && p.conv.Session != "", session: p.conv.Session,
-		directory: p.conv.Directory, mode: "ask", when: "30m"}
+		directory: dir, mode: "ask", when: "30m"}
 	if p.form.heartbeat {
 		p.form.prompt = "Check how this is going and continue where it stopped."
 	} else {

@@ -46,7 +46,10 @@ type managedWorker struct {
 	activeText  strings.Builder
 	activeTools []protocol.Part
 	turnOpen    bool
-	msgSeq      int
+	// stopped reports that the worker's process has ended, by stop_agent or
+	// a daemon restart. It is kept, with its transcript, but takes no prompts.
+	stopped bool
+	msgSeq  int
 	// approvals are the ones still waiting for a reply, by ID.
 	approvals map[string]protocol.Approval
 	// mcpToken is the worker's token on the orchestrator's MCP server.
@@ -477,7 +480,7 @@ func (o *Orchestrator) pumpWorker(w *managedWorker) {
 	var workerUpdate *protocol.WorkerInfo
 	var turnEnd *protocol.Event
 	if w.turnOpen {
-		if live {
+		if live && !w.stopped {
 			const exited = "The worker's process exited during the turn."
 			w.finalizeTurnLocked(protocol.WorkerFailed, exited)
 			turnEnd = &protocol.Event{Kind: protocol.EventTurnFailed, Session: w.info.ID, Error: exited}
@@ -955,8 +958,11 @@ func (o *Orchestrator) Messages(ctx context.Context, id string) ([]protocol.Mess
 
 func (o *Orchestrator) Send(ctx context.Context, req protocol.SendRequest) (protocol.SendDisposition, error) {
 	if w := o.getWorker(req.Session); w != nil && !w.isPiG {
-		if w.sess == nil {
-			return "", fmt.Errorf("%w: this external worker stopped when the daemon restarted; spawn a new one", pig.ErrNotSent)
+		w.mu.Lock()
+		stopped := w.stopped
+		w.mu.Unlock()
+		if stopped || w.sess == nil {
+			return "", fmt.Errorf("%w: this external worker has stopped; spawn a new one", pig.ErrNotSent)
 		}
 		if err := harnessCanTake(req); err != nil {
 			return "", fmt.Errorf("%w: %s %w", pig.ErrNotSent, w.snapshot().Provider, err)
@@ -1197,6 +1203,58 @@ func (o *Orchestrator) Delete(ctx context.Context, id string) error {
 	for _, w := range workers {
 		if w.snapshot().ParentSession == id {
 			o.removeWorker(w)
+		}
+	}
+	return nil
+}
+
+// stopWorker ends w's turn and, for an external worker, its process and MCP
+// token, and stops the workers it spawned. Unlike removeWorker it keeps w and
+// its transcript, so its work can still be reviewed.
+func (o *Orchestrator) stopWorker(ctx context.Context, w *managedWorker) error {
+	id := w.id()
+	if w.isPiG {
+		if err := o.pig.StopTurn(ctx, id); err != nil {
+			return err
+		}
+	} else {
+		w.mu.Lock()
+		already := w.stopped
+		w.stopped = true
+		token := w.mcpToken
+		w.mcpToken = ""
+		if !w.turnOpen && w.info.Status == protocol.WorkerIdle {
+			w.info.Status = protocol.WorkerStopped
+		}
+		w.info.Updated = time.Now().UnixMilli()
+		cp := w.info
+		w.mu.Unlock()
+		if !already {
+			// The pump sees the stream close and ends an open turn as
+			// stopped.
+			if w.sess != nil {
+				_ = w.sess.Close()
+			}
+			if token != "" {
+				o.mcp.Revoke(token)
+			}
+			o.persistExternalWorkers()
+			if cp.ParentSession != "" {
+				o.emit(protocol.Event{Kind: protocol.EventWorkerUpdated, Session: cp.ParentSession, Worker: &cp})
+			}
+		}
+	}
+	o.mu.Lock()
+	var children []*managedWorker
+	for _, c := range o.workers {
+		if c.snapshot().ParentSession == id {
+			children = append(children, c)
+		}
+	}
+	o.mu.Unlock()
+	for _, c := range children {
+		if err := o.stopWorker(ctx, c); err != nil {
+			return err
 		}
 	}
 	return nil

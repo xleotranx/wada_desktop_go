@@ -45,8 +45,9 @@ func (o *Orchestrator) rehydrateExternalWorkers() {
 			info.Status = protocol.WorkerStopped
 		}
 		o.workers[info.ID] = &managedWorker{
-			info: info,
-			msgs: slices.Clone(pw.Messages),
+			info:    info,
+			msgs:    slices.Clone(pw.Messages),
+			stopped: true,
 		}
 	}
 }

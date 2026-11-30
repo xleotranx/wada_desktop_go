@@ -194,7 +194,7 @@ func (s *Server) dispatchWorkspaces(ctx context.Context, method string, payload 
 		if rerr := decode(&req); rerr != nil {
 			return nil, rerr
 		}
-		msg, err := s.workspaces.DraftCommit(ctx, req.Workspace, s.cfg.Backend.Generate)
+		msg, err := s.workspaces.DraftCommit(ctx, req.Workspace, s.workspaceGenerator(ctx, req.Workspace))
 		if err != nil {
 			return nil, workspaceErr(err)
 		}
@@ -214,7 +214,7 @@ func (s *Server) dispatchWorkspaces(ctx context.Context, method string, payload 
 		if rerr := decode(&req); rerr != nil {
 			return nil, rerr
 		}
-		title, body, err := s.workspaces.DraftPR(ctx, req.Workspace, s.cfg.Backend.Generate)
+		title, body, err := s.workspaces.DraftPR(ctx, req.Workspace, s.workspaceGenerator(ctx, req.Workspace))
 		if err != nil {
 			return nil, workspaceErr(err)
 		}
@@ -498,6 +498,45 @@ func (s *Server) stopService(ctx context.Context, id, name string) (any, *protoc
 	return struct{}{}, nil
 }
 
+// generator asks ref, or the default model, for text.
+func (s *Server) generator(ref protocol.ModelRef) workspaces.Generator {
+	return func(ctx context.Context, system, prompt string) (string, error) {
+		return s.cfg.Backend.Generate(ctx, ref, system, prompt)
+	}
+}
+
+// workspaceGenerator asks the model the user last worked with in the
+// workspace: that of its most recently updated conversation, or, when it has
+// none, as when a chief's workers did its work, of the most recently updated
+// conversation anywhere. Without either it asks the default model.
+func (s *Server) workspaceGenerator(ctx context.Context, id string) workspaces.Generator {
+	var ref protocol.ModelRef
+	if dir, rerr := s.workspaceDir(id, ""); rerr == nil {
+		ref = s.latestModel(ctx, protocol.SessionQuery{Directory: dir})
+	}
+	if ref.IsZero() {
+		ref = s.latestModel(ctx, protocol.SessionQuery{})
+	}
+	return s.generator(ref)
+}
+
+// latestModel is the model of the most recently updated conversation with
+// one on the first page of q.
+func (s *Server) latestModel(ctx context.Context, q protocol.SessionQuery) protocol.ModelRef {
+	var ref protocol.ModelRef
+	page, err := s.cfg.Backend.Sessions(ctx, q)
+	if err != nil {
+		return ref
+	}
+	var updated int64
+	for _, sess := range page.Sessions {
+		if !sess.Model.IsZero() && sess.Updated > updated {
+			ref, updated = sess.Model, sess.Updated
+		}
+	}
+	return ref
+}
+
 // nameFromSend names the workspace a message was sent in when it waits to be
 // named, in the background: the send has already been answered.
 func (s *Server) nameFromSend(session, text string) {
@@ -512,7 +551,7 @@ func (s *Server) nameFromSend(session, text string) {
 		}
 		for _, sess := range page.Sessions {
 			if sess.ID == session {
-				_ = s.workspaces.NameFromMessage(ctx, sess.Directory, text, s.cfg.Backend.Generate)
+				_ = s.workspaces.NameFromMessage(ctx, sess.Directory, text, s.generator(sess.Model))
 				return
 			}
 		}

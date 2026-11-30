@@ -352,8 +352,14 @@ consistently. Saves replace the file in its parent directory.
 
 ### Names, commits and pull requests
 
-The daemon asks the embedded runtime's default model for short text through
-`Backend.Generate` (PiG's `CompleteSimple`, outside any conversation).
+The daemon asks the embedded runtime for short text through
+`Backend.Generate` (PiG's `CompleteSimple`, outside any conversation). A name
+is asked of the model of the conversation whose message it comes from. A
+draft is asked of the model of the workspace's most recently updated
+conversation that has one, or, when the workspace has none (as when a chief's
+workers did its work), of the most recently updated conversation anywhere.
+When there is no such model, or the runtime doesn't know it, the runtime's
+default model is asked.
 
 - **Names.** A worktree workspace made to branch off without a slug or title
   waits to be named (`auto_name`). After the first message sent in its directory

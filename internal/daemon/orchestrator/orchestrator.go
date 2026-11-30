@@ -183,9 +183,10 @@ func (o *Orchestrator) rehydratePiGWorkers(ctx context.Context) {
 	}
 }
 
-// Generate asks the embedded PiG runtime's default model for text.
-func (o *Orchestrator) Generate(ctx context.Context, system, prompt string) (string, error) {
-	return o.pig.Generate(ctx, system, prompt)
+// Generate asks a model of the embedded PiG runtime for text: ref, or its
+// default.
+func (o *Orchestrator) Generate(ctx context.Context, ref protocol.ModelRef, system, prompt string) (string, error) {
+	return o.pig.Generate(ctx, ref, system, prompt)
 }
 
 func (o *Orchestrator) Events() <-chan protocol.Event { return o.events }

@@ -14,6 +14,8 @@ import (
 	"wada-desktop-go/internal/client"
 	"wada-desktop-go/internal/daemon/pig"
 	"wada-desktop-go/internal/protocol"
+
+	"github.com/MichaelKinsy/PiG/ai"
 )
 
 func TestProjectFoldersSuggestsDirectoriesOnTheDaemon(t *testing.T) {
@@ -412,5 +414,64 @@ func TestConcurrentServiceStartsShareOneTerminal(t *testing.T) {
 	first, second := <-results, <-results
 	if first.err != nil || second.err != nil || first.id == "" || first.id != second.id {
 		t.Fatalf("concurrent starts returned %+v and %+v", first, second)
+	}
+}
+
+// genBackend records the model each Generate asks.
+type genBackend struct {
+	Backend
+	asked []protocol.ModelRef
+}
+
+func (g *genBackend) Generate(_ context.Context, ref protocol.ModelRef, _, _ string) (string, error) {
+	g.asked = append(g.asked, ref)
+	return "text", nil
+}
+
+// Drafts ask the model the workspace's conversations use, not whichever
+// model the catalog lists first.
+func TestWorkspaceDraftsAskTheWorkspacesModel(t *testing.T) {
+	dataDir := t.TempDir()
+	gen := &genBackend{}
+	srv, rt, _, _ := startTestServer(t, dataDir, func(cfg *Config) { gen.Backend = cfg.Backend; cfg.Backend = gen })
+	other := ai.NewFauxProvider(ai.FauxConfig{ProviderID: "wada-other", Model: "test-model"})
+	if err := rt.ModelRuntime().RegisterNativeProvider(other.Provider()); err != nil {
+		t.Fatal(err)
+	}
+	c, err := client.DialLocal(t.Context(), dataDir, client.Options{ClientType: "cli"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	appDir := filepath.Join(t.TempDir(), "app")
+	if err := os.Mkdir(appDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	added, err := c.AddProject(t.Context(), appDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := added.Workspace.ID
+	draft := func() {
+		t.Helper()
+		if _, err := srv.workspaceGenerator(t.Context(), id)(t.Context(), "s", "p"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	draft()
+	// A conversation elsewhere, such as a chief whose workers worked in the
+	// workspace, lends its model; one in the workspace comes first.
+	elsewhere := protocol.ModelRef{Provider: "wada-test", ID: "test-model"}
+	if _, err := c.Create(t.Context(), protocol.CreateSessionRequest{Directory: t.TempDir(), Model: elsewhere}); err != nil {
+		t.Fatal(err)
+	}
+	draft()
+	inside := protocol.ModelRef{Provider: "wada-other", ID: "test-model"}
+	if _, err := c.Create(t.Context(), protocol.CreateSessionRequest{Workspace: id, Model: inside}); err != nil {
+		t.Fatal(err)
+	}
+	draft()
+	if len(gen.asked) != 3 || !gen.asked[0].IsZero() || gen.asked[1] != elsewhere || gen.asked[2] != inside {
+		t.Fatalf("asked %+v; want the default, then %+v, then %+v", gen.asked, elsewhere, inside)
 	}
 }

@@ -52,6 +52,9 @@ type Service struct {
 	// stopWork ends what runs in a workspace being archived; it is called
 	// with s.mu held, once archiving is going ahead.
 	stopWork func(context.Context, protocol.WorkspaceInfo) error
+	// forgetWork drops what the work in an archived workspace left behind;
+	// it is called with s.mu held, once the workspace is archived.
+	forgetWork func(context.Context, protocol.WorkspaceInfo)
 }
 
 // SetStopWork has Archive call stop, before teardown and before a worktree
@@ -60,6 +63,14 @@ func (s *Service) SetStopWork(stop func(context.Context, protocol.WorkspaceInfo)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.stopWork = stop
+}
+
+// SetForgetWork has Archive call forget once the workspace is archived, to
+// drop what the work in it left behind, such as its exited terminals.
+func (s *Service) SetForgetWork(forget func(context.Context, protocol.WorkspaceInfo)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.forgetWork = forget
 }
 
 // NewService serves r, making worktrees with git.
@@ -202,8 +213,13 @@ func (s *Service) Archive(ctx context.Context, id string, force bool) error {
 			return err
 		}
 	}
-	_, err := s.setArchived(ctx, id, true)
-	return err
+	if _, err := s.setArchived(ctx, id, true); err != nil {
+		return err
+	}
+	if s.forgetWork != nil {
+		s.forgetWork(ctx, w)
+	}
+	return nil
 }
 
 // Restore makes an archived workspace active again, putting back a worktree

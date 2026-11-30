@@ -345,6 +345,31 @@ func TestArchiveDrainChecksAllPagesAndReportsStopFailures(t *testing.T) {
 	}
 }
 
+// forgettingTerminals removes a killed terminal, as the terminal worker does.
+type forgettingTerminals struct{ fakeTerminals }
+
+func (f *forgettingTerminals) KillTerminal(_ context.Context, id string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.list = slices.DeleteFunc(f.list, func(t protocol.TerminalInfo) bool { return t.ID == id })
+	return nil
+}
+
+func TestAnArchivedWorkspaceLeavesNoTerminals(t *testing.T) {
+	dir, other := t.TempDir(), t.TempDir()
+	terms := &forgettingTerminals{fakeTerminals{list: []protocol.TerminalInfo{
+		{ID: "setup", Directory: dir, Role: "setup"},
+		{ID: "teardown", Directory: dir, Role: "teardown"},
+		{ID: "elsewhere", Directory: other, Running: true},
+	}}}
+	s := &Server{cfg: Config{Backend: terms}}
+	s.forgetWorkIn(t.Context(), protocol.WorkspaceInfo{Directory: dir})
+	list, _ := terms.ListTerminals(t.Context())
+	if len(list) != 1 || list[0].ID != "elsewhere" {
+		t.Fatalf("terminals after archive %+v", list)
+	}
+}
+
 type delayedTerminalStart struct {
 	fakeTerminals
 	started chan struct{}

@@ -312,6 +312,25 @@ func (s *Server) stopWorkIn(ctx context.Context, w protocol.WorkspaceInfo) error
 	return failed
 }
 
+// forgetWorkIn removes the terminals an archived workspace's work left, such
+// as its exited setup and teardown, so they are not listed for a folder that
+// is gone. It is best effort: a terminal it could not remove stays listed.
+func (s *Server) forgetWorkIn(ctx context.Context, w protocol.WorkspaceInfo) {
+	tb, ok := s.cfg.Backend.(TerminalBackend)
+	if !ok || w.Directory == "" {
+		return
+	}
+	list, err := tb.ListTerminals(ctx)
+	if err != nil {
+		return
+	}
+	for _, t := range list {
+		if t.Directory == w.Directory {
+			_ = tb.KillTerminal(ctx, t.ID)
+		}
+	}
+}
+
 // workspaceDir resolves a request's workspace to its directory. A request may
 // name a directory too only when it is that workspace's.
 func (s *Server) workspaceDir(id, dir string) (string, *protocol.RPCError) {

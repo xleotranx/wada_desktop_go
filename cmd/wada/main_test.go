@@ -102,3 +102,17 @@ func TestListPrintsEveryPageWithTheSameFilter(t *testing.T) {
 		t.Fatalf("unexpected output %q or queries %+v", out.String(), pages.queries)
 	}
 }
+
+// Trusting a wada.json allows every command in it, so the listing shows
+// them all, teardown included.
+func TestConfigListsEveryCommand(t *testing.T) {
+	var out strings.Builder
+	printConfigTo(&out, protocol.WorkspaceConfig{Found: true, Setup: []string{"npm ci"},
+		Services: []protocol.ServiceStatus{{Name: "web", Command: "npm run dev", Port: 41000}},
+		Teardown: []string{"docker compose down"}})
+	for _, want := range []string{"not trusted", "npm ci", "npm run dev", ":41000", "teardown", "docker compose down"} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("%q is missing from:\n%s", want, out.String())
+		}
+	}
+}

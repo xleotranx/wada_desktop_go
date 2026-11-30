@@ -104,7 +104,7 @@ func (o *Orchestrator) ChiefTools(getCtx func() pig.ChiefContext) []pig.Tool {
 			Name:  "archive_workspace",
 			Label: "Archive workspace",
 			Description: "Archive a worktree workspace of this conversation's project, removing a worktree Wada made. One with " +
-				"uncommitted or unpushed work is refused unless force, which discards that work.",
+				"uncommitted changes is refused unless force, which discards them; its commits stay on its branch.",
 			Parameters: map[string]any{
 				"type": "object",
 				"properties": map[string]any{

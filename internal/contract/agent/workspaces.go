@@ -16,7 +16,8 @@ var (
 	WorkspaceUpdated = kernel.NewTopic[WorkspaceUpdate]("agent.workspace-updated")
 
 	// ErrWorkUnsaved reports that archiving a workspace would lose uncommitted
-	// changes or unpushed commits; archiving it with force discards them.
+	// changes; archiving it with force discards them. Its commits stay on its
+	// branch.
 	ErrWorkUnsaved = errors.New("the workspace has work that isn't saved anywhere else")
 	// ErrUntrusted reports that a workspace's wada.json may not run until the
 	// user trusts it.

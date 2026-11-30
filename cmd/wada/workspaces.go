@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 	"text/tabwriter"
@@ -118,7 +119,7 @@ func runWorkspaceCmd(ctx context.Context, c *client.Client, remote bool, args []
 		return c.RenameWorkspace(ctx, args[1], strings.Join(args[2:], " "))
 	case "archive":
 		fs := flag.NewFlagSet("workspace archive", flag.ContinueOnError)
-		force := fs.Bool("force", false, "Discard uncommitted changes and unpushed commits")
+		force := fs.Bool("force", false, "Discard uncommitted changes; commits stay on the branch")
 		pos, err := parseInterspersed(fs, args[1:])
 		if err != nil {
 			return err
@@ -163,8 +164,14 @@ func runWorkspaceCmd(ctx context.Context, c *client.Client, remote bool, args []
 		if !cfg.Found {
 			return errors.New("the workspace has no wada.json")
 		}
+		// Trust is bound to the hash read here, so what is printed is what
+		// was trusted.
+		if err := c.TrustWorkspaceConfig(ctx, args[1], cfg.Hash); err != nil {
+			return err
+		}
+		cfg.Trusted = true
 		printConfig(cfg)
-		return c.TrustWorkspaceConfig(ctx, args[1], cfg.Hash)
+		return nil
 	case "setup":
 		if len(args) != 2 {
 			return errors.New("usage: wada workspace setup <id>")
@@ -239,25 +246,34 @@ func runWorkspaceCmd(ctx context.Context, c *client.Client, remote bool, args []
 // printConfig prints a wada.json: whether it is trusted, its setup and its
 // services with their ports.
 func printConfig(cfg protocol.WorkspaceConfig) {
+	printConfigTo(os.Stdout, cfg)
+}
+
+// printConfigTo lists every command a wada.json runs, as trusting it allows
+// them all.
+func printConfigTo(out io.Writer, cfg protocol.WorkspaceConfig) {
 	if !cfg.Found {
-		fmt.Println("no wada.json")
+		fmt.Fprintln(out, "no wada.json")
 		return
 	}
 	if cfg.Error != "" {
-		fmt.Println(cfg.Error)
+		fmt.Fprintln(out, cfg.Error)
 		return
 	}
 	state := "not trusted"
 	if cfg.Trusted {
 		state = "trusted"
 	}
-	fmt.Printf("wada.json (%s)\n", state)
-	tw := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
+	fmt.Fprintf(out, "wada.json (%s)\n", state)
+	tw := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
 	for _, cmd := range cfg.Setup {
 		fmt.Fprintf(tw, "setup\t\t%s\t%s\n", cmd, runState(cfg.SetupTerminal))
 	}
 	for _, svc := range cfg.Services {
 		fmt.Fprintf(tw, "%s\t:%d\t%s\t%s\n", svc.Name, svc.Port, svc.Command, runState(svc.Terminal))
+	}
+	for _, cmd := range cfg.Teardown {
+		fmt.Fprintf(tw, "teardown\t\t%s\t\n", cmd)
 	}
 	_ = tw.Flush()
 }

@@ -109,7 +109,7 @@ export function WorkspacePanel({
           <div>
             <strong>Archive anyway?</strong> {confirmForce}
           </div>
-          <div className="muted">Archiving anyway discards what isn't committed and pushed.</div>
+          <div className="muted">Archiving anyway discards what isn't committed; the branch and its commits stay.</div>
           <div className="row">
             <button className="btn btn-danger" disabled={busy !== ""} onClick={() => void archive(true)}>
               Discard and archive

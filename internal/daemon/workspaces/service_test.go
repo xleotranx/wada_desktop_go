@@ -63,7 +63,8 @@ func TestWorktreeWorkspacesOfASubproject(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(w.Directory, "main.go")); err != nil {
 		t.Fatal(err)
 	}
-	// A commit no remote has is work archiving would lose.
+	// Uncommitted files are work archiving would lose; a commit stays on the
+	// branch, so the workspace archives and restores with it.
 	if err := os.WriteFile(filepath.Join(w.Directory, "new.go"), []byte("package main\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -71,14 +72,14 @@ func TestWorktreeWorkspacesOfASubproject(t *testing.T) {
 	if err != nil || len(changes) != 1 || changes[0].Path != "new.go" {
 		t.Fatalf("changes %+v %v", changes, err)
 	}
+	var pending *PendingError
+	if err := s.Archive(t.Context(), w.ID, false); !errors.As(err, &pending) || pending.Files != 1 {
+		t.Fatalf("archive = %v, want one uncommitted file", err)
+	}
 	git(t, w.Directory, "add", ".")
 	git(t, w.Directory, "commit", "-m", "work")
-	var pending *PendingError
-	if err := s.Archive(t.Context(), w.ID, false); !errors.As(err, &pending) || pending.Commits != 1 || pending.Files != 0 {
-		t.Fatalf("archive = %v, want one unpushed commit", err)
-	}
-	if err := s.Archive(t.Context(), w.ID, true); err != nil {
-		t.Fatal(err)
+	if err := s.Archive(t.Context(), w.ID, false); err != nil {
+		t.Fatalf("archiving a committed workspace = %v", err)
 	}
 	if _, err := os.Stat(w.WorktreeRoot); !os.IsNotExist(err) {
 		t.Fatal("the worktree was not removed")

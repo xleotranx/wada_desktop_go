@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 
 	"wada-desktop-go/internal/daemon/store"
@@ -16,24 +15,16 @@ import (
 )
 
 // PendingError refuses to archive a worktree wadad made while removing it
-// would lose work.
+// would lose uncommitted files. Its commits stay on its branch.
 type PendingError struct {
-	Files   int // uncommitted
-	Commits int // on its branch and on no remote or its base
+	Files int // uncommitted
 	// Stopped is set when the refusal came after the workspace's turns and
 	// terminals were stopped, so the user knows they no longer run.
 	Stopped bool
 }
 
 func (e *PendingError) Error() string {
-	var parts []string
-	if e.Files > 0 {
-		parts = append(parts, count(e.Files, "uncommitted file"))
-	}
-	if e.Commits > 0 {
-		parts = append(parts, count(e.Commits, "unpushed commit"))
-	}
-	return "the worktree has " + strings.Join(parts, " and ") + stoppedNote(e.Stopped)
+	return "the worktree has " + count(e.Files, "uncommitted file") + stoppedNote(e.Stopped)
 }
 
 // stoppedNote tells the user that a refused archive already stopped the
@@ -178,12 +169,12 @@ func (s *Service) Archive(ctx context.Context, id string, force bool) error {
 	remove := false
 	if w.Owned && s.activeUsers(w.WorktreeRoot) <= 1 {
 		if _, err := os.Stat(w.WorktreeRoot); err == nil {
-			files, commits, err := s.git.Pending(ctx, w.WorktreeRoot, w.Branch, w.BaseRef)
+			files, err := s.git.Uncommitted(ctx, w.WorktreeRoot)
 			if err != nil {
 				return err
 			}
-			if files+commits > 0 && !force {
-				return &PendingError{Files: files, Commits: commits}
+			if files > 0 && !force {
+				return &PendingError{Files: files}
 			}
 			remove = true
 		}
@@ -200,12 +191,12 @@ func (s *Service) Archive(ctx context.Context, id string, force bool) error {
 			return &TeardownError{Output: out, Err: err, Stopped: s.stopWork != nil}
 		}
 		// Count again: the stopped work and teardown can have left files.
-		files, commits, err := s.git.Pending(ctx, w.WorktreeRoot, w.Branch, w.BaseRef)
+		files, err := s.git.Uncommitted(ctx, w.WorktreeRoot)
 		if err != nil {
 			return err
 		}
-		if files+commits > 0 && !force {
-			return &PendingError{Files: files, Commits: commits, Stopped: s.stopWork != nil}
+		if files > 0 && !force {
+			return &PendingError{Files: files, Stopped: s.stopWork != nil}
 		}
 		if err := s.git.Remove(ctx, p.Root, w.WorktreeRoot, force || files > 0); err != nil {
 			return err

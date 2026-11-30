@@ -46,7 +46,9 @@ type interactionState struct {
 
 type toolRow struct {
 	label   string
+	running bool // the call hasn't finished: it runs, or waits for approval
 	kind    agent.ToolKind
+	name    string // the backend's name, for ToolOther
 	command string
 	detail  []string
 }
@@ -133,7 +135,13 @@ func (t *transcript) load(messages []agent.Message, sum uint64) {
 					}
 				case agent.PartTool:
 					if part.Tool != nil {
-						t.add(&row{kind: rowTool, tool: newToolRow(*part.Tool)})
+						running := part.Tool.Status == "running"
+						r := t.add(&row{kind: rowTool, tool: newToolRow(*part.Tool, running)})
+						// A call still running, as when the conversation opens
+						// mid-turn, finishes through live events on this row.
+						if running && part.Tool.ID != "" {
+							t.tools[part.Tool.ID] = r
+						}
 					}
 				case agent.PartReasoning, agent.PartOther:
 				}
@@ -169,7 +177,10 @@ func (t *transcript) apply(ev agent.Event) {
 		r := t.toolCall(*ev.Tool)
 		done := t.known(*ev.Tool)
 		done.Command = cmp.Or(done.Command, r.tool.command)
-		r.tool = newToolRow(done)
+		if done.Kind == agent.ToolOther {
+			done.Kind, done.Name = r.tool.kind, cmp.Or(done.Name, r.tool.name)
+		}
+		r.tool = newToolRow(done, false)
 		delete(t.tools, ev.Tool.ID)
 		delete(t.started, ev.Tool.ID)
 	case agent.ApprovalRequested:
@@ -218,7 +229,7 @@ func (t *transcript) toolCall(tool agent.Tool) *row {
 	if r := t.tools[tool.ID]; r != nil {
 		return r
 	}
-	r := t.add(&row{kind: rowTool, tool: newToolRow(t.known(tool))})
+	r := t.add(&row{kind: rowTool, tool: newToolRow(t.known(tool), true)})
 	t.tools[tool.ID] = r
 	return r
 }
@@ -234,6 +245,13 @@ func (t *transcript) settle() {
 		}
 	}
 	t.rows = slices.DeleteFunc(t.rows, func(r *row) bool { return r.kind == rowApproval || r.kind == rowInteraction })
+	// A call the turn never finished no longer runs.
+	for _, r := range t.rows {
+		if r.tool != nil && r.tool.running {
+			r.tool.running = false
+			r.tool.label = toolLabel(agent.Tool{Kind: r.tool.kind, Name: r.tool.name}, false)
+		}
+	}
 	clear(t.live)
 	clear(t.tools)
 	clear(t.started)
@@ -269,8 +287,8 @@ func (t *transcript) known(tool agent.Tool) agent.Tool {
 
 // newToolRow labels a tool call and cuts its detail: the command, then the
 // last lines of output, the exit status and a truncation mark.
-func newToolRow(tool agent.Tool) *toolRow {
-	r := &toolRow{label: toolLabel(tool), kind: tool.Kind, command: tool.Command}
+func newToolRow(tool agent.Tool, running bool) *toolRow {
+	r := &toolRow{label: toolLabel(tool, running), running: running, kind: tool.Kind, name: tool.Name, command: tool.Command}
 	if tool.Command != "" {
 		r.detail = append(r.detail, "$ "+tool.Command)
 	}
@@ -293,26 +311,29 @@ func newToolRow(tool agent.Tool) *toolRow {
 	return r
 }
 
-// toolLabel says what a call did, from its kind; only an unknown kind needs
-// the backend's name for it.
-func toolLabel(tool agent.Tool) string {
+// toolLabel says what a call did, or does while it runs or waits for
+// approval, from its kind; only an unknown kind needs the backend's name.
+func toolLabel(tool agent.Tool, running bool) string {
+	pick := func(done, doing string) string {
+		if running {
+			return doing
+		}
+		return done
+	}
 	switch tool.Kind {
 	case agent.ToolShell:
-		return "Ran command"
+		return pick("Ran command", "Running command")
 	case agent.ToolRead:
-		return "Read files"
+		return pick("Read files", "Reading files")
 	case agent.ToolSearch:
-		return "Searched"
+		return pick("Searched", "Searching")
 	case agent.ToolEdit:
-		return "Edited files"
+		return pick("Edited files", "Editing files")
 	case agent.ToolFetch:
-		return "Fetched from the web"
+		return pick("Fetched from the web", "Fetching from the web")
 	case agent.ToolOther:
 	}
-	if tool.Name == "" {
-		return "Used tool"
-	}
-	return "Used " + tool.Name
+	return pick("Used ", "Using ") + cmp.Or(tool.Name, "tool")
 }
 
 // item is one entry of the list the page draws: a row, or the work of a

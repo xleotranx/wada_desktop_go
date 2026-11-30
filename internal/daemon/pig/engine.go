@@ -3,7 +3,6 @@ package pig
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -604,7 +603,7 @@ func (e *engine) get(id string) (*conversation, error) {
 	defer e.mu.Unlock()
 	c := e.sessions[id]
 	if c == nil {
-		return nil, errors.New("the PiG conversation was not found")
+		return nil, ErrNotFound
 	}
 	return c, nil
 }

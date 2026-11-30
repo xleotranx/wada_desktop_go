@@ -694,3 +694,22 @@ func TestDirectSocketHelloSizeLimit(t *testing.T) {
 		t.Fatalf("oversized hello returned %v, want a message-size close", err)
 	}
 }
+
+// A conversation the backend doesn't have is not_found, not an internal
+// failure, so a client can tell a wrong ID from a broken daemon.
+func TestUnknownConversationIsNotFound(t *testing.T) {
+	dataDir := t.TempDir()
+	startTestServer(t, dataDir)
+	c, err := client.DialLocal(t.Context(), dataDir, client.Options{ClientType: "cli"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	_, msgErr := c.Messages(t.Context(), "nope")
+	for name, err := range map[string]error{"messages": msgErr, "abort": c.Abort(t.Context(), "nope"), "delete": c.Delete(t.Context(), "nope")} {
+		var rpcErr *protocol.RPCError
+		if !errors.As(err, &rpcErr) || rpcErr.Code != protocol.ErrCodeNotFound {
+			t.Errorf("%s of an unknown conversation = %v, want not_found", name, err)
+		}
+	}
+}

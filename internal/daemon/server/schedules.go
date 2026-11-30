@@ -60,7 +60,7 @@ func scheduleErr(err error) *protocol.RPCError {
 	if errors.Is(err, schedules.ErrNotFound) {
 		return &protocol.RPCError{Code: protocol.ErrCodeNotFound, Message: err.Error()}
 	}
-	return internalErr(err)
+	return backendErr(err)
 }
 
 // handleSchedules answers the schedules.* methods; ok is false for others.
@@ -78,7 +78,7 @@ func (s *Server) handleSchedules(ctx context.Context, method string, payload jso
 		}
 		sc, err := s.schedules.Create(ctx, spec)
 		if err != nil {
-			return nil, internalErr(err), true
+			return nil, backendErr(err), true
 		}
 		return sc, nil, true
 	case protocol.MethodScheduleUpdate:

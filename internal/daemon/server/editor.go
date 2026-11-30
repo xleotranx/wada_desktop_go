@@ -43,7 +43,7 @@ func (s *Server) dispatchEditor(ctx context.Context, method string, payload json
 	if method == protocol.MethodWorkspaceFiles {
 		entries, err := s.cfg.Backend.FindFiles(ctx, w.Directory, query, 120)
 		if err != nil {
-			return nil, internalErr(err)
+			return nil, backendErr(err)
 		}
 		paths := []string{}
 		for _, entry := range entries {
@@ -58,7 +58,7 @@ func (s *Server) dispatchEditor(ctx context.Context, method string, payload json
 		defer s.editorMu.Unlock()
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, internalErr(err)
+		return nil, backendErr(err)
 	}
 	dir, name, err := editorParent(w.Directory, file.Path)
 	if err != nil {

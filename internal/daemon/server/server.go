@@ -979,7 +979,7 @@ func (s *Server) dispatchRPC(ctx context.Context, c *clientConn, method string, 
 			}
 		}
 		if err := s.setPassword(c, req.Password); err != nil {
-			return nil, internalErr(err)
+			return nil, backendErr(err)
 		}
 		return map[string]bool{"ok": true}, nil
 	case protocol.MethodEventsSubscribe:
@@ -1019,7 +1019,7 @@ func (s *Server) dispatchRPC(ctx context.Context, c *clientConn, method string, 
 		}
 		events, ep, hasMore, err := s.store.FetchTimeline(ctx, req.Session, req.Epoch, req.AfterSeq, req.Limit)
 		if err != nil {
-			return nil, internalErr(err)
+			return nil, backendErr(err)
 		}
 		if ep == 0 {
 			ep = s.epoch
@@ -1041,7 +1041,7 @@ func (s *Server) dispatchRPC(ctx context.Context, c *clientConn, method string, 
 		}
 		page, err := s.cfg.Backend.Sessions(ctx, req)
 		if err != nil {
-			return nil, internalErr(err)
+			return nil, backendErr(err)
 		}
 		for i := range page.Sessions {
 			page.Sessions[i] = s.placeSession(ctx, page.Sessions[i])
@@ -1077,7 +1077,7 @@ func (s *Server) dispatchRPC(ctx context.Context, c *clientConn, method string, 
 		}
 		msgs, err := s.cfg.Backend.Messages(ctx, req.Session)
 		if err != nil {
-			return nil, internalErr(err)
+			return nil, backendErr(err)
 		}
 		if method == protocol.MethodSessionMessages {
 			req.Index, req.Offset = 0, 0
@@ -1109,7 +1109,7 @@ func (s *Server) dispatchRPC(ctx context.Context, c *clientConn, method string, 
 			return nil, invalidErr(err)
 		}
 		if err := s.cfg.Backend.Abort(ctx, req.Session); err != nil {
-			return nil, internalErr(err)
+			return nil, backendErr(err)
 		}
 		return map[string]bool{"ok": true}, nil
 	case protocol.MethodSessionReply:
@@ -1118,7 +1118,7 @@ func (s *Server) dispatchRPC(ctx context.Context, c *clientConn, method string, 
 			return nil, invalidErr(err)
 		}
 		if err := s.cfg.Backend.Reply(ctx, req); err != nil {
-			return nil, internalErr(err)
+			return nil, backendErr(err)
 		}
 		return map[string]bool{"ok": true}, nil
 	case protocol.MethodSessionRename:
@@ -1127,7 +1127,7 @@ func (s *Server) dispatchRPC(ctx context.Context, c *clientConn, method string, 
 			return nil, invalidErr(err)
 		}
 		if err := s.cfg.Backend.Rename(ctx, req.Session, req.Title); err != nil {
-			return nil, internalErr(err)
+			return nil, backendErr(err)
 		}
 		return map[string]bool{"ok": true}, nil
 	case protocol.MethodSessionDelete:
@@ -1136,7 +1136,7 @@ func (s *Server) dispatchRPC(ctx context.Context, c *clientConn, method string, 
 			return nil, invalidErr(err)
 		}
 		if err := s.cfg.Backend.Delete(ctx, req.Session); err != nil {
-			return nil, internalErr(err)
+			return nil, backendErr(err)
 		}
 		return map[string]bool{"ok": true}, nil
 	case protocol.MethodSessionRewind:
@@ -1146,7 +1146,7 @@ func (s *Server) dispatchRPC(ctx context.Context, c *clientConn, method string, 
 		}
 		id, err := s.cfg.Backend.Rewind(ctx, req.Session, req.Message)
 		if err != nil {
-			return nil, internalErr(err)
+			return nil, backendErr(err)
 		}
 		return protocol.RewindResponse{Session: id}, nil
 	case protocol.MethodSessionRunning:
@@ -1162,19 +1162,19 @@ func (s *Server) dispatchRPC(ctx context.Context, c *clientConn, method string, 
 		}
 		changes, err := s.cfg.Backend.Changes(ctx, req.Session)
 		if err != nil {
-			return nil, internalErr(err)
+			return nil, backendErr(err)
 		}
 		return changes, nil
 	case protocol.MethodModelsList:
 		models, err := s.cfg.Backend.Models(ctx)
 		if err != nil {
-			return nil, internalErr(err)
+			return nil, backendErr(err)
 		}
 		return models, nil
 	case protocol.MethodModelsDefault:
 		ref, err := s.cfg.Backend.DefaultModel(ctx)
 		if err != nil {
-			return nil, internalErr(err)
+			return nil, backendErr(err)
 		}
 		return ref, nil
 	case protocol.MethodSessionSetModel:
@@ -1183,13 +1183,13 @@ func (s *Server) dispatchRPC(ctx context.Context, c *clientConn, method string, 
 			return nil, invalidErr(err)
 		}
 		if err := s.cfg.Backend.SetModel(ctx, req.Session, req.Model); err != nil {
-			return nil, internalErr(err)
+			return nil, backendErr(err)
 		}
 		return map[string]bool{"ok": true}, nil
 	case protocol.MethodModesList:
 		modes, err := s.cfg.Backend.Modes(ctx)
 		if err != nil {
-			return nil, internalErr(err)
+			return nil, backendErr(err)
 		}
 		return modes, nil
 	case protocol.MethodFilesFind:
@@ -1199,7 +1199,7 @@ func (s *Server) dispatchRPC(ctx context.Context, c *clientConn, method string, 
 		}
 		entries, err := s.cfg.Backend.FindFiles(ctx, req.Directory, req.Query, req.Limit)
 		if err != nil {
-			return nil, internalErr(err)
+			return nil, backendErr(err)
 		}
 		return entries, nil
 	case protocol.MethodFilesRead:
@@ -1209,7 +1209,7 @@ func (s *Server) dispatchRPC(ctx context.Context, c *clientConn, method string, 
 		}
 		data, err := s.cfg.Backend.ReadFile(ctx, req.Directory, req.Path)
 		if err != nil {
-			return nil, internalErr(err)
+			return nil, backendErr(err)
 		}
 		return protocol.FilesReadResponse{Data: data}, nil
 	case protocol.MethodImagesFit:
@@ -1219,7 +1219,7 @@ func (s *Server) dispatchRPC(ctx context.Context, c *clientConn, method string, 
 		}
 		w, h, err := s.cfg.Backend.FitImage(ctx, req.Model, req.File)
 		if err != nil {
-			return nil, internalErr(err)
+			return nil, backendErr(err)
 		}
 		return protocol.FitImageResponse{Width: w, Height: h}, nil
 	case protocol.MethodSkillsList:
@@ -1231,13 +1231,13 @@ func (s *Server) dispatchRPC(ctx context.Context, c *clientConn, method string, 
 		}
 		skills, err := s.cfg.Backend.Skills(ctx, req.Directory)
 		if err != nil {
-			return nil, internalErr(err)
+			return nil, backendErr(err)
 		}
 		return skills, nil
 	case protocol.MethodProvidersList:
 		list, err := s.cfg.Backend.Providers(ctx)
 		if err != nil {
-			return nil, internalErr(err)
+			return nil, backendErr(err)
 		}
 		return list, nil
 	case protocol.MethodProviderLoginStart:
@@ -1247,7 +1247,7 @@ func (s *Server) dispatchRPC(ctx context.Context, c *clientConn, method string, 
 		}
 		loginID, err := s.cfg.Backend.StartProviderLogin(ctx, req)
 		if err != nil {
-			return nil, internalErr(err)
+			return nil, backendErr(err)
 		}
 		return protocol.ProviderLoginStartResponse{LoginID: loginID}, nil
 	case protocol.MethodProviderLoginAnswer:
@@ -1256,7 +1256,7 @@ func (s *Server) dispatchRPC(ctx context.Context, c *clientConn, method string, 
 			return nil, invalidErr(err)
 		}
 		if err := s.cfg.Backend.AnswerProviderLogin(ctx, req.LoginID, req.Value); err != nil {
-			return nil, internalErr(err)
+			return nil, backendErr(err)
 		}
 		return map[string]bool{"ok": true}, nil
 	case protocol.MethodProviderLoginCancel:
@@ -1265,7 +1265,7 @@ func (s *Server) dispatchRPC(ctx context.Context, c *clientConn, method string, 
 			return nil, invalidErr(err)
 		}
 		if err := s.cfg.Backend.CancelProviderLogin(ctx, req.LoginID); err != nil {
-			return nil, internalErr(err)
+			return nil, backendErr(err)
 		}
 		return map[string]bool{"ok": true}, nil
 	case protocol.MethodProviderLogout:
@@ -1274,7 +1274,7 @@ func (s *Server) dispatchRPC(ctx context.Context, c *clientConn, method string, 
 			return nil, invalidErr(err)
 		}
 		if err := s.cfg.Backend.LogoutProvider(ctx, req.ProviderID); err != nil {
-			return nil, internalErr(err)
+			return nil, backendErr(err)
 		}
 		return map[string]bool{"ok": true}, nil
 	case protocol.MethodInteractionsPending:
@@ -1284,13 +1284,13 @@ func (s *Server) dispatchRPC(ctx context.Context, c *clientConn, method string, 
 		}
 		pending, err := s.cfg.Backend.PendingInteractions(ctx, req.Session)
 		if err != nil {
-			return nil, internalErr(err)
+			return nil, backendErr(err)
 		}
 		return pending, nil
 	case protocol.MethodApprovalsPending:
 		pending, err := s.cfg.Backend.PendingApprovals(ctx)
 		if err != nil {
-			return nil, internalErr(err)
+			return nil, backendErr(err)
 		}
 		return pending, nil
 	case protocol.MethodInteractionsAnswer:
@@ -1299,7 +1299,7 @@ func (s *Server) dispatchRPC(ctx context.Context, c *clientConn, method string, 
 			return nil, invalidErr(err)
 		}
 		if err := s.cfg.Backend.AnswerInteraction(ctx, req); err != nil {
-			return nil, internalErr(err)
+			return nil, backendErr(err)
 		}
 		return map[string]bool{"ok": true}, nil
 	case protocol.MethodHarnessesList:
@@ -1309,7 +1309,7 @@ func (s *Server) dispatchRPC(ctx context.Context, c *clientConn, method string, 
 		}
 		list, err := orch.Harnesses(ctx)
 		if err != nil {
-			return nil, internalErr(err)
+			return nil, backendErr(err)
 		}
 		return list, nil
 	case protocol.MethodHarnessesSave:
@@ -1351,7 +1351,7 @@ func (s *Server) dispatchRPC(ctx context.Context, c *clientConn, method string, 
 		}
 		list, err := orch.Profiles(ctx, req.Directory)
 		if err != nil {
-			return nil, internalErr(err)
+			return nil, backendErr(err)
 		}
 		return list, nil
 	case protocol.MethodProfilesSave:
@@ -1393,7 +1393,7 @@ func (s *Server) dispatchRPC(ctx context.Context, c *clientConn, method string, 
 		}
 		list, err := orch.Workers(ctx, req.ParentSession)
 		if err != nil {
-			return nil, internalErr(err)
+			return nil, backendErr(err)
 		}
 		return list, nil
 	case protocol.MethodWorktreePR:
@@ -1407,7 +1407,7 @@ func (s *Server) dispatchRPC(ctx context.Context, c *clientConn, method string, 
 		}
 		pr, err := orch.WorktreePR(ctx, req.Directory)
 		if err != nil {
-			return nil, internalErr(err)
+			return nil, backendErr(err)
 		}
 		return pr, nil
 	case protocol.MethodWorktreeCreatePR:
@@ -1421,7 +1421,7 @@ func (s *Server) dispatchRPC(ctx context.Context, c *clientConn, method string, 
 		}
 		pr, err := orch.CreateWorktreePR(ctx, req)
 		if err != nil {
-			return nil, internalErr(err)
+			return nil, backendErr(err)
 		}
 		return pr, nil
 	case protocol.MethodWorkspaceFiles, protocol.MethodWorkspaceFileOpen, protocol.MethodWorkspaceFileSave:
@@ -1440,7 +1440,7 @@ func (s *Server) dispatchRPC(ctx context.Context, c *clientConn, method string, 
 		}
 		list, err := tb.ListTerminals(ctx)
 		if err != nil {
-			return nil, internalErr(err)
+			return nil, backendErr(err)
 		}
 		for i := range list {
 			list[i] = s.placeTerminal(list[i])
@@ -1466,7 +1466,7 @@ func (s *Server) dispatchRPC(ctx context.Context, c *clientConn, method string, 
 		}
 		info, err := tb.CreateTerminal(ctx, req)
 		if err != nil {
-			return nil, internalErr(err)
+			return nil, backendErr(err)
 		}
 		return s.placeTerminal(info), nil
 	case protocol.MethodTerminalAttach:
@@ -1480,12 +1480,12 @@ func (s *Server) dispatchRPC(ctx context.Context, c *clientConn, method string, 
 		}
 		info, snap, outCh, detach, err := tb.AttachTerminal(ctx, c.id, req)
 		if err != nil {
-			return nil, internalErr(err)
+			return nil, backendErr(err)
 		}
 		chID, start, berr := c.bindTerminalChannel(req.ID, outCh, detach)
 		if berr != nil {
 			detach()
-			return nil, internalErr(berr)
+			return nil, backendErr(berr)
 		}
 		// The client learns the channel from this response, so its output
 		// starts only once the response is queued ahead of it.
@@ -1511,7 +1511,7 @@ func (s *Server) dispatchRPC(ctx context.Context, c *clientConn, method string, 
 		}
 		resp, err := tb.CaptureTerminal(ctx, req.ID, req.Lines)
 		if err != nil {
-			return nil, internalErr(err)
+			return nil, backendErr(err)
 		}
 		return resp, nil
 	case protocol.MethodTerminalKill:
@@ -1525,7 +1525,7 @@ func (s *Server) dispatchRPC(ctx context.Context, c *clientConn, method string, 
 		}
 		c.unbindTerminalChannel(req.ID)
 		if err := tb.KillTerminal(ctx, req.ID); err != nil {
-			return nil, internalErr(err)
+			return nil, backendErr(err)
 		}
 		return map[string]bool{"ok": true}, nil
 	default:
@@ -1565,7 +1565,7 @@ func (s *Server) withCreationReceipt(ctx context.Context, key, kind, reqHash str
 	}
 	reserved, rec, err := s.store.ReserveCreationReceipt(ctx, store.CreationReceipt{IdempotencyKey: key, Kind: kind, RequestHash: reqHash})
 	if err != nil {
-		return nil, internalErr(err)
+		return nil, backendErr(err)
 	}
 	if !reserved {
 		if rec.Kind != kind || rec.RequestHash != reqHash {
@@ -1604,7 +1604,7 @@ func createErr(err error) *protocol.RPCError {
 	if errors.As(err, &rerr) {
 		return rerr
 	}
-	return internalErr(err)
+	return backendErr(err)
 }
 
 // sessionCreate adapts a session creation to withCreationReceipt.
@@ -1625,7 +1625,7 @@ func (s *Server) sendWithReceipt(ctx context.Context, req protocol.SendRequest) 
 			RequestHash: reqHash,
 		})
 		if err != nil {
-			return nil, internalErr(err)
+			return nil, backendErr(err)
 		}
 		if !reserved {
 			if rec.RequestHash != reqHash {
@@ -1691,7 +1691,12 @@ func invalidErr(err error) *protocol.RPCError {
 	return &protocol.RPCError{Code: protocol.ErrCodeInvalid, Message: err.Error()}
 }
 
-func internalErr(err error) *protocol.RPCError {
+// backendErr reports a failure of the backend or the daemon: not_found for a
+// conversation the backend doesn't have, internal otherwise.
+func backendErr(err error) *protocol.RPCError {
+	if errors.Is(err, pig.ErrNotFound) {
+		return &protocol.RPCError{Code: protocol.ErrCodeNotFound, Message: err.Error()}
+	}
 	return &protocol.RPCError{Code: protocol.ErrCodeInternal, Message: err.Error()}
 }
 
@@ -1719,11 +1724,11 @@ func (s *Server) pairingOffer(appURL string) (protocol.PairingOfferResponse, *pr
 	}
 	enc, err := relay.EncodeOffer(offer)
 	if err != nil {
-		return protocol.PairingOfferResponse{}, internalErr(err)
+		return protocol.PairingOfferResponse{}, backendErr(err)
 	}
 	link, err := relay.OfferURL(cmp.Or(appURL, s.cfg.AppURL), offer)
 	if err != nil {
-		return protocol.PairingOfferResponse{}, internalErr(err)
+		return protocol.PairingOfferResponse{}, backendErr(err)
 	}
 	return protocol.PairingOfferResponse{
 		Offer:            enc,

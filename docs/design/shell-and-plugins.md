@@ -414,13 +414,17 @@ works with a backend that has no model catalog. It reads the backend's optional
 `agent.ModesKey` when a new connection attempt is ready, and again when a provider of
 it comes or goes. Its picker goes in `chat.ComposerAccessory`, as a quiet text control,
 when there is more than one choice across backend modes. A choice applies once the frame is done.
-The mode choice is saved in settings and applied to every message through
-`chat.Outgoing`. With no valid saved choice, the first offered mode is used; a backend
-without modes keeps its own behavior. While a new chat's `chat.StarterKey` chooses a
-profile with a mode, the picker gives way to that mode, read-only, and while it
-chooses an external harness it is hidden. The profile's mode goes with the first
-message only; later messages take the picker's. Chat passes `Draft.Mode` to `Send.Mode`; the
-backend selects it before sending the prompt.
+In a new chat, the choice is saved in settings and goes with the first message
+through `chat.Outgoing`. With no valid saved choice, the first offered mode is used; a
+backend without modes keeps its own behavior. While a new chat's `chat.StarterKey`
+chooses a profile with a mode, the picker gives way to that mode, read-only, and while
+it chooses an external harness it is hidden.
+A stored conversation keeps its own mode: when one opens, the plugin asks
+`ModesKey.SessionMode` for it and shows nothing until the answer comes. Its messages
+leave `Draft.Mode` empty, so the backend keeps the conversation's mode, unless the user
+chose one in that conversation; that choice is the conversation's alone, kept until
+the app quits, and leaves new chats' choice as it was. Chat passes `Draft.Mode` to
+`Send.Mode`; the backend selects it before sending the prompt.
 
 ## Usage
 

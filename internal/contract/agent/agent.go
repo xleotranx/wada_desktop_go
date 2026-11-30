@@ -130,6 +130,9 @@ type Models interface {
 // agent mode, such as a planning mode that doesn't change files.
 type Modes interface {
 	Modes(ctx context.Context) ([]Mode, error)
+	// SessionMode is the mode a conversation's next message runs in unless
+	// the message selects another; empty when its harness keeps its own.
+	SessionMode(ctx context.Context, session SessionID) (string, error)
 }
 
 // FileTypes says which files a backend takes.

@@ -609,7 +609,8 @@ export function App() {
       }
       setMessages((prev) => [...prev, { id: localId, role: "user", text }]);
       setBusy(sessId, true);
-      await cli.sendMessage(sessId, text, mode, during ? deliver || "steer" : undefined);
+      // The conversation keeps the mode it was created in.
+      await cli.sendMessage(sessId, text, undefined, during ? deliver || "steer" : undefined);
     } catch (err) {
       setConnError(unconfirmed(sessId ? "The message" : "The new session", err));
       setPromptText((cur) => cur || text);
@@ -1076,6 +1077,7 @@ export function App() {
                             setNewProfile(name);
                             const prof = profiles.find((p) => p.name === name);
                             if (prof) setNewProvider(prof.provider && prof.provider !== "pig" ? prof.provider : "");
+                            if (prof?.mode === "ask" || prof?.mode === "full") setMode(prof.mode);
                           }}
                           title="Agent profile"
                         >

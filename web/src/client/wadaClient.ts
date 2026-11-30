@@ -630,14 +630,17 @@ export class WadaClient {
     }
   }
 
-  /** Sends a message; deliver says what happens to one sent while a turn runs. */
-  sendMessage(session: string, text: string, mode = "ask", deliver?: Delivery): Promise<{ disposition: string }> {
+  /**
+   * Sends a message; deliver says what happens to one sent while a turn runs.
+   * Without a mode, the conversation keeps its own.
+   */
+  sendMessage(session: string, text: string, mode?: string, deliver?: Delivery): Promise<{ disposition: string }> {
     const id = "web_" + crypto.randomUUID();
     return this.call("agent.session.send", {
       id,
       messageId: id,
       session,
-      mode,
+      mode: mode || undefined,
       text,
       deliver,
     });

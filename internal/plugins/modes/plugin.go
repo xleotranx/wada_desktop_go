@@ -1,6 +1,7 @@
-// Package modes is the composer's mode picker. The chosen mode applies to
-// every outgoing message and is remembered across launches; a backend without
-// modes keeps its own behavior.
+// Package modes is the composer's mode picker. A new chat starts in the
+// chosen mode, which is remembered across launches; a stored conversation
+// keeps its own, which the picker shows and changes for it alone. A backend
+// without modes keeps its own behavior.
 package modes
 
 import (
@@ -29,6 +30,13 @@ type Plugin struct {
 	load    kernel.Task
 	mode    *kernel.Setting[string]
 	picker  onechat.PickerState
+
+	// The open stored conversation's mode as the backend last reported it,
+	// "" until it has, and the modes chosen for stored conversations.
+	session     agent.SessionID
+	sessionMode string
+	reading     kernel.Task
+	chosen      map[agent.SessionID]string
 }
 
 // New makes the plugin; the kernel makes one for each activation.
@@ -47,11 +55,13 @@ func (p *Plugin) Setup(c *kernel.Context) error {
 	p.agent = kernel.Require(c, agent.ServiceKey)
 	p.chat = kernel.Require(c, chat.ControllerKey)
 	p.mode = kernel.NewSetting(c, "mode", "")
+	p.chosen = map[agent.SessionID]string{}
 	kernel.On(c, agent.StatusChanged, func(st agent.Status) {
 		if st.State == agent.Ready && st.Attempt != p.attempt {
 			p.reload()
 		}
 	})
+	kernel.On(c, chat.Changed, p.follow)
 	// The modes come from an optional provider; load again when one comes or goes.
 	kernel.On(c, kernel.PluginsChanged, func([]kernel.Status) {
 		if _, ok := kernel.Use(c, agent.ModesKey); ok != p.sourced && p.agent.Status().State == agent.Ready {
@@ -81,13 +91,57 @@ func (p *Plugin) reload() {
 		list, _ := modes.Modes(ctx)
 		return list, nil
 	}, func(list []agent.Mode, _ error) { p.modes = list })
+	p.session = ""
+	p.follow(p.chat.Current())
 }
 
+// follow reads the mode of the stored conversation that opens. A new chat
+// has none yet: its first message gives it one.
+func (p *Plugin) follow(conv chat.Conversation) {
+	if conv.Session == p.session {
+		return
+	}
+	p.session, p.sessionMode = conv.Session, ""
+	p.reading.Cancel()
+	modes, ok := kernel.Use(p.ctx, agent.ModesKey)
+	if conv.Session == "" || !ok {
+		return
+	}
+	id := conv.Session
+	kernel.Go(p.ctx, &p.reading, func(ctx context.Context) (string, error) {
+		return modes.SessionMode(ctx, id)
+	}, func(mode string, err error) {
+		if err == nil && id == p.session {
+			p.sessionMode = mode
+			p.ctx.Invalidate()
+		}
+	})
+}
+
+// outgoing gives a new chat's first message the chosen mode, and a stored
+// conversation's message the mode chosen for it, if any; otherwise the
+// conversation keeps its own.
 func (p *Plugin) outgoing(d chat.Draft) (chat.Draft, func(), error) {
-	if d.Mode == "" {
+	switch {
+	case d.Mode != "":
+	case d.Session == "":
 		d.Mode = p.selectedMode()
+	default:
+		d.Mode = p.chosen[d.Session]
 	}
 	return d, nil, nil
+}
+
+// conversationMode is the mode a stored conversation runs in: the one chosen
+// for it, else the backend's, else "" while that is unknown.
+func (p *Plugin) conversationMode(id agent.SessionID) string {
+	if m, ok := p.chosen[id]; ok {
+		return m
+	}
+	if id == p.session && slices.ContainsFunc(p.modes, func(m agent.Mode) bool { return m.ID == p.sessionMode }) {
+		return p.sessionMode
+	}
+	return ""
 }
 
 // selectedMode keeps the label and outgoing mode in step when the backend's
@@ -118,6 +172,11 @@ func (p *Plugin) view(c *ui.Context) {
 		options = append(options, onechat.Option{ID: m.ID, Label: cmp.Or(m.Name, m.ID), Description: m.Description})
 	}
 	selected := p.selectedMode()
+	if conv.Session != "" {
+		if selected = p.conversationMode(conv.Session); selected == "" {
+			return // its mode is not known yet
+		}
+	}
 	fullLabel := selected
 	for _, o := range options {
 		if o.ID == selected {
@@ -168,6 +227,12 @@ func shortModeLabel(id, name string) string {
 	return name
 }
 
+// pick chooses the mode of the open stored conversation, or else new chats'.
 func (p *Plugin) pick(chosen string) {
+	if id := p.chat.Current().Session; id != "" {
+		p.chosen[id] = chosen
+		p.ctx.Invalidate()
+		return
+	}
 	p.mode.Set(chosen)
 }

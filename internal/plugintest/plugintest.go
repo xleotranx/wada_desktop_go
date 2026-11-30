@@ -57,6 +57,9 @@ type Agent struct {
 	Catalog  []agent.Model
 	Default  agent.ModelRef
 	ModeList []agent.Mode
+	// SessionModes is each conversation's mode as SessionMode reports it; a
+	// Send that selects a mode sets it.
+	SessionModes map[agent.SessionID]string
 }
 
 func NewAgent() *Agent {
@@ -182,6 +185,14 @@ func (a *Agent) Send(_ context.Context, req agent.Send) (agent.SendDisposition, 
 	if err := a.record("Send", call); err != nil {
 		return a.Disposition, err
 	}
+	if req.Mode != "" {
+		a.mu.Lock()
+		if a.SessionModes == nil {
+			a.SessionModes = map[agent.SessionID]string{}
+		}
+		a.SessionModes[req.Session] = req.Mode
+		a.mu.Unlock()
+	}
 	if a.OnSend != nil {
 		a.OnSend(req)
 	}
@@ -287,6 +298,12 @@ func (a *Agent) SetModel(_ context.Context, id agent.SessionID, m agent.ModelRef
 
 func (a *Agent) Modes(context.Context) ([]agent.Mode, error) {
 	return a.ModeList, a.record("Modes", "modes")
+}
+
+func (a *Agent) SessionMode(_ context.Context, id agent.SessionID) (string, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.SessionModes[id], a.Fail["SessionMode"]
 }
 
 // Starter provides chat.StarterKey: a new chat starts Start.

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -711,5 +712,30 @@ func TestUnknownConversationIsNotFound(t *testing.T) {
 		if !errors.As(err, &rpcErr) || rpcErr.Code != protocol.ErrCodeNotFound {
 			t.Errorf("%s of an unknown conversation = %v, want not_found", name, err)
 		}
+	}
+}
+
+func TestAConversationReportsItsMode(t *testing.T) {
+	dataDir := t.TempDir()
+	startTestServer(t, dataDir)
+	c, err := client.DialLocal(t.Context(), dataDir, client.Options{ClientType: "cli"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	for _, mode := range []string{"", "full"} {
+		s, err := c.Create(t.Context(), protocol.CreateSessionRequest{IdempotencyKey: "mode-" + mode, Directory: t.TempDir(),
+			Model: protocol.ModelRef{Provider: "wada-test", ID: "test-model"}, Mode: mode})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := c.SessionMode(t.Context(), s.ID)
+		if want := cmp.Or(mode, "ask"); err != nil || got != want {
+			t.Errorf("created in %q: mode %q, %v; want %q", mode, got, err, want)
+		}
+	}
+	var rpcErr *protocol.RPCError
+	if _, err := c.SessionMode(t.Context(), "nope"); !errors.As(err, &rpcErr) || rpcErr.Code != protocol.ErrCodeNotFound {
+		t.Errorf("mode of an unknown conversation = %v, want not_found", err)
 	}
 }

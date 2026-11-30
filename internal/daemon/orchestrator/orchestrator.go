@@ -1373,6 +1373,15 @@ func (o *Orchestrator) Modes(ctx context.Context) ([]protocol.Mode, error) {
 	return o.pig.Modes(ctx)
 }
 
+// SessionMode is a PiG conversation's mode; an external worker's harness
+// keeps its own, so it has none.
+func (o *Orchestrator) SessionMode(ctx context.Context, id string) (string, error) {
+	if w := o.getWorker(id); w != nil && !w.isPiG {
+		return "", nil
+	}
+	return o.pig.SessionMode(ctx, id)
+}
+
 func (o *Orchestrator) FindFiles(ctx context.Context, dir, query string, limit int) ([]protocol.FileEntry, error) {
 	return o.pig.FindFiles(ctx, dir, query, limit)
 }

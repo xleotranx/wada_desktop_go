@@ -1,6 +1,7 @@
 package pig
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"errors"
@@ -31,6 +32,22 @@ func (r *Runtime) Modes(context.Context) ([]protocol.Mode, error) {
 		{ID: modeAsk, Name: "Ask before changes", Description: "Read and search code freely; ask before editing files or running shell commands."},
 		{ID: modeFull, Name: "Work independently", Description: "Read, edit files and run commands in the selected workspace without individual approvals."},
 	}, nil
+}
+
+// SessionMode is the mode the conversation's next message runs in unless the
+// message selects another.
+func (r *Runtime) SessionMode(ctx context.Context, id string) (string, error) {
+	_, c, release, err := r.acquireConversation(id)
+	defer release()
+	if err != nil {
+		return "", err
+	}
+	if err = ctx.Err(); err != nil {
+		return "", err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return cmp.Or(c.rec.Mode, modeAsk), nil
 }
 
 func validMode(mode string) bool { return mode == "" || mode == modeAsk || mode == modeFull }

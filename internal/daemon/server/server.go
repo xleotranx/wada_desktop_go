@@ -1149,6 +1149,12 @@ func (s *Server) dispatchRPC(ctx context.Context, c *clientConn, method string, 
 			return nil, internalErr(err)
 		}
 		return protocol.RewindResponse{Session: id}, nil
+	case protocol.MethodSessionRunning:
+		var req protocol.SessionIDRequest
+		if err := json.Unmarshal(payload, &req); err != nil {
+			return nil, invalidErr(err)
+		}
+		return protocol.SessionRunning{Running: s.turnRunning(req.Session)}, nil
 	case protocol.MethodSessionChanges:
 		var req protocol.SessionIDRequest
 		if err := json.Unmarshal(payload, &req); err != nil {

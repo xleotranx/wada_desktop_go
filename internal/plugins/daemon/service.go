@@ -99,6 +99,14 @@ func (p *Plugin) Messages(ctx context.Context, id agent.SessionID) ([]agent.Mess
 	return out, nil
 }
 
+func (p *Plugin) Running(ctx context.Context, id agent.SessionID) (bool, error) {
+	cli, err := p.current()
+	if err != nil {
+		return false, err
+	}
+	return cli.Running(ctx, string(id))
+}
+
 func (p *Plugin) Send(ctx context.Context, req agent.Send) (agent.SendDisposition, error) {
 	cli, err := p.current()
 	if err != nil {

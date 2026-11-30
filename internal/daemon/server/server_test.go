@@ -320,6 +320,10 @@ func TestLiveStreamingApprovalAndTimelineCatchup(t *testing.T) {
 			}
 			switch ev.Kind {
 			case protocol.EventApprovalRequested:
+				// A client that opens the conversation now learns its turn runs.
+				if running, err := c.Running(t.Context(), s.ID); err != nil || !running {
+					t.Fatalf("running during the turn = %v, err = %v", running, err)
+				}
 				if err := c.Reply(t.Context(), protocol.ReplyRequest{
 					Session:  s.ID,
 					Approval: ev.Approval.ID,
@@ -329,6 +333,9 @@ func TestLiveStreamingApprovalAndTimelineCatchup(t *testing.T) {
 				}
 			case protocol.EventTurnSucceeded:
 				succeeded = true
+				if running, err := c.Running(t.Context(), s.ID); err != nil || running {
+					t.Fatalf("running after the turn = %v, err = %v", running, err)
+				}
 			case protocol.EventTurnFailed:
 				t.Fatalf("turn failed: %s", ev.Error)
 			case protocol.EventTextStarted, protocol.EventTextDelta, protocol.EventTextEnded,

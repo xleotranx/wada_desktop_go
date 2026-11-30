@@ -576,6 +576,14 @@ func (c *Client) Spawn(ctx context.Context, req protocol.SpawnRequest) (protocol
 	return out, c.Call(ctx, protocol.MethodSessionSpawn, req, &out)
 }
 
+// Running reports whether a turn of conversation id has started and not
+// ended.
+func (c *Client) Running(ctx context.Context, id string) (bool, error) {
+	var out protocol.SessionRunning
+	err := c.Call(ctx, protocol.MethodSessionRunning, protocol.SessionIDRequest{Session: id}, &out)
+	return out.Running, err
+}
+
 func (c *Client) Messages(ctx context.Context, id string) ([]protocol.Message, error) {
 	var out []protocol.Message
 	var fragments []byte

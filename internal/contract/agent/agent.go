@@ -480,6 +480,12 @@ type TextEvent struct {
 	Text    string
 }
 
+// TurnState tells a conversation opened mid-turn that its turn is running,
+// so the chat steers rather than sends until the turn ends.
+type TurnState interface {
+	Running(context.Context, SessionID) (bool, error)
+}
+
 // Approval is a permission the agent waits for before acting.
 // PendingApprovals restores tool approvals when a conversation is opened.
 type PendingApprovals interface {

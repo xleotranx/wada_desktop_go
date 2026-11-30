@@ -217,6 +217,7 @@ type read struct {
 	interactions  []agent.Interaction
 	questionsErr  error
 	sum           uint64
+	running       bool // a turn the app did not see start is going
 }
 
 // load reads the open conversation and builds the transcript from it. A read
@@ -236,6 +237,9 @@ func (p *Plugin) load() {
 		if pending, ok := backend.(agent.PendingInteractions); ok && err == nil {
 			r.interactions, r.questionsErr = pending.Pending(ctx, id)
 		}
+		if turns, ok := backend.(agent.TurnState); ok && err == nil {
+			r.running, _ = turns.Running(ctx, id)
+		}
 		if pending, ok := backend.(agent.PendingApprovals); ok && err == nil {
 			var approvalsErr error
 			r.approvals, approvalsErr = pending.PendingApprovals(ctx, id)
@@ -254,6 +258,9 @@ func (p *Plugin) load() {
 			return
 		}
 		p.attempt = p.agent.Status().Attempt
+		if r.running {
+			p.t.busy = true
+		}
 		if len(r.approvals) == 0 && r.questionsErr == nil && len(r.interactions) == 0 && r.sum != 0 && r.sum == p.t.read {
 			return
 		}
@@ -284,6 +291,7 @@ func (p *Plugin) load() {
 			}
 		}
 		p.t.load(r.messages, r.sum)
+		p.t.busy = r.running
 		p.t.rows = append(p.t.rows, notes...)
 		p.t.rows = append(p.t.rows, requests...)
 		for _, approval := range r.approvals {

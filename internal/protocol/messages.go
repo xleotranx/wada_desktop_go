@@ -21,6 +21,7 @@ const (
 	MethodSessionSpawn        = "agent.session.spawn"
 	MethodSessionRewind       = "agent.session.rewind"
 	MethodSessionChanges      = "agent.session.changes"
+	MethodSessionRunning      = "agent.session.running"
 
 	MethodModelsList      = "agent.models.list"
 	MethodModelsDefault   = "agent.models.default"
@@ -271,6 +272,12 @@ type Session struct {
 	Updated   int64    `json:"updated"`
 	Model     ModelRef `json:"model"`
 	Cost      float64  `json:"cost,omitempty"`
+}
+
+// SessionRunning answers agent.session.running: whether a turn of the
+// conversation has started and not ended.
+type SessionRunning struct {
+	Running bool `json:"running"`
 }
 
 type SessionQuery struct {

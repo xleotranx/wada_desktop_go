@@ -25,7 +25,7 @@ func runProjectCmd(ctx context.Context, c *client.Client, remote bool, args []st
 	case "ls":
 		fs := flag.NewFlagSet("project ls", flag.ContinueOnError)
 		archived := fs.Bool("archived", false, "Include archived projects")
-		if err := fs.Parse(args[1:]); err != nil {
+		if err := parseFlags(fs, args[1:]); err != nil {
 			return err
 		}
 		list, err := c.Projects(ctx, *archived)
@@ -85,7 +85,7 @@ func runWorkspaceCmd(ctx context.Context, c *client.Client, remote bool, args []
 		fs := flag.NewFlagSet("workspace ls", flag.ContinueOnError)
 		project := fs.String("project", "", "Only this project's")
 		archived := fs.Bool("archived", false, "Include archived workspaces")
-		if err := fs.Parse(args[1:]); err != nil {
+		if err := parseFlags(fs, args[1:]); err != nil {
 			return err
 		}
 		list, err := c.Workspaces(ctx, protocol.WorkspacesListRequest{Project: *project, Archived: *archived})
@@ -337,7 +337,7 @@ func parseCreate(ctx context.Context, c *client.Client, remote bool, name string
 	project := fs.String("project", "", "The project's ID")
 	dir := fs.String("dir", "", "The project's folder, when --project isn't given (default: the current one)")
 	wt := addWorktreeFlags(fs)
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args); err != nil {
 		return protocol.WorkspaceCreateRequest{}, err
 	}
 	id := *project

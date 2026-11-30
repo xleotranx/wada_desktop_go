@@ -194,6 +194,19 @@ func parseInterspersed(fs *flag.FlagSet, args []string) ([]string, error) {
 	}
 }
 
+// parseFlags parses fs from args, flags anywhere, and refuses an argument it
+// does not take rather than leaving it, and the flags after it, unread.
+func parseFlags(fs *flag.FlagSet, args []string) error {
+	pos, err := parseInterspersed(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(pos) > 0 {
+		return fmt.Errorf("%s takes no argument %q; use its flags", fs.Name(), pos[0])
+	}
+	return nil
+}
+
 func runHostCmd(dataDir string, args []string) error {
 	if len(args) == 0 {
 		return fmt.Errorf("usage: wada host <ls|add|remove>")
@@ -265,7 +278,7 @@ func runDaemonCmd(ctx context.Context, c *client.Client, args []string) error {
 	case "pair":
 		fs := flag.NewFlagSet("daemon pair", flag.ContinueOnError)
 		appURL := fs.String("app-url", "", "Web app base URL for #offer= link")
-		if err := fs.Parse(args[1:]); err != nil {
+		if err := parseFlags(fs, args[1:]); err != nil {
 			return err
 		}
 		resp, err := c.PairingOffer(ctx, *appURL)
@@ -279,7 +292,7 @@ func runDaemonCmd(ctx context.Context, c *client.Client, args []string) error {
 		fs := flag.NewFlagSet("daemon set-password", flag.ContinueOnError)
 		pw := fs.String("password", "", "Password to set (or use --clear)")
 		clearPW := fs.Bool("clear", false, "Clear daemon password and allow pairing token")
-		if err := fs.Parse(args[1:]); err != nil {
+		if err := parseFlags(fs, args[1:]); err != nil {
 			return err
 		}
 		target := *pw
@@ -340,7 +353,7 @@ func runProviders(ctx context.Context, c *client.Client, args []string) error {
 		name := fs.String("name", "", "Display name")
 		extraArgs := fs.String("args", "", "Space-separated ACP arguments")
 		desc := fs.String("description", "", "Short description")
-		if err := fs.Parse(args[1:]); err != nil {
+		if err := parseFlags(fs, args[1:]); err != nil {
 			return err
 		}
 		if strings.TrimSpace(*id) == "" || strings.TrimSpace(*bin) == "" {
@@ -384,7 +397,7 @@ func runProfiles(ctx context.Context, c *client.Client, remote bool, args []stri
 		mode := fs.String("mode", "", "Access mode: ask or full")
 		desc := fs.String("description", "", "Short profile description")
 		instructions := fs.String("instructions", "", "Opening instructions prepended to the first prompt")
-		if err := fs.Parse(args[1:]); err != nil {
+		if err := parseFlags(fs, args[1:]); err != nil {
 			return err
 		}
 		if strings.TrimSpace(*name) == "" {
@@ -416,7 +429,7 @@ func runProfiles(ctx context.Context, c *client.Client, remote bool, args []stri
 	}
 	fs := flag.NewFlagSet("profiles", flag.ContinueOnError)
 	dir := fs.String("dir", "", "Folder whose wada.json profiles to include (default: the current one, for a local daemon)")
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
 	d := *dir
@@ -440,7 +453,7 @@ func runProfiles(ctx context.Context, c *client.Client, remote bool, args []stri
 func runWorkers(ctx context.Context, c *client.Client, args []string) error {
 	fs := flag.NewFlagSet("workers", flag.ContinueOnError)
 	parent := fs.String("parent", "", "Filter by parent session ID")
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
 	list, err := c.Workers(ctx, *parent)
@@ -461,7 +474,7 @@ func runPRCmd(ctx context.Context, c *client.Client, remote bool, args []string)
 	case "status":
 		fs := flag.NewFlagSet("pr status", flag.ContinueOnError)
 		dir := fs.String("dir", "", "Worktree or repository directory (default: the current one, for a local daemon)")
-		if err := fs.Parse(args[1:]); err != nil {
+		if err := parseFlags(fs, args[1:]); err != nil {
 			return err
 		}
 		absDir, err := workDir(remote, *dir)
@@ -485,7 +498,7 @@ func runPRCmd(ctx context.Context, c *client.Client, remote bool, args []string)
 		body := fs.String("body", "", "Pull request body")
 		base := fs.String("base", "", "Base branch")
 		draft := fs.Bool("draft", false, "Open as draft pull request")
-		if err := fs.Parse(args[1:]); err != nil {
+		if err := parseFlags(fs, args[1:]); err != nil {
 			return err
 		}
 		if strings.TrimSpace(*title) == "" {
@@ -535,7 +548,7 @@ func runTerminalCmd(ctx context.Context, c *client.Client, remote bool, args []s
 		name := fs.String("name", "", "Terminal name")
 		cols := fs.Int("cols", 80, "Columns")
 		rows := fs.Int("rows", 24, "Rows")
-		if err := fs.Parse(args[1:]); err != nil {
+		if err := parseFlags(fs, args[1:]); err != nil {
 			return err
 		}
 		absDir, err := workDir(remote, *dir)
@@ -557,13 +570,14 @@ func runTerminalCmd(ctx context.Context, c *client.Client, remote bool, args []s
 	case "capture":
 		fs := flag.NewFlagSet("terminal capture", flag.ContinueOnError)
 		lines := fs.Int("lines", 200, "Maximum lines")
-		if err := fs.Parse(args[1:]); err != nil {
+		pos, err := parseInterspersed(fs, args[1:])
+		if err != nil {
 			return err
 		}
-		if fs.NArg() < 1 {
+		if len(pos) != 1 {
 			return fmt.Errorf("usage: wada terminal capture [--lines N] <id>")
 		}
-		resp, err := c.CaptureTerminal(ctx, fs.Arg(0), *lines)
+		resp, err := c.CaptureTerminal(ctx, pos[0], *lines)
 		if err != nil {
 			return err
 		}
@@ -663,7 +677,7 @@ func runList(ctx context.Context, c sessionLister, out io.Writer, args []string)
 	fs := flag.NewFlagSet("ls", flag.ContinueOnError)
 	dir := fs.String("dir", "", "Filter by directory")
 	workspace := fs.String("workspace", "", "Filter by workspace ID")
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
 	query := protocol.SessionQuery{Directory: *dir, Workspace: *workspace}
@@ -722,7 +736,7 @@ func runPrompt(ctx context.Context, c *client.Client, remote bool, args []string
 	wt := addWorktreeFlags(fs)
 	provider := fs.String("provider", "", "Agent provider/harness ID (default embedded PiG, or the profile's)")
 	profile := fs.String("profile", "", "Agent profile: its harness, and instructions at the start of the prompt")
-	mode := fs.String("mode", "ask", "Access mode: ask or full")
+	mode := fs.String("mode", "", "Access mode: ask or full (default: the profile's, else ask)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}

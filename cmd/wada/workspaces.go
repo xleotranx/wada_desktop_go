@@ -92,15 +92,7 @@ func runWorkspaceCmd(ctx context.Context, c *client.Client, remote bool, args []
 		if err != nil {
 			return err
 		}
-		tw := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
-		for _, w := range list {
-			state := string(w.Isolation)
-			if w.Archived != 0 {
-				state += ", archived"
-			}
-			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", w.ID, w.Project, w.Branch, w.Directory, state)
-		}
-		return tw.Flush()
+		return printWorkspacesTo(os.Stdout, list)
 	case "create":
 		req, err := parseCreate(ctx, c, remote, "workspace create", args[1:])
 		if err != nil {
@@ -390,3 +382,17 @@ func cmpOr(a, b string) string {
 
 // newWorktreeTimeout bounds making a worktree, which fetches first.
 const newWorktreeTimeout = 2 * time.Minute
+
+// printWorkspacesTo lists workspaces one to a line, with the user's title
+// last since it may have spaces.
+func printWorkspacesTo(out io.Writer, list []protocol.WorkspaceInfo) error {
+	tw := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
+	for _, w := range list {
+		state := string(w.Isolation)
+		if w.Archived != 0 {
+			state += ", archived"
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", w.ID, w.Project, w.Branch, w.Directory, state, w.Title)
+	}
+	return tw.Flush()
+}

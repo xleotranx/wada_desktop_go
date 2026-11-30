@@ -102,7 +102,9 @@ section with the work panel's switch.
 - One message at a time: the composer is a Stop button while a message is on its way
   or a turn runs.
 - When the connection drops mid-turn, the turn is settled with a note. When a new
-  connection attempt becomes ready, the open conversation is reloaded.
+  connection attempt becomes ready, the open conversation is reloaded. A backend
+  that restarts mid-turn may report the round's calls again; each call stays on
+  the row its ID already has, finished or not, until the turn settles.
 - A note that history failed to load goes when a later read works; other notes
   survive a reload.
 - Sending waits for history to load. If live events overtake a history request,

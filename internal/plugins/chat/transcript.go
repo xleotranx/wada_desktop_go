@@ -65,7 +65,7 @@ type transcript struct {
 	rows    []*row
 	nextID  uint64
 	live    map[textKey]*row
-	tools   map[string]*row
+	tools   map[string]*row       // calls by ID until the turn settles, finished ones too: a repeated event lands on its row
 	started map[string]agent.Tool // what ToolStarted said of a call, by ID
 	busy    bool
 	// read is the readSum of the read the rows were built from, until
@@ -139,8 +139,9 @@ func (t *transcript) load(messages []agent.Message, sum uint64) {
 						running := part.Tool.Status == "running"
 						r := t.add(&row{kind: rowTool, tool: newToolRow(*part.Tool, running)})
 						// A call still running, as when the conversation opens
-						// mid-turn, finishes through live events on this row.
-						if running && part.Tool.ID != "" {
+						// mid-turn, finishes through live events on this row;
+						// a finished one the backend reports again stays one row.
+						if part.Tool.ID != "" {
 							t.tools[part.Tool.ID] = r
 						}
 					}
@@ -182,7 +183,6 @@ func (t *transcript) apply(ev agent.Event) {
 			done.Kind, done.Name = r.tool.kind, cmp.Or(done.Name, r.tool.name)
 		}
 		r.tool = newToolRow(done, false)
-		delete(t.tools, ev.Tool.ID)
 		delete(t.started, ev.Tool.ID)
 	case agent.ApprovalRequested:
 		if !slices.ContainsFunc(t.rows, func(r *row) bool { return r.approval != nil && r.approval.ID == ev.Approval.ID }) {

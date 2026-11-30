@@ -277,7 +277,8 @@ func TestProfilesStartNewChats(t *testing.T) {
 	h, p, fa, _ := startTestPlugin(t)
 	fa.profiles = map[string][]agent.Profile{"/repo": {
 		{Name: "reviewer", Provider: "claude", Description: "Reviews the diff", Source: agent.ProfileProject},
-		{Name: "planner", Instructions: "Plan first.", Source: agent.ProfileUser},
+		{Name: "planner", Instructions: "Plan first.", Source: agent.ProfileUser,
+			Model: agent.ModelRef{Provider: "acme", ID: "fast"}, Effort: "high", Mode: "full"},
 	}}
 	kernel.Emit(h, chatcontract.Changed, chatcontract.Conversation{Directory: "/repo"})
 	waitCond(t, h, "the folder's profiles load", func() bool { return len(p.profiles) == 2 })
@@ -293,8 +294,13 @@ func TestProfilesStartNewChats(t *testing.T) {
 		t.Fatalf("outgoing = %+v, err=%v", out, err)
 	}
 	p.choose(profilePrefix + "planner")
-	out, _, err = p.outgoing(chatcontract.Draft{Directory: "/repo", Text: "hi"})
-	if err != nil || out.Profile != "planner" || out.Provider != "" {
+	fast := agent.ModelRef{Provider: "acme", ID: "fast", Variant: "high"}
+	if st := p.Starting(); st != (chatcontract.Start{Profile: "planner", Model: fast, Mode: "full"}) {
+		t.Fatalf("starting %+v", st)
+	}
+	// The profile's model and mode come before the composer's.
+	out, _, err = p.outgoing(chatcontract.Draft{Directory: "/repo", Text: "hi", Mode: "ask"})
+	if err != nil || out.Profile != "planner" || out.Provider != "" || out.Model != fast || out.Mode != "full" {
 		t.Fatalf("outgoing with the embedded profile = %+v, err=%v", out, err)
 	}
 	p.choose("pig")

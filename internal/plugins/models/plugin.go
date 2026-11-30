@@ -154,6 +154,8 @@ func (p *Plugin) outgoing(d chat.Draft) (chat.Draft, func(), error) {
 func (p *Plugin) current() agent.ModelRef {
 	conv := p.chat.Current()
 	switch {
+	case conv.Session == "" && !p.starting(conv).Model.IsZero():
+		return p.starting(conv).Model
 	case conv.Session == "":
 		if m := p.newModel.Get(); !m.IsZero() {
 			return m
@@ -164,6 +166,18 @@ func (p *Plugin) current() agent.ModelRef {
 		return conv.Model
 	}
 	return p.fallback
+}
+
+// starting is what the chosen agent fixes for a new chat; a stored
+// conversation already has its model.
+func (p *Plugin) starting(conv chat.Conversation) chat.Start {
+	if conv.Session != "" {
+		return chat.Start{}
+	}
+	if s, ok := kernel.Use(p.ctx, chat.StarterKey); ok {
+		return s.Starting()
+	}
+	return chat.Start{}
 }
 
 func (p *Plugin) find(ref agent.ModelRef) *agent.Model {
@@ -210,12 +224,27 @@ func (p *Plugin) label(ref agent.ModelRef) string {
 
 // view is the model picker, with the effort picker beside it for a model that
 // has efforts.
+//
+// A new chat's chosen agent may fix the model: an external harness's CLI
+// chooses its own, and a profile's model shows read-only.
 func (p *Plugin) view(c *ui.Context) {
-	if agent.ExternalHarness(p.chat.Current().Provider) {
+	conv := p.chat.Current()
+	start := p.starting(conv)
+	if agent.ExternalHarness(cmp.Or(conv.Provider, start.Provider)) {
 		return // its CLI chooses the model
 	}
 	pal := native.PaletteFor(c)
 	ref := p.current()
+	if !start.Model.IsZero() {
+		c.Key("profile-model")
+		label := p.label(ref)
+		if ref.Variant != "" {
+			label += " · " + effortDisplay(ref.Variant)
+		}
+		onechat.Chip(c, label, onechat.ChipOptions{Icon: lucide.Cpu, ReadOnly: true}).
+			MinWidth(70).MaxWidth(280).Tooltip("Model: " + label + ", set by " + start.Profile)
+		return
+	}
 	options := make([]onechat.Option, 0, len(p.catalog))
 	hidden := p.hiddenSet()
 	for _, m := range p.catalog {

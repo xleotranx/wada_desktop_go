@@ -77,6 +77,7 @@ func (*Plugin) Manifest() kernel.Manifest {
 		Title:       "Agents",
 		Description: "Select an agent harness, supervise external CLI workers, and inspect their diffs.",
 		Requires:    []kernel.Named{agent.ServiceKey, chat.ControllerKey, shell.HostKey},
+		Provides:    []kernel.Named{chat.StarterKey},
 	}
 }
 
@@ -109,6 +110,9 @@ func (p *Plugin) Setup(c *kernel.Context) error {
 		p.reloadWorkspaceState()
 	}
 
+	if err := kernel.Provide[chat.Starter](c, chat.StarterKey, p); err != nil {
+		return err
+	}
 	// Stamp chosen harness early on new chats before outgoing attachments/models commit.
 	kernel.Transform(c, chat.Outgoing, -15, p.outgoing)
 	// After every transform that adds files or skills.
@@ -175,12 +179,34 @@ func (p *Plugin) follow(conv chat.Conversation) {
 	}
 }
 
+// Starting is the agent the new chat will start, with the chosen profile's
+// model and mode.
+func (p *Plugin) Starting() chat.Start {
+	st := chat.Start{Provider: p.selectedProvider}
+	if st.Provider == agent.EmbeddedHarness {
+		st.Provider = ""
+	}
+	if prof, ok := p.profile(p.selectedProfile); ok {
+		st.Profile, st.Model, st.Mode = prof.Name, prof.Model, prof.Mode
+		if !st.Model.IsZero() && st.Model.Variant == "" {
+			st.Model.Variant = prof.Effort
+		}
+	}
+	return st
+}
+
 func (p *Plugin) outgoing(d chat.Draft) (chat.Draft, func(), error) {
 	if d.Session != "" {
 		return d, nil, nil
 	}
-	if prof, ok := p.profile(p.selectedProfile); ok {
-		d.Profile = prof.Name
+	if st := p.Starting(); st.Profile != "" {
+		// The profile's model and mode come before the composer's, which
+		// shows them while the profile is chosen.
+		d.Profile = st.Profile
+		if !st.Model.IsZero() {
+			d.Model = st.Model
+		}
+		d.Mode = cmp.Or(st.Mode, d.Mode)
 	}
 	chosen := p.selectedProvider
 	if !agent.ExternalHarness(chosen) {

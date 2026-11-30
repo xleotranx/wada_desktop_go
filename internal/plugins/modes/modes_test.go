@@ -76,6 +76,34 @@ func TestTheChosenModeGoesWithEveryMessage(t *testing.T) {
 	}
 }
 
+func TestAProfilesModeStandsInForTheChoice(t *testing.T) {
+	st := &plugintest.Starter{Start: chat.Start{Profile: "chief", Mode: "plan"}}
+	h, p, _, c := start(t, kerneltest.NewStore(), st.New)
+	tt := picker(p)
+	if !tt.HasText("Plan") || tt.HasText("Build") {
+		t.Fatalf("a profile's mode %q", tt.Texts())
+	}
+	if tt.Click("Plan") == nil {
+		tt.Frame()
+		h.Flush()
+		if tt.HasText("Build") {
+			t.Fatal("a profile's mode opened the picker")
+		}
+	}
+
+	st.Start = chat.Start{Provider: "claude"}
+	if tt = picker(p); len(tt.Texts()) != 0 {
+		t.Fatalf("an external harness shows a mode: %q", tt.Texts())
+	}
+
+	// A stored conversation has its own mode.
+	c.Conv = chat.Conversation{Session: "s1"}
+	st.Start = chat.Start{Profile: "chief", Mode: "plan"}
+	if tt = picker(p); !tt.HasText("Build") {
+		t.Fatalf("a stored conversation %q", tt.Texts())
+	}
+}
+
 func TestThePickerSitsWithTheSecondaryControls(t *testing.T) {
 	h, _, _, _ := start(t, kerneltest.NewStore())
 	if len(kernel.Items(h, chat.ComposerPrimary)) != 0 || len(kernel.Items(h, chat.ComposerAccessory)) != 1 {

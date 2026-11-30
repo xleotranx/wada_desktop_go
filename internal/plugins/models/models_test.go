@@ -79,6 +79,31 @@ func TestNewChatUsesTheChosenModel(t *testing.T) {
 	}
 }
 
+func TestAProfilesModelStandsInForTheChoice(t *testing.T) {
+	high := beta
+	high.Variant = "high"
+	st := &plugintest.Starter{Start: chat.Start{Profile: "chief", Model: high}}
+	_, p, _, c, _ := start(t, kerneltest.NewStore(), st.New)
+	tt := ui.NewTester(p.view, 900, 600)
+	tt.Frame()
+	if !tt.HasText("Beta · High") || tt.HasText("Alpha") || tt.HasText("Default") {
+		t.Fatalf("a profile's model %q", tt.Texts())
+	}
+
+	st.Start = chat.Start{Provider: "claude"}
+	tt.Frame()
+	if len(tt.Texts()) != 0 {
+		t.Fatalf("an external harness shows a model: %q", tt.Texts())
+	}
+
+	c.Conv = chat.Conversation{Session: "s1", Model: alpha}
+	st.Start = chat.Start{Profile: "chief", Model: high}
+	tt.Frame()
+	if !tt.HasText("Alpha") {
+		t.Fatalf("a stored conversation %q", tt.Texts())
+	}
+}
+
 func TestThePickerReloadsWhenTheCatalogChanges(t *testing.T) {
 	h, p, a, _, _ := start(t, kerneltest.NewStore())
 	tt := ui.NewTester(p.view, 900, 600)

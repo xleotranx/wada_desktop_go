@@ -17,6 +17,9 @@ const PageID = "chat.conversation"
 
 var (
 	ControllerKey = kernel.NewKey[Controller]("chat.controller")
+	// StarterKey is the plugin that chooses which agent a new chat starts.
+	// The composer's model and mode stand aside for what it chooses.
+	StarterKey = kernel.NewKey[Starter]("chat.starter")
 
 	// Changed is emitted when the open conversation, its title, its folder
 	// or its model changes.
@@ -213,6 +216,22 @@ type Draft struct {
 	Text      string
 	Files     []agent.File     // sent with the message
 	Skills    []agent.SkillRef // attached to the message
+}
+
+// Starter chooses the agent a new chat's first message starts. Call it on
+// the UI thread; it only reads state.
+type Starter interface {
+	Starting() Start
+}
+
+// Start is the agent a new chat will start: a harness, and an agent profile
+// that may fix its model and mode. Outgoing gives a new conversation the
+// profile's model and mode, so the composer shows those instead of its own.
+type Start struct {
+	Provider string         // a harness ID; empty is the embedded agent
+	Profile  string         // an agent profile's name, or empty
+	Model    agent.ModelRef // the profile's; zero leaves the composer's choice
+	Mode     string         // the profile's; empty leaves the composer's choice
 }
 
 // Controller navigates the chat view. Call it on the UI thread.

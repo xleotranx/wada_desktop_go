@@ -390,7 +390,9 @@ in both new and existing conversations. It reads the catalog when a new connecti
 attempt is ready and again on `agent.ModelsChanged`, which the backend emits for its
 own provider changes and for the server's catalog notices. A new conversation starts
 with the chosen model, saved in settings and set as `Draft.Model` through
-`chat.Outgoing` while the backend still offers it.
+`chat.Outgoing` while the backend still offers it. While the new chat's
+`chat.StarterKey` chooses a profile with a model, the picker gives way to that model
+and its effort, read-only; while it chooses an external harness, the picker is hidden.
 Its Models settings section uses a compact checklist with collapsible provider groups
 and Enable all / Disable all actions for the models matching the search. Model IDs
 appear in tooltips and remain searchable. Search reveals matching models even inside
@@ -414,7 +416,10 @@ it comes or goes. Its picker goes in `chat.ComposerAccessory`, as a quiet text c
 when there is more than one choice across backend modes. A choice applies once the frame is done.
 The mode choice is saved in settings and applied to every message through
 `chat.Outgoing`. With no valid saved choice, the first offered mode is used; a backend
-without modes keeps its own behavior. Chat passes `Draft.Mode` to `Send.Mode`; the
+without modes keeps its own behavior. While a new chat's `chat.StarterKey` chooses a
+profile with a mode, the picker gives way to that mode, read-only, and while it
+chooses an external harness it is hidden. The profile's mode goes with the first
+message only; later messages take the picker's. Chat passes `Draft.Mode` to `Send.Mode`; the
 backend selects it before sending the prompt.
 
 ## Usage
@@ -857,8 +862,11 @@ and `shell.HostKey`, and uses optional `agent.HarnessesKey`, `agent.ProfilesKey`
   trigger, before `Draft.Provider` is stamped at `chat.Outgoing` order `-15`) so users can
   target embedded PiG or an external CLI harness (Claude Code, Codex, Pi, ACP), or
   an agent profile of the new chat's folder, grouped as the user's and the
-  project's. A profile sets the harness to its own and stamps `Draft.Profile`;
-  when the folder changes to one without it, the choice goes back to PiG.
+  project's. A profile sets the harness to its own and stamps `Draft.Profile`,
+  and its model (with its effort) and mode, before the model and mode pickers'
+  transforms, which keep what is set. The plugin provides `chat.StarterKey`, so
+  those pickers show what the first message will start. When the folder changes
+  to one without the profile, the choice goes back to PiG.
 - **Text only.** An external harness's conversation (`agent.ExternalHarness`)
   takes a message's text. At `chat.Outgoing` order `5000`, after every transform
   that adds files or skills, the plugin refuses a draft for one that

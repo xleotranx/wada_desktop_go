@@ -150,7 +150,9 @@ leaves active `wadad` runs intact. Desktop chat refreshes pending tool approvals
 through `agent.approvals.pending` when it opens or reconnects to a conversation,
 and asks `agent.session.running` whether a turn has started and not ended, which
 `wadad` answers from the turn events it has sent; a conversation opened mid-turn
-then steers that turn rather than sending a new message.
+then steers that turn rather than sending a new message. The tabs ask the same,
+with pending questions, for every conversation tab. A conversation the backend
+doesn't have is `not_found`.
 **Restart Daemon** restarts an attached
 desktop-managed daemon and creates a new connection generation; generations increase
 across plugin activations. Old services return `ErrNotConnected`.

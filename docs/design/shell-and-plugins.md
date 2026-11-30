@@ -79,7 +79,9 @@ section with the work panel's switch.
   offered selection, a text input, or a multiline editor. Submission disables the
   card until its answer completes; a failed answer is reported without retrying.
   Questions are removed on success or when the turn settles.
-- A turn's steps show as they happen. Once it settles, its work — from its first
+- A turn's steps show as they happen. A tool call reads in the present tense
+  ("Running command") until it finishes, as while it waits for approval, or its
+  turn ends; then in the past ("Ran command"). Once it settles, its work — from its first
   words or tool call through its last tool call — folds under one "Worked · N
   steps" header, closed, and the answer after it stands alone. Opening the header
   shows the steps as they were. Of the agent's words, only that answer offers
@@ -327,7 +329,13 @@ the `shell.Strip` view and its dialogs (`shell.Overlays`).
   unread when a turn ends while the tab is not on show (an interrupted turn is not),
   idle otherwise. Showing the tab clears unread. `SessionRenamed` and the workspace
   record keep titles current. States are kept for conversations without a tab as
-  well; only a change to a tab on the strip asks for a frame.
+  well; only a change to a tab on the strip asks for a frame. Events tell only
+  what the app sees, so once the tabs are restored, when an existing conversation
+  gets a tab, and whenever the backend becomes ready, the plugin asks it
+  (`agent.PendingApprovals`, `agent.PendingInteractions`, `agent.TurnState`)
+  what each conversation tab is doing: waiting, working, or neither, which
+  settles a stale working or waiting tab and leaves unread as it is. A tab an
+  event changed meanwhile keeps the event's state.
 - A tab's marker is its state: a spinner while working, a square while waiting, a
   dot while unread; a new chat shows a plus.
 - Each tab keeps the text typed and not sent in it. On `chat.Leaving` the text is

@@ -65,7 +65,22 @@ func (e *engine) onViewUpdate(c *conversation, view durableharness.ConversationV
 	t := &c.translator
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	events, ended := t.translate(live, view.Entries)
+	for _, ev := range events {
+		e.emit(ev)
+	}
+	if ended {
+		// Update cached session timestamp/cost off the observer callback.
+		e.spawn(func(ctx context.Context) {
+			e.refreshConversationMeta(ctx, c)
+		})
+	}
+}
 
+// translate turns one live state of the conversation, and the entries of the
+// view it came in, into the events it adds to those already sent; ended
+// reports that it ends the turn. The caller holds t.mu.
+func (t *translator) translate(live *durableharness.LiveState, entries []durable.EntryRecord) (events []protocol.Event, ended bool) {
 	if t.emittedText == nil {
 		t.emittedText = map[int]string{}
 	}
@@ -76,15 +91,24 @@ func (e *engine) onViewUpdate(c *conversation, view durableharness.ConversationV
 		t.toolOutput = map[string]string{}
 	}
 
-	emit := func(ev protocol.Event) { ev.Session = t.session; e.emit(ev) }
+	emit := func(ev protocol.Event) { ev.Session = t.session; events = append(events, ev) }
 	emitText := func(kind protocol.EventKind, index int, delta, full string) {
 		emit(protocol.Event{
 			Kind: kind,
 			Text: &protocol.TextEvent{Message: t.message, Ordinal: index, Delta: delta, Text: full},
 		})
 	}
-	flushText := func() {
+	// flushText ends the streamed text blocks. When the generation was
+	// committed, final is its message: the live message is a throttled
+	// partial, so the text it never showed is sent before the block ends.
+	flushText := func(final []ai.AssistantContentBlock) {
 		for idx, full := range t.emittedText {
+			if idx < len(final) {
+				if b, ok := final[idx].(ai.TextContent); ok && full != "" && len(b.Text) > len(full) && strings.HasPrefix(b.Text, full) {
+					emitText(protocol.EventTextDelta, idx, b.Text[len(full):], "")
+					full = b.Text
+				}
+			}
 			emitText(protocol.EventTextEnded, idx, "", full)
 		}
 		clear(t.emittedText)
@@ -104,7 +128,7 @@ func (e *engine) onViewUpdate(c *conversation, view durableharness.ConversationV
 	if live.Generation != nil && live.Generation.Message != nil {
 		if t.genAttempt != live.Generation.Attempt || t.message == "" {
 			if len(t.emittedText) > 0 {
-				flushText()
+				flushText(nil)
 			}
 			t.genAttempt = live.Generation.Attempt
 			t.serial++
@@ -130,7 +154,7 @@ func (e *engine) onViewUpdate(c *conversation, view durableharness.ConversationV
 			}
 		}
 	} else if len(t.emittedText) > 0 {
-		flushText()
+		flushText(lastAssistant(entries))
 	}
 
 	// Tool round slots.
@@ -156,7 +180,7 @@ func (e *engine) onViewUpdate(c *conversation, view durableharness.ConversationV
 			}
 			status := "completed"
 			if slot.Entry != nil {
-				for _, entry := range view.Entries {
+				for _, entry := range entries {
 					if entry.Id == *slot.Entry {
 						for _, m := range entry.Model {
 							if tr, ok := m.(ai.ToolResultMessage); ok {
@@ -187,7 +211,7 @@ func (e *engine) onViewUpdate(c *conversation, view durableharness.ConversationV
 	// Turn end.
 	if t.running && live.Run == nil {
 		if len(t.emittedText) > 0 {
-			flushText()
+			flushText(lastAssistant(entries))
 		}
 		t.running = false
 		t.genAttempt = 0
@@ -209,12 +233,22 @@ func (e *engine) onViewUpdate(c *conversation, view durableharness.ConversationV
 			}
 		}
 		emit(protocol.Event{Kind: kind, Error: errMsg})
-
-		// Update cached session timestamp/cost off the observer callback.
-		e.spawn(func(ctx context.Context) {
-			e.refreshConversationMeta(ctx, c)
-		})
+		ended = true
 	}
+	return events, ended
+}
+
+// lastAssistant is the content of the newest assistant message in entries.
+func lastAssistant(entries []durable.EntryRecord) []ai.AssistantContentBlock {
+	for i := len(entries) - 1; i >= 0; i-- {
+		model := entries[i].Model
+		for j := len(model) - 1; j >= 0; j-- {
+			if m, ok := model[j].(ai.AssistantMessage); ok {
+				return m.Content
+			}
+		}
+	}
+	return nil
 }
 
 func (e *engine) refreshConversationMeta(ctx context.Context, c *conversation) {

@@ -207,7 +207,8 @@ the conversations of active workspaces, each with its workspace's name.
 With nothing typed it lists, in groups: the conversations open in tabs (from
 `tabs.ServiceKey`, when there is one), the five newest others ("Earlier"), the five
 workspaces worked in last ("Projects", by their newest conversation or when they were
-created, each with its count of chats and its directory), then the commands. Typing filters all of them with one matcher, older conversations
+created, each with its count of chats and its directory; a worktree also names its
+project), then the commands. Typing filters all of them with one matcher, older conversations
 included. Choosing runs the command, opens the conversation through
 `chat.Controller` (the tabs follow), or starts a new chat in the workspace, once the
 handler that chose it has returned. The query is dropped each time the palette opens.

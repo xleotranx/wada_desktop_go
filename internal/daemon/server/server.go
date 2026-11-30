@@ -66,9 +66,9 @@ type Backend interface {
 	Changes(ctx context.Context, id string) ([]protocol.FileChange, error)
 	Models(ctx context.Context) ([]protocol.Model, error)
 	DefaultModel(ctx context.Context) (protocol.ModelRef, error)
-	// Generate asks the default model for a short piece of text outside any
-	// conversation.
-	Generate(ctx context.Context, system, prompt string) (string, error)
+	// Generate asks a model for a short piece of text outside any
+	// conversation: ref, or the default model when ref is zero or unknown.
+	Generate(ctx context.Context, ref protocol.ModelRef, system, prompt string) (string, error)
 	SetModel(ctx context.Context, id string, ref protocol.ModelRef) error
 	Modes(ctx context.Context) ([]protocol.Mode, error)
 	FindFiles(ctx context.Context, dir, query string, limit int) ([]protocol.FileEntry, error)

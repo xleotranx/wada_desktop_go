@@ -182,6 +182,29 @@ func TestArchiveAsksBeforeDiscardingWork(t *testing.T) {
 	}
 }
 
+// A worktree's Changes tab has no conversation open, but Commit…, Archive and
+// Create Pull Request… still act on its workspace.
+func TestTheWorkspaceOnShowIsCurrentWithoutAConversation(t *testing.T) {
+	f, _, strip := startWithRecord(t, agent.WorkspaceConfig{})
+	w := agent.Workspace{ID: "wks:/w/app-x", Project: "prj:/w/app", Isolation: agent.IsolateWorktree,
+		Directory: "/w/app-x", Branch: "wada/x"}
+	f.ws.Extra = []agent.Workspace{w}
+	f.chat.Open(agent.Session{ID: "s1", Directory: "/w/app"})
+	strip.Current = tabs.Tab{ID: "changes", Kind: tabs.Pane, Folder: w.Directory}
+	if got, ok := f.p.current(); !ok || got.ID != w.ID {
+		t.Fatalf("current is %+v %v on the worktree's tab", got, ok)
+	}
+	for _, e := range kernel.Items(f.h, kernel.Commands) {
+		if e.ID == CommitID {
+			kernel.Invoke(f.h, e, func(c kernel.Command) {
+				if c.Enabled != nil && !c.Enabled() {
+					t.Fatal("Commit… is disabled on the worktree's tab")
+				}
+			})
+		}
+	}
+}
+
 func TestAProjectDirectoryHasNoWorkspaceSection(t *testing.T) {
 	f := start(t)
 	f.chat.Open(agent.Session{ID: "s1", Directory: "/w/app"})

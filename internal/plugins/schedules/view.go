@@ -150,7 +150,7 @@ func lastRun(sc agent.Schedule, pal native.Palette) (string, ui.Color) {
 	case agent.ScheduleSkipped:
 		return "Skipped " + at + ": " + sc.LastError, pal.Warning
 	case agent.ScheduleFailed:
-		return "Failed " + at + ": " + sc.LastError, pal.DangerText
+		return "Failed " + at + ": " + sc.LastError, pal.Danger
 	case agent.ScheduleNotRun:
 	}
 	return "", pal.Muted
@@ -222,7 +222,7 @@ func (p *Plugin) formView(c *ui.Context, pal native.Palette, title string) {
 		})
 	}
 	if f.problem != "" {
-		ui.Text(c, f.problem).FontSize(12).TextColor(pal.DangerText)
+		ui.Text(c, f.problem).FontSize(12).TextColor(pal.Danger)
 	}
 	ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
 		components.Button(c, "Cancel", components.ButtonSecondary).OnClick(func() { f.on = false })

@@ -30,7 +30,7 @@ func (p *Plugin) paneView(c *ui.Context, t tabs.Tab) {
 			tool(c, pal, lucide.ExternalLink, "Open in your browser", false, func() { p.host.OpenURL(Normalize(pg.address)) })
 		})
 		if pg.problem != "" {
-			ui.Text(c, pg.problem).FontSize(12).TextColor(pal.DangerText).Padding(0, 12)
+			ui.Text(c, pg.problem).FontSize(12).TextColor(pal.Danger).Padding(0, 12)
 		}
 		if pg.view != nil {
 			c.Key("page")

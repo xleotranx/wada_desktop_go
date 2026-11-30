@@ -183,9 +183,10 @@ func (o *Orchestrator) rehydratePiGWorkers(ctx context.Context) {
 	}
 }
 
-// Generate asks the embedded PiG runtime's default model for text.
-func (o *Orchestrator) Generate(ctx context.Context, system, prompt string) (string, error) {
-	return o.pig.Generate(ctx, system, prompt)
+// Generate asks a model of the embedded PiG runtime for text: ref, or its
+// default.
+func (o *Orchestrator) Generate(ctx context.Context, ref protocol.ModelRef, system, prompt string) (string, error) {
+	return o.pig.Generate(ctx, ref, system, prompt)
 }
 
 func (o *Orchestrator) Events() <-chan protocol.Event { return o.events }
@@ -513,21 +514,38 @@ func (w *managedWorker) finalizeTurnLocked(status protocol.WorkerStatus, lastErr
 	w.info.LastError = lastErr
 	w.turnOpen = false
 	clear(w.approvals) // nothing waits on a finished turn's approvals
-	parts := slices.Clone(w.activeTools)
-	if text := strings.TrimSpace(w.activeText.String()); text != "" {
-		parts = append(parts, protocol.Part{Kind: protocol.PartText, Text: text})
-	}
-	if len(parts) > 0 {
+	if m, ok := w.activeMessageLocked(); ok {
 		w.msgSeq++
-		w.msgs = append(w.msgs, protocol.Message{
-			ID:    fmt.Sprintf("%s_m%d", w.info.ID, w.msgSeq),
-			Role:  protocol.RoleAssistant,
-			Parts: parts,
-			Model: protocol.ModelRef{Provider: w.info.Provider, ID: w.info.Provider},
-		})
+		w.msgs = append(w.msgs, m)
 	}
 	w.activeText.Reset()
 	w.activeTools = nil
+}
+
+// activeMessageLocked is the open turn's work so far as the message it
+// becomes when the turn ends; ok is false while it has none.
+func (w *managedWorker) activeMessageLocked() (protocol.Message, bool) {
+	parts := make([]protocol.Part, 0, len(w.activeTools)+1)
+	for _, p := range w.activeTools {
+		if p.Tool != nil {
+			t := *p.Tool
+			t.Output = slices.Clone(t.Output)
+			p.Tool = &t
+		}
+		parts = append(parts, p)
+	}
+	if text := strings.TrimSpace(w.activeText.String()); text != "" {
+		parts = append(parts, protocol.Part{Kind: protocol.PartText, Text: text})
+	}
+	if len(parts) == 0 {
+		return protocol.Message{}, false
+	}
+	return protocol.Message{
+		ID:    fmt.Sprintf("%s_m%d", w.info.ID, w.msgSeq+1),
+		Role:  protocol.RoleAssistant,
+		Parts: parts,
+		Model: protocol.ModelRef{Provider: w.info.Provider, ID: w.info.Provider},
+	}, true
 }
 
 func (o *Orchestrator) notifyWaiters(workerID string) {
@@ -951,7 +969,12 @@ func (o *Orchestrator) Messages(ctx context.Context, id string) ([]protocol.Mess
 	if w := o.getWorker(id); w != nil && !w.isPiG {
 		w.mu.Lock()
 		defer w.mu.Unlock()
-		return slices.Clone(w.msgs), nil
+		msgs := slices.Clone(w.msgs)
+		// A turn still going shows the work it has done so far.
+		if m, ok := w.activeMessageLocked(); ok && w.turnOpen {
+			msgs = append(msgs, m)
+		}
+		return msgs, nil
 	}
 	return o.pig.Messages(ctx, id)
 }

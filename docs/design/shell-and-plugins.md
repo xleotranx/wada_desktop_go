@@ -801,7 +801,8 @@ and `shell.HostKey`, and uses optional `agent.WorktreesKey`:
   Create waits for the backend, then opens a new chat in the workspace; a failure
   stays in the dialog.
 - **Archive Workspace…** (`worktrees.archive`, File), enabled in a worktree
-  workspace, asks first. When the backend refuses for uncommitted files or unpushed
+  workspace, asks first. It and Commit… and Create Pull Request… act on the
+  workspace on show, the tab strip's space, whichever of its tabs is active. When the backend refuses for uncommitted files or unpushed
   commits (`agent.ErrWorkUnsaved`) it says what would be lost and offers Discard and
   archive. Other failures show a toast.
 - **Restore Workspace…** (`worktrees.restore`, File) reads the archived workspaces

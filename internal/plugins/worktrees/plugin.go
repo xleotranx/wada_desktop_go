@@ -182,9 +182,14 @@ func (p *Plugin) here() (agent.Workspace, bool) {
 	return w, true
 }
 
-// current is the worktree workspace the open conversation works in.
+// current is the worktree workspace on show: the space of the tab strip,
+// which holds a Changes or terminal tab as well as the conversation, or
+// without tabs the open conversation's.
 func (p *Plugin) current() (agent.Workspace, bool) {
 	dir := p.chat.Current().Directory
+	if t, ok := kernel.Use(p.ctx, tabs.ServiceKey); ok {
+		dir = t.Space()
+	}
 	if dir == "" {
 		return agent.Workspace{}, false
 	}

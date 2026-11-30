@@ -795,15 +795,22 @@ func (r *Runtime) Rewind(ctx context.Context, id, msg string) (string, error) {
 	return forkSID, nil
 }
 
-// Generate asks the default model for a short piece of text outside any
-// conversation, such as a branch name or a commit message.
-func (r *Runtime) Generate(ctx context.Context, system, prompt string) (string, error) {
+// Generate asks a model for a short piece of text outside any conversation,
+// such as a branch name or a commit message: ref, or the default model when
+// ref is zero or unknown.
+func (r *Runtime) Generate(ctx context.Context, ref protocol.ModelRef, system, prompt string) (string, error) {
 	e, release, err := r.acquire()
 	defer release()
 	if err != nil {
 		return "", err
 	}
-	model := e.resolveModel(protocol.ModelRef{})
+	var model *ai.Model
+	if !ref.IsZero() {
+		model = e.models.GetModel(ref.Provider, ref.ID)
+	}
+	if model == nil {
+		model = e.resolveModel(protocol.ModelRef{})
+	}
 	if model == nil {
 		return "", errors.New("pig: no model is available")
 	}

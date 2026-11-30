@@ -183,10 +183,9 @@ func (t *translator) translate(live *durableharness.LiveState, entries []durable
 			t.toolOutput[slot.CallId] = *slot.Output
 		}
 		if slot.Status == durableharness.ToolSlotDone && prevStatus != durableharness.ToolSlotDone {
+			// The live output is throttled and bounded, so it can miss the
+			// call's last lines: the committed result is the whole of it.
 			var output []string
-			if out := t.toolOutput[slot.CallId]; out != "" {
-				output = []string{out}
-			}
 			status := "completed"
 			if slot.Entry != nil {
 				for _, entry := range entries {
@@ -196,11 +195,9 @@ func (t *translator) translate(live *durableharness.LiveState, entries []durable
 								if tr.IsError {
 									status = "error"
 								}
-								if len(output) == 0 {
-									for _, blk := range tr.Content {
-										if txt, ok := blk.(ai.TextContent); ok {
-											output = append(output, txt.Text)
-										}
+								for _, blk := range tr.Content {
+									if txt, ok := blk.(ai.TextContent); ok {
+										output = append(output, txt.Text)
 									}
 								}
 							}
@@ -208,6 +205,9 @@ func (t *translator) translate(live *durableharness.LiveState, entries []durable
 						break
 					}
 				}
+			}
+			if out := t.toolOutput[slot.CallId]; len(output) == 0 && out != "" {
+				output = []string{out}
 			}
 			emit(protocol.Event{
 				Kind: protocol.EventToolFinished,

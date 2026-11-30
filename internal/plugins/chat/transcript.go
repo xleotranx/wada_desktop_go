@@ -47,6 +47,7 @@ type interactionState struct {
 type toolRow struct {
 	label   string
 	running bool // the call hasn't finished: it runs, or waits for approval
+	failed  bool // it ended in an error, or was refused
 	kind    agent.ToolKind
 	name    string // the backend's name, for ToolOther
 	command string
@@ -294,7 +295,8 @@ func (t *transcript) known(tool agent.Tool) agent.Tool {
 // newToolRow labels a tool call and cuts its detail: the command, then the
 // last lines of output, the exit status and a truncation mark.
 func newToolRow(tool agent.Tool, running bool) *toolRow {
-	r := &toolRow{label: toolLabel(tool, running), running: running, kind: tool.Kind, name: tool.Name, command: tool.Command}
+	r := &toolRow{label: toolLabel(tool, running), running: running, failed: !running && tool.Failed(),
+		kind: tool.Kind, name: tool.Name, command: tool.Command}
 	if tool.Command != "" {
 		r.detail = append(r.detail, "$ "+tool.Command)
 	}

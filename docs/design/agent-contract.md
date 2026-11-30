@@ -183,6 +183,11 @@ live state to tell a free conversation from a running one, then submits the prom
 with a busy policy that rejects a race it lost. A turn owns its lifetime independently of navigation. Different
 sessions can run independently.
 
+A finished PiG tool call carries its committed result as its output, with PiG's
+`<harness>` diagnostics unwrapped to their lines; PiG's live output, throttled and
+bounded, stands in only while no result is committed. A call that ended in an
+error or was refused has a status `agent.Tool.Failed` recognizes.
+
 A message sent while a session's turn runs goes as its `Deliver` says; without
 one the backend refuses it with `ErrNotSent`. `DeliverSteer` hands it to PiG's
 durable steer submission, before the turn's next model call; `DeliverQueue` as a

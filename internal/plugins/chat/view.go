@@ -333,7 +333,11 @@ func (p *Plugin) toolView(c *ui.Context, pal native.Palette, r *row) {
 		card.Border(1, pal.Hairline).Background(pal.DetailBg)
 	}
 	card.Children(func() {
-		head := ui.ButtonBase(c).Label(r.tool.label).Height(30).Radius(0).Padding(0, 9).FillWidth().
+		name := r.tool.label
+		if r.tool.failed {
+			name += ", failed"
+		}
+		head := ui.ButtonBase(c).Label(name).Height(30).Radius(0).Padding(0, 9).FillWidth().
 			Justify(ui.Start).AlignItems(ui.Center).Gap(8).Cursor(ui.CursorPointer)
 		if head.Hovered() {
 			head.Background(pal.Hover)
@@ -344,6 +348,9 @@ func (p *Plugin) toolView(c *ui.Context, pal native.Palette, r *row) {
 			ui.Icon(c, icon).FontSize(12).TextColor(pal.Muted).Shrink(0)
 			ui.Text(c, r.tool.label).FontSize(12.5).FontWeight(500).TextColor(pal.Muted).
 				Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
+			if r.tool.failed {
+				ui.Text(c, "Failed").FontSize(11.5).FontWeight(500).TextColor(pal.DangerText).Shrink(0)
+			}
 			chev := lucide.ChevronRight()
 			if open {
 				chev = lucide.ChevronDown()

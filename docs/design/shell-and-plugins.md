@@ -82,7 +82,8 @@ section with the work panel's switch.
   Questions are removed on success or when the turn settles.
 - A turn's steps show as they happen. A tool call reads in the present tense
   ("Running command") until it finishes, as while it waits for approval, or its
-  turn ends; then in the past ("Ran command"). Once it settles, its work — from its first
+  turn ends; then in the past ("Ran command"), marked "Failed" when it ended in an
+  error or was refused (`agent.Tool.Failed`). Once it settles, its work — from its first
   words or tool call through its last tool call — folds under one "Worked · N
   steps" header, closed, and the answer after it stands alone. Opening the header
   shows the steps as they were. Of the agent's words, only that answer offers

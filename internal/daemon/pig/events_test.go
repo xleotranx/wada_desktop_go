@@ -158,3 +158,17 @@ func TestAFinishedCallShowsItsWholeResult(t *testing.T) {
 		t.Fatalf("an uncommitted call shows %q", got)
 	}
 }
+
+func TestShownOutputUnwrapsDiagnostics(t *testing.T) {
+	for in, want := range map[string]string{
+		"<harness>\n[error] Tool call blocked: The user rejected this action.\n</harness>": "[error] Tool call blocked: The user rejected this action.",
+		"ok\n<harness>\n[warn] Output truncated\n</harness>":                              "ok\n[warn] Output truncated",
+		"plain\n":                         "plain\n",
+		"a<harness>\nx\n</harness>":       "a<harness>\nx\n</harness>",
+		"echo </harness>\n</harness>":     "echo </harness>\n</harness>",
+	} {
+		if got := shownOutput(in); got != want {
+			t.Errorf("shownOutput(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

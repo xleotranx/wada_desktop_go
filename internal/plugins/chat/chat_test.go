@@ -739,6 +739,29 @@ func TestToolKindFromItsStartCarriesToTheCall(t *testing.T) {
 	}
 }
 
+// A call that failed or was refused says so; one still running doesn't yet.
+func TestAFailedCallSaysSo(t *testing.T) {
+	var tr transcript
+	tr.reset()
+	tr.apply(agent.Event{Kind: agent.ToolCalled, Tool: &agent.Tool{ID: "t", Kind: agent.ToolShell, Status: "running"}})
+	if tr.rows[0].tool.failed {
+		t.Fatal("a running call failed")
+	}
+	tr.apply(agent.Event{Kind: agent.ToolFinished, Tool: &agent.Tool{ID: "t", Status: "error"}})
+	tr.load([]agent.Message{{ID: "m", Role: agent.RoleAssistant, Parts: []agent.Part{
+		{Kind: agent.PartTool, Tool: &agent.Tool{ID: "a", Kind: agent.ToolShell, Status: "failed"}},
+		{Kind: agent.PartTool, Tool: &agent.Tool{ID: "b", Kind: agent.ToolShell, Status: "completed"}}}}}, 0)
+	if !tr.rows[0].tool.failed || tr.rows[1].tool.failed {
+		t.Fatalf("stored %+v %+v", tr.rows[0].tool, tr.rows[1].tool)
+	}
+	var live transcript
+	live.reset()
+	live.apply(agent.Event{Kind: agent.ToolFinished, Tool: &agent.Tool{ID: "t", Kind: agent.ToolShell, Status: "declined"}})
+	if !live.rows[0].tool.failed {
+		t.Fatalf("declined %+v", live.rows[0].tool)
+	}
+}
+
 func TestFinishedTurnFoldsItsWorkAboveTheAnswer(t *testing.T) {
 	var tr transcript
 	tr.reset()

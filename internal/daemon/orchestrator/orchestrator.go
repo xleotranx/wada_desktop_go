@@ -377,6 +377,7 @@ func (o *Orchestrator) pumpWorker(w *managedWorker) {
 					t := w.activeTools[i].Tool
 					if t != nil && t.ID == ev.Tool.ID {
 						t.Status = ev.Tool.Status
+						t.Command = cmp.Or(ev.Tool.Command, t.Command)
 						if len(ev.Tool.Output) > 0 {
 							t.Output = slices.Clone(ev.Tool.Output)
 						}

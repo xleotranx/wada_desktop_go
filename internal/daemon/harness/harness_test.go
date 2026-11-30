@@ -87,7 +87,7 @@ func runHelperACP() {
 				// As OpenCode sends it: content is a list and rawOutput an object.
 				fmt.Println(`{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call_update","toolCallId":"tc1","status":"in_progress","kind":"execute","title":"ls","rawInput":{"command":"ls"}}}}`)
 				fmt.Println(`{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call_update","toolCallId":"tc1","status":"completed","title":"ls","content":[{"type":"content","content":{"type":"text","text":"README.md\n"}}],"rawOutput":{"output":"README.md\n","metadata":{"exit":0,"truncated":false}}}}}`)
-				fmt.Println(`{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call","toolCallId":"tc2","title":"read","kind":"read","status":"pending"}}}`)
+				fmt.Println(`{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call","toolCallId":"tc2","title":"read","kind":"read","status":"pending","rawInput":{"filePath":"/repo/missing.md"}}}}`)
 				fmt.Println(`{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call_update","toolCallId":"tc2","status":"failed","title":"missing.md","rawOutput":"no such file"}}}`)
 				fmt.Println(`{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"ACP done."}}}}`)
 				fmt.Printf(`{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}`+"\n", string(env.ID))
@@ -288,11 +288,11 @@ func TestACPAdapterStreamingAndPermissionReply(t *testing.T) {
 	if gotText.String() != "ACP done." {
 		t.Fatalf("text = %q, want %q", gotText.String(), "ACP done.")
 	}
-	if got := finished["tc1"]; got.Status != "completed" || !slices.Equal(got.Output, []string{"README.md\n"}) {
-		t.Fatalf("tc1 finished = %+v, want completed with its content", got)
+	if got := finished["tc1"]; got.Status != "completed" || got.Command != "ls" || !slices.Equal(got.Output, []string{"README.md\n"}) {
+		t.Fatalf("tc1 finished = %+v, want completed ls with its content", got)
 	}
-	if got := finished["tc2"]; got.Status != "failed" || !slices.Equal(got.Output, []string{"no such file"}) {
-		t.Fatalf("tc2 finished = %+v, want failed with its raw output", got)
+	if got := finished["tc2"]; got.Status != "failed" || got.Command != "/repo/missing.md" || !slices.Equal(got.Output, []string{"no such file"}) {
+		t.Fatalf("tc2 finished = %+v, want failed /repo/missing.md with its raw output", got)
 	}
 }
 

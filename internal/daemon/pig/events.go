@@ -163,11 +163,11 @@ func (t *translator) translate(live *durableharness.LiveState, entries []durable
 		if !seen {
 			emit(protocol.Event{
 				Kind: protocol.EventToolStarted,
-				Tool: &protocol.Tool{ID: slot.CallId, Name: slot.Name, Kind: toolKind(slot.Name)},
+				Tool: &protocol.Tool{ID: slot.CallId, Name: slot.Name, Kind: displayKind(slot.Name)},
 			})
 			emit(protocol.Event{
 				Kind: protocol.EventToolCalled,
-				Tool: &protocol.Tool{ID: slot.CallId, Name: slot.Name, Kind: toolKind(slot.Name)},
+				Tool: &protocol.Tool{ID: slot.CallId, Name: slot.Name, Kind: displayKind(slot.Name)},
 			})
 		}
 		if slot.Output != nil {
@@ -202,7 +202,7 @@ func (t *translator) translate(live *durableharness.LiveState, entries []durable
 			}
 			emit(protocol.Event{
 				Kind: protocol.EventToolFinished,
-				Tool: &protocol.Tool{ID: slot.CallId, Name: slot.Name, Kind: toolKind(slot.Name), Status: status, Output: output},
+				Tool: &protocol.Tool{ID: slot.CallId, Name: slot.Name, Kind: displayKind(slot.Name), Status: status, Output: output},
 			})
 		}
 		t.toolStatus[slot.CallId] = slot.Status
@@ -359,7 +359,7 @@ func (e *engine) storedMessages(ctx context.Context, c *conversation) ([]protoco
 						t := &protocol.Tool{
 							ID:      b.ID,
 							Name:    b.Name,
-							Kind:    toolKind(b.Name),
+							Kind:    displayKind(b.Name),
 							Command: toolCommand(b.Arguments),
 							Status:  "running",
 						}

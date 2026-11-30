@@ -87,7 +87,7 @@ func (e *engine) beforeTool(ctx context.Context, call durableharness.ToolHookCal
 			approval := protocol.Approval{
 				Session:   sid,
 				ID:        aid,
-				Kind:      kind,
+				Kind:      displayKind(call.Name),
 				Action:    call.Name,
 				Resources: []string{string(argsJSON)},
 				Save:      []string{key},

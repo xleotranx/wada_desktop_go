@@ -739,6 +739,50 @@ func TestToolKindFromItsStartCarriesToTheCall(t *testing.T) {
 	}
 }
 
+// A call that failed or was refused says so; one still running doesn't yet.
+func TestAFailedCallSaysSo(t *testing.T) {
+	var tr transcript
+	tr.reset()
+	tr.apply(agent.Event{Kind: agent.ToolCalled, Tool: &agent.Tool{ID: "t", Kind: agent.ToolShell, Status: "running"}})
+	if tr.rows[0].tool.failed {
+		t.Fatal("a running call failed")
+	}
+	tr.apply(agent.Event{Kind: agent.ToolFinished, Tool: &agent.Tool{ID: "t", Status: "error"}})
+	tr.load([]agent.Message{{ID: "m", Role: agent.RoleAssistant, Parts: []agent.Part{
+		{Kind: agent.PartTool, Tool: &agent.Tool{ID: "a", Kind: agent.ToolShell, Status: "failed"}},
+		{Kind: agent.PartTool, Tool: &agent.Tool{ID: "b", Kind: agent.ToolShell, Status: "completed"}}}}}, 0)
+	if !tr.rows[0].tool.failed || tr.rows[1].tool.failed {
+		t.Fatalf("stored %+v %+v", tr.rows[0].tool, tr.rows[1].tool)
+	}
+	var live transcript
+	live.reset()
+	live.apply(agent.Event{Kind: agent.ToolFinished, Tool: &agent.Tool{ID: "t", Kind: agent.ToolShell, Status: "declined"}})
+	if !live.rows[0].tool.failed {
+		t.Fatalf("declined %+v", live.rows[0].tool)
+	}
+}
+
+// A backend that restarts mid-turn reports the round's calls again, finished
+// ones included: each stays one row.
+func TestARepeatedCallStaysOneRow(t *testing.T) {
+	var tr transcript
+	tr.reset()
+	tr.load([]agent.Message{{ID: "m", Role: agent.RoleAssistant, Parts: []agent.Part{
+		{Kind: agent.PartTool, Tool: &agent.Tool{ID: "a", Kind: agent.ToolShell, Command: "ls", Status: "error"}},
+		{Kind: agent.PartTool, Tool: &agent.Tool{ID: "b", Kind: agent.ToolShell, Command: "go test", Status: "running"}}}}}, 0)
+	for _, id := range []string{"a", "b"} {
+		tr.apply(agent.Event{Kind: agent.ToolStarted, Tool: &agent.Tool{ID: id, Kind: agent.ToolShell}})
+		tr.apply(agent.Event{Kind: agent.ToolCalled, Tool: &agent.Tool{ID: id, Kind: agent.ToolShell}})
+	}
+	tr.apply(agent.Event{Kind: agent.ToolFinished, Tool: &agent.Tool{ID: "a", Kind: agent.ToolShell, Status: "error"}})
+	tr.apply(agent.Event{Kind: agent.ToolFinished, Tool: &agent.Tool{ID: "b", Kind: agent.ToolShell, Status: "completed"}})
+	// And once more after it finished, as a second restart would.
+	tr.apply(agent.Event{Kind: agent.ToolCalled, Tool: &agent.Tool{ID: "b", Kind: agent.ToolShell}})
+	if len(tr.rows) != 2 || !tr.rows[0].tool.failed || tr.rows[1].tool.running || tr.rows[1].tool.command != "go test" {
+		t.Fatalf("%d rows: %+v %+v", len(tr.rows), tr.rows[0].tool, tr.rows[1].tool)
+	}
+}
+
 func TestFinishedTurnFoldsItsWorkAboveTheAnswer(t *testing.T) {
 	var tr transcript
 	tr.reset()

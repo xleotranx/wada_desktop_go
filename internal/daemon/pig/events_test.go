@@ -125,3 +125,50 @@ func TestTranslateTurnEndReasons(t *testing.T) {
 		t.Fatalf("interrupted run ended as %s %q", ev.Kind, ev.Error)
 	}
 }
+
+// The live output is throttled: a finished call shows its committed result,
+// and the live output only while no result has been committed.
+func TestAFinishedCallShowsItsWholeResult(t *testing.T) {
+	call := durable.EntryRecord{Id: 1, Model: []ai.Message{ai.AssistantMessage{Content: []ai.AssistantContentBlock{
+		ai.ToolCall{ID: "c1", Name: "bash", Arguments: ai.JsonObject{"command": "cat a; cat b"}},
+	}}}}
+	result := durable.EntryRecord{Id: 2, Model: []ai.Message{ai.ToolResultMessage{ToolCallID: "c1",
+		Content: []ai.ToolResultMessageContent{ai.TextContent{Text: "a\nb\n"}}}}}
+	partial := "a"
+	finished := func(entries []durable.EntryRecord, entry *durable.EntryId) []string {
+		tr := &translator{session: "s"}
+		tr.translate(&durableharness.LiveState{Run: &durableharness.LiveRun{}, Tools: []durableharness.ToolSlot{
+			{CallId: "c1", Name: "bash", Status: durableharness.ToolSlotRunning, Output: &partial},
+		}}, entries[:1])
+		evs, _ := tr.translate(&durableharness.LiveState{Run: &durableharness.LiveRun{}, Tools: []durableharness.ToolSlot{
+			{CallId: "c1", Name: "bash", Status: durableharness.ToolSlotDone, Output: &partial, Entry: entry},
+		}}, entries)
+		for _, ev := range evs {
+			if ev.Kind == protocol.EventToolFinished {
+				return ev.Tool.Output
+			}
+		}
+		return nil
+	}
+	id := durable.EntryId(2)
+	if got := finished([]durable.EntryRecord{call, result}, &id); fmt.Sprint(got) != fmt.Sprint([]string{"a\nb\n"}) {
+		t.Fatalf("a committed call shows %q", got)
+	}
+	if got := finished([]durable.EntryRecord{call}, nil); fmt.Sprint(got) != fmt.Sprint([]string{"a"}) {
+		t.Fatalf("an uncommitted call shows %q", got)
+	}
+}
+
+func TestShownOutputUnwrapsDiagnostics(t *testing.T) {
+	for in, want := range map[string]string{
+		"<harness>\n[error] Tool call blocked: The user rejected this action.\n</harness>": "[error] Tool call blocked: The user rejected this action.",
+		"ok\n<harness>\n[warn] Output truncated\n</harness>":                              "ok\n[warn] Output truncated",
+		"plain\n":                         "plain\n",
+		"a<harness>\nx\n</harness>":       "a<harness>\nx\n</harness>",
+		"echo </harness>\n</harness>":     "echo </harness>\n</harness>",
+	} {
+		if got := shownOutput(in); got != want {
+			t.Errorf("shownOutput(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

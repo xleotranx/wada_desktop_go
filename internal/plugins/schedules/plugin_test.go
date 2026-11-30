@@ -13,6 +13,7 @@ import (
 	"github.com/xleotranx/wada-kit/kittest"
 	"wada-desktop-go/internal/contract/agent"
 	"wada-desktop-go/internal/contract/chat"
+	"wada-desktop-go/internal/contract/tabs"
 	"wada-desktop-go/internal/plugintest"
 )
 
@@ -179,5 +180,21 @@ func TestHeartbeatsAndSchedules(t *testing.T) {
 	h.Flush()
 	if p.list[0].LastStatus != agent.ScheduleRan {
 		t.Fatalf("after the event: %+v", p.list[0])
+	}
+}
+
+// From the Schedules tab, a new schedule starts its conversations in the
+// space on show, not in the conversation the chat last had.
+func TestANewScheduleStartsInTheSpaceOnShow(t *testing.T) {
+	fa := &fakeSchedules{Agent: plugintest.NewAgent()}
+	fa.State = agent.Status{State: agent.Ready, Attempt: 1}
+	open := &plugintest.Tabs{Current: tabs.Tab{ID: "pane", Kind: tabs.Pane, Pane: PaneKind, Folder: "/repo/notes"}}
+	var p *Plugin
+	h := kerneltest.New(t, (&kittest.Host{Data: t.TempDir()}).New, fa.NewPlugin, (&plugintest.Chat{}).New, open.New,
+		kerneltest.Keep(&p, func() *Plugin { return &Plugin{} }))
+	h.Flush()
+	p.openNew(false)
+	if p.form.heartbeat || p.form.directory != "/repo/notes" {
+		t.Fatalf("form %+v", p.form)
 	}
 }

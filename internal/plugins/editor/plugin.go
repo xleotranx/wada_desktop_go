@@ -137,7 +137,8 @@ func (p *Plugin) view(c *ui.Context, t tabs.Tab) {
 		return
 	}
 	c.Key(string(d.id))
-	ui.Row(c).Fill().Gap(12).Padding(14).Children(func() {
+	// A row centers its children; the finder and the document take its height.
+	ui.Row(c).Fill().AlignItems(ui.Stretch).Gap(12).Padding(14).Children(func() {
 		ui.Column(c.Key("find")).Width(230).Gap(6).Children(func() {
 			components.TextBox(c.Key("query"), &d.query, components.TextBoxOptions{}).FillWidth().
 				Placeholder("Find files").OnSubmit(func() { p.find(d) })
@@ -153,7 +154,7 @@ func (p *Plugin) view(c *ui.Context, t tabs.Tab) {
 			ui.Scroll(c.Key("results")).Grow(1).MinHeight(0).FillWidth().Children(func() {
 				ui.Column(c).FillWidth().Gap(2).Children(func() {
 					for _, path := range d.paths {
-						components.Button(c.Key(path), path, components.ButtonGhost).FillWidth().Tooltip(path).
+						components.Button(c.Key(path), path, components.ButtonGhost).FillWidth().Justify(ui.Start).Tooltip(path).
 							Disabled(d.dirty() || d.transfer.Running()).OnClick(func() { p.open(d, path) })
 					}
 				})

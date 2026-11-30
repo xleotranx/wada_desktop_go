@@ -183,10 +183,9 @@ func (t *translator) translate(live *durableharness.LiveState, entries []durable
 			t.toolOutput[slot.CallId] = *slot.Output
 		}
 		if slot.Status == durableharness.ToolSlotDone && prevStatus != durableharness.ToolSlotDone {
+			// The live output is throttled and bounded, so it can miss the
+			// call's last lines: the committed result is the whole of it.
 			var output []string
-			if out := t.toolOutput[slot.CallId]; out != "" {
-				output = []string{out}
-			}
 			status := "completed"
 			if slot.Entry != nil {
 				for _, entry := range entries {
@@ -196,11 +195,9 @@ func (t *translator) translate(live *durableharness.LiveState, entries []durable
 								if tr.IsError {
 									status = "error"
 								}
-								if len(output) == 0 {
-									for _, blk := range tr.Content {
-										if txt, ok := blk.(ai.TextContent); ok {
-											output = append(output, txt.Text)
-										}
+								for _, blk := range tr.Content {
+									if txt, ok := blk.(ai.TextContent); ok {
+										output = append(output, shownOutput(txt.Text))
 									}
 								}
 							}
@@ -208,6 +205,9 @@ func (t *translator) translate(live *durableharness.LiveState, entries []durable
 						break
 					}
 				}
+			}
+			if out := t.toolOutput[slot.CallId]; len(output) == 0 && out != "" {
+				output = []string{out}
 			}
 			emit(protocol.Event{
 				Kind: protocol.EventToolFinished,
@@ -399,7 +399,7 @@ func (e *engine) storedMessages(ctx context.Context, c *conversation) ([]protoco
 					}
 					for _, block := range msg.Content {
 						if b, ok := block.(ai.TextContent); ok {
-							t.Output = append(t.Output, b.Text)
+							t.Output = append(t.Output, shownOutput(b.Text))
 						}
 					}
 				}
@@ -452,3 +452,17 @@ func actionKey(name string, args json.RawMessage) string {
 }
 
 func toolCommand(args ai.JsonObject) string { data, _ := json.Marshal(args); return commandOf(data) }
+
+// shownOutput unwraps the diagnostics PiG appends to a tool result for the
+// model, "<harness>\n[severity] message…\n</harness>", to their lines.
+func shownOutput(text string) string {
+	body, found := strings.CutSuffix(text, "\n</harness>")
+	if !found {
+		return text
+	}
+	i := strings.LastIndex(body, "<harness>\n")
+	if i < 0 || i > 0 && body[i-1] != '\n' {
+		return text
+	}
+	return body[:i] + body[i+len("<harness>\n"):]
+}

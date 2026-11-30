@@ -440,6 +440,16 @@ type Tool struct {
 	Truncated bool
 }
 
+// Failed reports whether the call ended in failure: an error, a failure or a
+// refusal, in the words the backends use.
+func (t Tool) Failed() bool {
+	switch t.Status {
+	case "error", "failed", "declined":
+		return true
+	}
+	return false
+}
+
 // ---- Events
 
 type EventKind uint8

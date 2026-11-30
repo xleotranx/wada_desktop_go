@@ -174,9 +174,16 @@ func (p *Plugin) items() []command.Item {
 			return cmp.Compare(max(latest[b.Directory], b.Created), max(latest[a.Directory], a.Created))
 		})
 		for _, w := range spaces {
+			desc := chatsLabel(counts[w.Directory]) + " · " + native.Tilde(w.Directory)
+			icon := lucide.Folder()
+			// A worktree is a workspace of its project, not a project of
+			// its own: say whose.
+			if pr, ok := ws.Project(w.Project); ok && w.Isolation != agent.IsolateProject {
+				desc = "Workspace of " + pr.Name + " · " + desc
+				icon = lucide.GitBranch()
+			}
 			items = append(items, command.Item{ID: folderID + w.Directory, Title: ws.Name(w.Directory),
-				Description: chatsLabel(counts[w.Directory]) + " · " + native.Tilde(w.Directory), Group: groupFolders,
-				Icon: lucide.Folder(), Keywords: []string{"New chat in"}})
+				Description: desc, Group: groupFolders, Icon: icon, Keywords: []string{"New chat in"}})
 		}
 	}
 	var cmds []command.Item

@@ -82,7 +82,8 @@ section with the work panel's switch.
   Questions are removed on success or when the turn settles.
 - A turn's steps show as they happen. A tool call reads in the present tense
   ("Running command") until it finishes, as while it waits for approval, or its
-  turn ends; then in the past ("Ran command"). Once it settles, its work — from its first
+  turn ends; then in the past ("Ran command"), marked "Failed" when it ended in an
+  error or was refused (`agent.Tool.Failed`). Once it settles, its work — from its first
   words or tool call through its last tool call — folds under one "Worked · N
   steps" header, closed, and the answer after it stands alone. Opening the header
   shows the steps as they were. Of the agent's words, only that answer offers
@@ -101,7 +102,9 @@ section with the work panel's switch.
 - One message at a time: the composer is a Stop button while a message is on its way
   or a turn runs.
 - When the connection drops mid-turn, the turn is settled with a note. When a new
-  connection attempt becomes ready, the open conversation is reloaded.
+  connection attempt becomes ready, the open conversation is reloaded. A backend
+  that restarts mid-turn may report the round's calls again; each call stays on
+  the row its ID already has, finished or not, until the turn settles.
 - A note that history failed to load goes when a later read works; other notes
   survive a reload.
 - Sending waits for history to load. If live events overtake a history request,
@@ -207,7 +210,8 @@ the conversations of active workspaces, each with its workspace's name.
 With nothing typed it lists, in groups: the conversations open in tabs (from
 `tabs.ServiceKey`, when there is one), the five newest others ("Earlier"), the five
 workspaces worked in last ("Projects", by their newest conversation or when they were
-created, each with its count of chats and its directory), then the commands. Typing filters all of them with one matcher, older conversations
+created, each with its count of chats and its directory; a worktree also names its
+project), then the commands. Typing filters all of them with one matcher, older conversations
 included. Choosing runs the command, opens the conversation through
 `chat.Controller` (the tabs follow), or starts a new chat in the workspace, once the
 handler that chose it has returned. The query is dropped each time the palette opens.
@@ -792,7 +796,10 @@ space of its directory.
 - **Size.** The PTY follows the pane: from the viewport's size in the last frame
   and the measured monospace cell, the plugin resizes the screen and the PTY
   (at least 20×4) when the columns or rows change, and a new or attached
-  terminal starts at that size.
+  terminal starts at that size. The size is saved (`size`), so the first
+  terminal of a later run starts at it too, rather than 80×24: a shell started
+  just before a resize can miss it and wrap its first line at the old width.
+  Each styled run of a line is as wide as its cells.
 - **Input.** Each attachment has one writer that sends input and resizes in the
   order they were made; when its queue (256) is full, the input is not sent and
   the pane says so.
@@ -903,8 +910,9 @@ backend is ready and updated from `agent.ScheduleUpdated`.
   shows a toast.
 - **Dialog.** **New Schedule…** and **Add Heartbeat…** open one
   `shell.Overlays` form: name, prompt, every or cron, and for a schedule the
-  access mode and a profile. A new schedule's conversations start in the open
-  conversation's folder. A failed save stays in the form and is not retried.
+  access mode and a profile. A new schedule's conversations start in the space
+  on show (`tabs.Service.Space`), or without tabs in the open conversation's
+  folder. A failed save stays in the form and is not retried.
 
 ## Browser
 

@@ -424,7 +424,7 @@ func (o *Orchestrator) ChiefTools(getCtx func() pig.ChiefContext) []pig.Tool {
 		{
 			Name:        "stop_agent",
 			Label:       "Stop worker",
-			Description: "Stop a worker agent session. Its workspace stays; archive_workspace removes it.",
+			Description: "Stop a worker agent: end its turn and its process. The worker and its transcript stay for review, and it takes no more prompts; spawn a new one to continue. Its workspace stays; archive_workspace removes it.",
 			Parameters: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -444,7 +444,7 @@ func (o *Orchestrator) ChiefTools(getCtx func() pig.ChiefContext) []pig.Tool {
 				if w == nil || w.snapshot().ParentSession != getCtx().SessionID {
 					return nil, fmt.Errorf("worker %q not found under this session", in.WorkerID)
 				}
-				if err := o.Delete(ctx, in.WorkerID); err != nil {
+				if err := o.stopWorker(ctx, w); err != nil {
 					return nil, err
 				}
 				return map[string]any{"stopped": true, "workerId": in.WorkerID}, nil

@@ -87,8 +87,10 @@ conversations, Chief Agent orchestration tools (`list_providers`, `list_profiles
 engineering system prompt. The
 workspace tools act on the conversation's own project and refuse the inbox.
 `spawn_agent` runs a worker in the conversation's folder, a folder inside it
-(`directory`), or a workspace of the same project (`workspace_id`); `stop_agent`
-leaves the workspace in place.
+(`directory`), or a workspace of the same project (`workspace_id`). `stop_agent`
+ends a worker's turn and, for an external worker, its process; the worker and
+its transcript stay for review, and its workspace stays in place. Deleting the
+worker's session, or the conversation, removes it.
 
 External workers get the same tools over MCP. The orchestrator serves a
 streamable-HTTP MCP server (`internal/daemon/mcp`) on a free loopback port,

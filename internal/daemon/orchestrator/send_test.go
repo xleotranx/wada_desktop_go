@@ -375,3 +375,76 @@ func TestDeletingAConversationStopsItsWorkers(t *testing.T) {
 		t.Fatal("the worker's session was not closed")
 	}
 }
+
+// stop_agent ends a worker's process but keeps it and its transcript for
+// review; a stopped worker takes no more prompts.
+func TestStoppedWorkerStaysForReview(t *testing.T) {
+	dataDir := t.TempDir()
+	rt, err := pig.New(t.Context(), pig.Options{Root: filepath.Join(dataDir, "pig")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess := &scriptedSession{events: make(chan protocol.Event, 16)}
+	reg := harness.NewRegistry()
+	reg.Register(&scriptedProvider{sess: sess})
+	o, err := New(t.Context(), Options{DataDir: dataDir, PiG: rt, Worktrees: worktree.New(dataDir), Registry: reg})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = o.Close() })
+	go func() {
+		for range o.Events() {
+		}
+	}()
+
+	info, err := o.spawnWorker(t.Context(), spawnWorkerArgs{ParentSession: "parent", Provider: "scripted", Directory: dataDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := o.Send(t.Context(), protocol.SendRequest{Session: info.ID, Text: "plan it"}); err != nil {
+		t.Fatal(err)
+	}
+	sess.events <- protocol.Event{Kind: protocol.EventTurnStarted}
+	sess.events <- protocol.Event{Kind: protocol.EventToolCalled, Tool: &protocol.Tool{ID: "t1", Name: "bash", Command: "ls", Status: "running"}}
+
+	stop := o.ChiefTools(func() pig.ChiefContext { return pig.ChiefContext{SessionID: "parent", Dir: dataDir} })
+	var stopAgent pig.Tool
+	for _, tool := range stop {
+		if tool.Name == "stop_agent" {
+			stopAgent = tool
+		}
+	}
+	if _, err := stopAgent.Execute(t.Context(), []byte(`{"worker_id":"`+info.ID+`"}`)); err != nil {
+		t.Fatal(err)
+	}
+
+	w := o.getWorker(info.ID)
+	if w == nil {
+		t.Fatal("the stopped worker was removed")
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for w.snapshot().Status != protocol.WorkerStopped {
+		if time.Now().After(deadline) {
+			t.Fatalf("status = %s (%s), want stopped", w.snapshot().Status, w.snapshot().LastError)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if list, _ := o.Workers(t.Context(), "parent"); len(list) != 1 || list[0].ID != info.ID {
+		t.Fatalf("workers = %+v, want the stopped worker", list)
+	}
+	msgs, _ := o.Messages(t.Context(), info.ID)
+	var tools int
+	for _, m := range msgs {
+		for _, part := range m.Parts {
+			if part.Tool != nil && part.Tool.Command == "ls" {
+				tools++
+			}
+		}
+	}
+	if len(msgs) < 2 || tools != 1 {
+		t.Fatalf("messages after stop = %+v, want the prompt and the turn's tool", msgs)
+	}
+	if _, err := o.Send(t.Context(), protocol.SendRequest{Session: info.ID, Text: "more"}); !errors.Is(err, pig.ErrNotSent) {
+		t.Fatalf("send to a stopped worker = %v, want ErrNotSent", err)
+	}
+}

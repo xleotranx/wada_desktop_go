@@ -59,7 +59,7 @@ func (p *Plugin) restoreView(c *ui.Context, pal native.Palette) {
 	case p.goneState == "loading":
 		ui.Text(c, "Reading archived workspaces…").FontSize(12).TextColor(pal.Faint)
 	case p.goneState != "":
-		ui.Text(c, p.goneState).FontSize(12).TextColor(pal.DangerText)
+		ui.Text(c, p.goneState).FontSize(12).TextColor(pal.Danger)
 	case len(p.gone) == 0:
 		ui.Text(c, "No workspace is archived.").FontSize(12.5).TextColor(pal.Faint)
 	default:
@@ -73,7 +73,7 @@ func (p *Plugin) restoreView(c *ui.Context, pal native.Palette) {
 		})
 	}
 	if p.restoreErr != "" {
-		ui.Text(c, p.restoreErr).FontSize(12).TextColor(pal.DangerText)
+		ui.Text(c, p.restoreErr).FontSize(12).TextColor(pal.Danger)
 	}
 	ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
 		components.Button(c, "Close", components.ButtonSecondary).OnClick(func() { p.restoreOn = false })
@@ -143,7 +143,7 @@ func (p *Plugin) newView(c *ui.Context, pal native.Palette) {
 	case p.refsState == "loading":
 		ui.Text(c, "Reading the repository…").FontSize(12).TextColor(pal.Faint)
 	case p.refsState != "":
-		ui.Text(c, p.refsState).FontSize(12).TextColor(pal.DangerText)
+		ui.Text(c, p.refsState).FontSize(12).TextColor(pal.Danger)
 	case p.existing:
 		p.existingView(c, pal)
 	default:
@@ -157,7 +157,7 @@ func (p *Plugin) newView(c *ui.Context, pal native.Palette) {
 		ui.Text(c, "Optional: names the workspace, its folder and a new branch.").FontSize(11.5).TextColor(pal.Faint)
 	}
 	if p.problem != "" {
-		ui.Text(c, p.problem).FontSize(12).TextColor(pal.DangerText)
+		ui.Text(c, p.problem).FontSize(12).TextColor(pal.Danger)
 	}
 	ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
 		components.Button(c, "Cancel", components.ButtonSecondary).OnClick(func() { p.newOn = false })
@@ -259,7 +259,7 @@ func (p *Plugin) archiveView(c *ui.Context, pal native.Palette) {
 	ui.Text(c, "Archive “"+name+"”?").FontSize(14).FontWeight(600).SingleLine().Ellipsis("…")
 	if p.unsaved != "" {
 		ui.Text(c, strings.TrimPrefix(p.unsaved, agent.ErrWorkUnsaved.Error()+": ")+
-			". Archiving discards it; the branch stays.").FontSize(12.5).TextColor(pal.DangerText)
+			". Archiving discards it; the branch stays.").FontSize(12.5).TextColor(pal.Danger)
 	} else {
 		detail := "Its conversations stop and its tabs close; they stay with the agent. Its branch stays."
 		if p.archiving.Isolation == agent.IsolateWorktree {
@@ -324,7 +324,7 @@ func (p *Plugin) configView(c *ui.Context, pal native.Palette, w agent.Workspace
 	cfg := p.cfg
 	ui.Column(c).FillWidth().Gap(4).Padding(4, 0).Children(func() {
 		if cfg.Problem != "" {
-			ui.Text(c, cfg.Problem).FontSize(11.5).TextColor(pal.DangerText)
+			ui.Text(c, cfg.Problem).FontSize(11.5).TextColor(pal.Danger)
 			return
 		}
 		if !cfg.Trusted {
@@ -354,7 +354,7 @@ func (p *Plugin) setupRow(c *ui.Context, pal native.Palette, w agent.Workspace, 
 	case run.ExitCode == 0:
 		state, color = "Setup finished", pal.GreenBadge
 	default:
-		state, color = "Setup failed (exit "+strconv.Itoa(run.ExitCode)+")", pal.DangerText
+		state, color = "Setup failed (exit "+strconv.Itoa(run.ExitCode)+")", pal.Danger
 	}
 	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Height(24).Children(func() {
 		ui.Box(c).Size(6, 6).Radius(3).Background(color).Shrink(0)
@@ -414,7 +414,7 @@ func (p *Plugin) trustView(c *ui.Context, pal native.Palette) {
 	ui.Text(c, "wada.json in “"+name+"” runs these commands on this computer, as you:").FontSize(12.5).TextColor(pal.Muted)
 	if p.trustFork {
 		ui.Text(c, "This pull request comes from a fork: its wada.json, and the scripts its commands run, come from someone else.").
-			FontSize(12.5).TextColor(pal.DangerText)
+			FontSize(12.5).TextColor(pal.Danger)
 	}
 	ui.Column(c).FillWidth().Gap(2).Padding(8, 10).Radius(6).Background(pal.DetailBg).Children(func() {
 		for i, cmd := range cfg.Setup {
@@ -478,7 +478,7 @@ func (p *Plugin) prView(c *ui.Context, pal native.Palette) {
 // writeFooter is a writing dialog's problem and buttons.
 func (p *Plugin) writeFooter(c *ui.Context, pal native.Palette, action string, ready bool, run func()) {
 	if p.writeProblem != "" {
-		ui.Text(c, p.writeProblem).FontSize(12).TextColor(pal.DangerText)
+		ui.Text(c, p.writeProblem).FontSize(12).TextColor(pal.Danger)
 	}
 	ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
 		components.Button(c, "Cancel", components.ButtonSecondary).OnClick(p.closeWriting)
@@ -505,7 +505,7 @@ func (p *Plugin) prBadge(c *ui.Context, pal native.Palette, pr *agent.PRStatus) 
 	case "pass":
 		col = pal.GreenBadge
 	case "fail":
-		col = pal.DangerText
+		col = pal.Danger
 	case "pending":
 		col = pal.Orange
 	}

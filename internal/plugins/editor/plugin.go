@@ -148,7 +148,7 @@ func (p *Plugin) view(c *ui.Context, t tabs.Tab) {
 					OnClick(func() { p.open(d, strings.TrimSpace(d.query)) })
 			})
 			if d.findErr != "" {
-				ui.Text(c, d.findErr).TextColor(pal.DangerText)
+				ui.Text(c, d.findErr).TextColor(pal.Danger)
 			}
 			ui.Scroll(c.Key("results")).Grow(1).MinHeight(0).FillWidth().Children(func() {
 				ui.Column(c).FillWidth().Gap(2).Children(func() {
@@ -161,7 +161,7 @@ func (p *Plugin) view(c *ui.Context, t tabs.Tab) {
 		})
 		ui.Column(c.Key("document")).Grow(1).MinWidth(0).Gap(8).Children(func() {
 			if d.problem != "" {
-				ui.Text(c, d.problem).TextColor(pal.DangerText)
+				ui.Text(c, d.problem).TextColor(pal.Danger)
 			}
 			if d.path == "" {
 				ui.Text(c, "Choose a text file to edit.").TextColor(pal.Muted)

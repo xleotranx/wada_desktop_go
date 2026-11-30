@@ -88,7 +88,7 @@ func (p *Plugin) paneViewport(c *ui.Context, pal native.Palette, active contract
 	vp.Children(func() {
 		if p.errText != "" {
 			ui.Box(c).FillWidth().Padding(6, 12).Background(pal.Danger.Alpha(.12)).Children(func() {
-				ui.Text(c, p.errText).FontSize(11.5).TextColor(pal.DangerText)
+				ui.Text(c, p.errText).FontSize(11.5).TextColor(pal.Danger)
 			})
 		}
 		if !hasActive {

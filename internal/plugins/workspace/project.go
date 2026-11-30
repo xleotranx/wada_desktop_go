@@ -43,7 +43,7 @@ func (p *Plugin) projectDialog(c *ui.Context) {
 			})
 		}
 		if f.err != "" {
-			ui.Text(c, f.err).TextColor(pal.DangerText).FontSize(12)
+			ui.Text(c, f.err).TextColor(pal.Danger).FontSize(12)
 		}
 		ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
 			components.Button(c, "Cancel", components.ButtonSecondary).Disabled(busy).

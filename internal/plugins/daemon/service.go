@@ -242,6 +242,14 @@ func (p *Plugin) Modes(ctx context.Context) ([]agent.Mode, error) {
 	return out, nil
 }
 
+func (p *Plugin) SessionMode(ctx context.Context, id agent.SessionID) (string, error) {
+	cli, err := p.current()
+	if err != nil {
+		return "", err
+	}
+	return cli.SessionMode(ctx, string(id))
+}
+
 func (p *Plugin) Find(ctx context.Context, directory, query string, limit int) ([]agent.FileEntry, error) {
 	cli, err := p.current()
 	if err != nil {

@@ -130,3 +130,16 @@ func TestConfigListsEveryCommand(t *testing.T) {
 		}
 	}
 }
+
+func TestFlagsRefuseAStrayArgument(t *testing.T) {
+	fs := flag.NewFlagSet("workspace create", flag.ContinueOnError)
+	fs.String("slug", "", "")
+	if err := parseFlags(fs, []string{"prj_1", "--slug", "fix"}); err == nil || !strings.Contains(err.Error(), `"prj_1"`) {
+		t.Fatalf("a stray argument = %v", err)
+	}
+	fs = flag.NewFlagSet("workspace create", flag.ContinueOnError)
+	slug := fs.String("slug", "", "")
+	if err := parseFlags(fs, []string{"--slug", "fix"}); err != nil || *slug != "fix" {
+		t.Fatalf("flags only: %v, slug %q", err, *slug)
+	}
+}

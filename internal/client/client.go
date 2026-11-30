@@ -584,6 +584,14 @@ func (c *Client) Running(ctx context.Context, id string) (bool, error) {
 	return out.Running, err
 }
 
+// SessionMode is the mode conversation id's next message runs in unless the
+// message selects another; empty when its harness keeps its own.
+func (c *Client) SessionMode(ctx context.Context, id string) (string, error) {
+	var out protocol.SessionMode
+	err := c.Call(ctx, protocol.MethodSessionMode, protocol.SessionIDRequest{Session: id}, &out)
+	return out.Mode, err
+}
+
 func (c *Client) Messages(ctx context.Context, id string) ([]protocol.Message, error) {
 	var out []protocol.Message
 	var fragments []byte

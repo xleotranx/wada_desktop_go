@@ -22,6 +22,7 @@ const (
 	MethodSessionRewind       = "agent.session.rewind"
 	MethodSessionChanges      = "agent.session.changes"
 	MethodSessionRunning      = "agent.session.running"
+	MethodSessionMode         = "agent.session.mode"
 
 	MethodModelsList      = "agent.models.list"
 	MethodModelsDefault   = "agent.models.default"
@@ -278,6 +279,13 @@ type Session struct {
 // conversation has started and not ended.
 type SessionRunning struct {
 	Running bool `json:"running"`
+}
+
+// SessionMode answers agent.session.mode: the mode the conversation's next
+// message runs in unless the message selects another. It is empty for a
+// conversation whose harness keeps its own.
+type SessionMode struct {
+	Mode string `json:"mode"`
 }
 
 type SessionQuery struct {

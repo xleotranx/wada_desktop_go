@@ -71,6 +71,7 @@ type Backend interface {
 	Generate(ctx context.Context, ref protocol.ModelRef, system, prompt string) (string, error)
 	SetModel(ctx context.Context, id string, ref protocol.ModelRef) error
 	Modes(ctx context.Context) ([]protocol.Mode, error)
+	SessionMode(ctx context.Context, id string) (string, error)
 	FindFiles(ctx context.Context, dir, query string, limit int) ([]protocol.FileEntry, error)
 	ReadFile(ctx context.Context, dir, path string) ([]byte, error)
 	FitImage(ctx context.Context, ref protocol.ModelRef, file protocol.File) (int, int, error)
@@ -295,6 +296,7 @@ func New(ctx context.Context, cfg Config) (*Server, error) {
 	}
 	svc.SetEmit(s.broadcastUpdate)
 	svc.SetStopWork(s.stopWorkIn)
+	svc.SetForgetWork(s.forgetWorkIn)
 	sched, err := schedules.Open(ctx, st, scheduleRunner{s}, s.broadcastUpdate)
 	if err != nil {
 		cancel()
@@ -1155,6 +1157,16 @@ func (s *Server) dispatchRPC(ctx context.Context, c *clientConn, method string, 
 			return nil, invalidErr(err)
 		}
 		return protocol.SessionRunning{Running: s.turnRunning(req.Session)}, nil
+	case protocol.MethodSessionMode:
+		var req protocol.SessionIDRequest
+		if err := json.Unmarshal(payload, &req); err != nil {
+			return nil, invalidErr(err)
+		}
+		mode, err := s.cfg.Backend.SessionMode(ctx, req.Session)
+		if err != nil {
+			return nil, backendErr(err)
+		}
+		return protocol.SessionMode{Mode: mode}, nil
 	case protocol.MethodSessionChanges:
 		var req protocol.SessionIDRequest
 		if err := json.Unmarshal(payload, &req); err != nil {

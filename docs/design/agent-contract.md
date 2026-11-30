@@ -13,7 +13,7 @@ plugins have no PiG dependency.
 |---|---|
 | `ServiceKey` | List/create/read/send/abort/rename/delete conversations and answer tool approvals |
 | `ModelsKey` | Model catalog, default model, per-session model and thinking level |
-| `ModesKey` | Ask before changes and Work independently |
+| `ModesKey` | Ask before changes and Work independently, and a conversation's current mode |
 | `ChildrenKey` | Independent conversations under a parent with fixed tool policies |
 | `InteractionsKey` | Confirmation, selection, input and editor questions; pending questions can be read again |
 | `FileTypesKey` | PNG, JPEG, GIF, WebP and text attachments |
@@ -151,8 +151,11 @@ through `agent.approvals.pending` when it opens or reconnects to a conversation,
 and asks `agent.session.running` whether a turn has started and not ended, which
 `wadad` answers from the turn events it has sent; a conversation opened mid-turn
 then steers that turn rather than sending a new message. The tabs ask the same,
-with pending questions, for every conversation tab. A conversation the backend
-doesn't have is `not_found`.
+with pending questions, for every conversation tab. The mode picker asks
+`agent.session.mode` for the mode the conversation's next message runs in
+unless the message selects another: PiG's is its stored access mode, and an
+external worker's is empty. A conversation the backend doesn't have is
+`not_found`.
 **Restart Daemon** restarts an attached
 desktop-managed daemon and creates a new connection generation; generations increase
 across plugin activations. Old services return `ErrNotConnected`.
@@ -213,7 +216,7 @@ it to cancel related task scopes. Approvals and interactions can name their actu
 
 ## Permissions and interactions
 
-The composer uses the existing remembered mode selection. **Ask before changes**
+A new chat starts in the composer's remembered mode, and a conversation keeps its own until a message selects another. **Ask before changes**
 is the default: reads and searches run automatically;
 file edits, shell commands and web requests ask first. **Work independently** skips
 individual approvals for those operations while retaining session and policy boundaries.
@@ -436,7 +439,8 @@ each time, with the SHA-256 of its bytes.
   error, the setup with the last setup terminal in the workspace's directory, and
   each service with its port and last terminal. `workspace.service.stop` kills a
   running service's terminal. Archiving a workspace kills its terminals,
-  services included.
+  services included, and once it is archived removes every terminal left in its
+  directory, such as an exited setup or teardown.
 
 ## Schedules and heartbeats
 

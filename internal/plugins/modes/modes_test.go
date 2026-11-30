@@ -1,6 +1,7 @@
 package modes
 
 import (
+	"errors"
 	"testing"
 
 	"wada-desktop-go/internal/contract/agent"
@@ -64,8 +65,8 @@ func TestTheChosenModeGoesWithEveryMessage(t *testing.T) {
 	if d := plugintest.Outgoing(t, h, chat.Draft{Text: "hi"}); d.Mode != "plan" {
 		t.Fatalf("draft %+v", d)
 	}
-	if d := plugintest.Outgoing(t, h, chat.Draft{Session: "s1", Text: "hi"}); d.Mode != "plan" {
-		t.Fatalf("existing conversation did not receive the mode: %+v", d)
+	if d := plugintest.Outgoing(t, h, chat.Draft{Session: "s1", Text: "hi"}); d.Mode != "" {
+		t.Fatalf("a stored conversation was given new chats' mode: %+v", d)
 	}
 	h.Close()
 
@@ -78,7 +79,7 @@ func TestTheChosenModeGoesWithEveryMessage(t *testing.T) {
 
 func TestAProfilesModeStandsInForTheChoice(t *testing.T) {
 	st := &plugintest.Starter{Start: chat.Start{Profile: "chief", Mode: "plan"}}
-	h, p, _, c := start(t, kerneltest.NewStore(), st.New)
+	h, p, a, c := start(t, kerneltest.NewStore(), st.New)
 	tt := picker(p)
 	if !tt.HasText("Plan") || tt.HasText("Build") {
 		t.Fatalf("a profile's mode %q", tt.Texts())
@@ -97,10 +98,61 @@ func TestAProfilesModeStandsInForTheChoice(t *testing.T) {
 	}
 
 	// A stored conversation has its own mode.
+	a.SessionModes = map[agent.SessionID]string{"s1": "build"}
 	c.Conv = chat.Conversation{Session: "s1"}
+	kernel.Emit(h, chat.Changed, c.Conv)
+	h.Flush()
 	st.Start = chat.Start{Profile: "chief", Mode: "plan"}
 	if tt = picker(p); !tt.HasText("Build") {
 		t.Fatalf("a stored conversation %q", tt.Texts())
+	}
+}
+
+func TestEachConversationKeepsItsMode(t *testing.T) {
+	h, p, a, c := start(t, kerneltest.NewStore())
+	a.SessionModes = map[agent.SessionID]string{"s1": "plan", "s2": "build"}
+	open := func(id agent.SessionID) *ui.Tester {
+		t.Helper()
+		c.Conv = chat.Conversation{Session: id}
+		kernel.Emit(h, chat.Changed, c.Conv)
+		h.Flush()
+		return picker(p)
+	}
+
+	// The picker shows the conversation's own mode, and a message keeps it.
+	tt := open("s1")
+	if !tt.HasText("Plan") || tt.HasText("Build") {
+		t.Fatalf("s1 %q", tt.Texts())
+	}
+	if d := plugintest.Outgoing(t, h, chat.Draft{Session: "s1", Text: "hi"}); d.Mode != "" {
+		t.Fatalf("a message changed s1's mode: %+v", d)
+	}
+
+	// Choosing in a conversation changes it alone.
+	click(t, h, tt, "Plan", "Build")
+	if d := plugintest.Outgoing(t, h, chat.Draft{Session: "s1", Text: "hi"}); d.Mode != "build" {
+		t.Fatalf("s1's choice did not go: %+v", d)
+	}
+	if tt = open("s2"); !tt.HasText("Build") {
+		t.Fatalf("s2 %q", tt.Texts())
+	}
+	click(t, h, tt, "Build", "Plan")
+	if d := plugintest.Outgoing(t, h, chat.Draft{Text: "hi"}); d.Mode != "build" {
+		t.Fatalf("a conversation's choice became new chats': %+v", d)
+	}
+	if tt = open("s1"); !tt.HasText("Build") {
+		t.Fatalf("s1 lost its choice: %q", tt.Texts())
+	}
+
+	// A new chat shows and starts in new chats' mode.
+	if tt = open(""); !tt.HasText("Build") {
+		t.Fatalf("new chat %q", tt.Texts())
+	}
+
+	// Until the backend says, a stored conversation shows no mode.
+	a.Fail["SessionMode"] = errors.New("offline")
+	if tt = open("s3"); len(tt.Texts()) != 0 {
+		t.Fatalf("an unknown mode shows %q", tt.Texts())
 	}
 }
 

@@ -44,7 +44,8 @@ section with the work panel's switch.
 - A chat with nothing in it yet centers the composer between a greeting (with the
   chosen folder) and, for a new chat, the `chat.Starters` views. A new chat with no
   folder, no draft and no Inbox choice shows the folder gate instead of the
-  composer ("Choose a project"): **Add a project** asks the workspace record for one,
+  composer ("Choose a project"): it offers the first six of the record's workspaces
+  outside the Inbox by name, **Add a project** asks the workspace record for one,
   and **Ask in the Inbox** opens the composer in the backend's Inbox. Once the transcript has rows the composer sits at the foot of
   the page; it keeps its place in the tree, so it keeps its focus as it moves.
 - A `chat.Requirements` entry stands in front of an empty new chat while something

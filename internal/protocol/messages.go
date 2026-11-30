@@ -766,8 +766,8 @@ type WorkspaceCreateRequest struct {
 
 type WorkspaceArchiveRequest struct {
 	Workspace string `json:"workspace"`
-	// Force discards a wadad-made worktree's uncommitted changes and
-	// unpushed commits; without it such a worktree is refused (conflict).
+	// Force discards a wadad-made worktree's uncommitted changes; without it
+	// such a worktree is refused (conflict). Its commits stay on its branch.
 	Force bool `json:"force,omitempty"`
 }
 

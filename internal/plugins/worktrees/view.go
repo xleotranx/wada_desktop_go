@@ -259,7 +259,7 @@ func (p *Plugin) archiveView(c *ui.Context, pal native.Palette) {
 	ui.Text(c, "Archive “"+name+"”?").FontSize(14).FontWeight(600).SingleLine().Ellipsis("…")
 	if p.unsaved != "" {
 		ui.Text(c, strings.TrimPrefix(p.unsaved, agent.ErrWorkUnsaved.Error()+": ")+
-			". Archiving discards it; the branch stays.").FontSize(12.5).TextColor(pal.Danger)
+			". Archiving discards them; the branch and its commits stay.").FontSize(12.5).TextColor(pal.Danger)
 	} else {
 		detail := "Its conversations stop and its tabs close; they stay with the agent. Its branch stays."
 		if p.archiving.Isolation == agent.IsolateWorktree {

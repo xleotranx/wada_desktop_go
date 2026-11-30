@@ -88,9 +88,9 @@ in the desktop. Keep the requesting workspace selected to see the request.
 ## Archive and restore
 
 Use **File → Archive Workspace…** on desktop or **Archive** in the web
-Workspace panel. Archiving a Wada-owned worktree checks for unsaved files,
-unpushed commits, and teardown errors before removing its checkout.
-The conversation history and branch remain available. Archiving an existing
+Workspace panel. Archiving a Wada-owned worktree checks for uncommitted files and
+teardown errors before removing its checkout.
+The conversation history and the branch, with its commits, remain available. Archiving an existing
 worktree leaves its checkout on disk. To archive the project's main workspace,
 remove the project on desktop or use `wada project rm PROJECT_ID`.
 

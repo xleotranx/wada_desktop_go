@@ -312,9 +312,10 @@ Worktree workspaces are made by `workspaces.Service` with `worktree.Manager.Add`
   gets the same subfolder of the worktree. A worktree whose recording fails is
   removed again.
 - `workspace.archive` refuses a project's own workspace. For a worktree wadad
-  made that no other active workspace uses, it lists uncommitted files and commits
-  on no remote branch or the base, refuses with `conflict` while there are any
-  unless `force`, then removes the worktree; the branch stays. It then aborts the
+  made that no other active workspace uses, it counts uncommitted files, untracked
+  ones included, refuses with `conflict` while there are any unless `force`, then
+  removes the worktree. The branch stays with its commits, so they need no push
+  first. It then aborts the
   conversations and kills the terminals in the directory.
 - `workspace.restore` makes an archived workspace active again, recreating a
   worktree wadad made at its recorded location and from its branch.

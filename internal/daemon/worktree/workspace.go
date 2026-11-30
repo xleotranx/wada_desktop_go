@@ -229,29 +229,20 @@ func (m *Manager) Recreate(ctx context.Context, dir, path, branch string) error 
 	return nil
 }
 
-// Pending counts what removing the worktree at dir would lose: uncommitted
-// files, and commits on branch that neither base nor any remote has.
-func (m *Manager) Pending(ctx context.Context, dir, branch, base string) (files, commits int, err error) {
+// Uncommitted counts what removing the worktree at dir would lose: its
+// uncommitted files, untracked ones included. Its commits stay on its branch.
+func (m *Manager) Uncommitted(ctx context.Context, dir string) (int, error) {
 	st, err := gitOut(ctx, dir, "status", "--porcelain", "--untracked-files=all")
 	if err != nil {
-		return 0, 0, err
+		return 0, err
 	}
+	files := 0
 	for _, line := range strings.Split(st, "\n") {
 		if strings.TrimSpace(line) != "" {
 			files++
 		}
 	}
-	if branch == "" || strings.HasPrefix(branch, "-") {
-		return files, 0, nil
-	}
-	args := []string{"rev-list", "--count", branch, "--not", "--remotes"}
-	if base != "" && !strings.HasPrefix(base, "-") {
-		args = append(args, base)
-	}
-	if out, rerr := gitOut(ctx, dir, args...); rerr == nil {
-		commits, _ = strconv.Atoi(strings.TrimSpace(out))
-	}
-	return files, commits, nil
+	return files, nil
 }
 
 // Refs lists what dir's repository offers a new worktree.

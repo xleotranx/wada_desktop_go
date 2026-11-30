@@ -440,14 +440,14 @@ func (s *Server) runSetup(ctx context.Context, id string) (any, *protocol.RPCErr
 func (s *Server) startRun(ctx context.Context, tb TerminalBackend, req protocol.TerminalCreateRequest) (any, *protocol.RPCError) {
 	running, err := s.roleTerminals(ctx, tb, req.Directory)
 	if err != nil {
-		return nil, internalErr(err)
+		return nil, backendErr(err)
 	}
 	if t := running[req.Role]; t != nil && t.Running {
 		return *t, nil
 	}
 	info, err := tb.CreateTerminal(ctx, req)
 	if err != nil {
-		return nil, internalErr(err)
+		return nil, backendErr(err)
 	}
 	return s.placeTerminal(info), nil
 }
@@ -486,14 +486,14 @@ func (s *Server) stopService(ctx context.Context, id, name string) (any, *protoc
 	}
 	running, err := s.roleTerminals(ctx, tb, w.Directory)
 	if err != nil {
-		return nil, internalErr(err)
+		return nil, backendErr(err)
 	}
 	t := running[workspaces.ServiceRole(name)]
 	if t == nil || !t.Running {
 		return struct{}{}, nil
 	}
 	if err := tb.KillTerminal(ctx, t.ID); err != nil {
-		return nil, internalErr(err)
+		return nil, backendErr(err)
 	}
 	return struct{}{}, nil
 }

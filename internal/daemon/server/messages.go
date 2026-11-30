@@ -23,7 +23,7 @@ func pageMessages(messages []protocol.Message, req protocol.MessagesRequest) (pr
 	for index < len(messages) {
 		raw, err := json.Marshal(messages[index])
 		if err != nil {
-			return protocol.MessagesPage{}, internalErr(err)
+			return protocol.MessagesPage{}, backendErr(err)
 		}
 		if offset >= len(raw) {
 			return protocol.MessagesPage{}, invalidErr(errors.New("transcript changed while loading"))

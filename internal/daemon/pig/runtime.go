@@ -15,6 +15,9 @@ import (
 // ErrNotSent indicates validation refused Send before reaching the model.
 var ErrNotSent = errors.New("the message was not sent")
 
+// ErrNotFound reports a conversation the runtime doesn't have.
+var ErrNotFound = errors.New("the PiG conversation was not found")
+
 // ErrNotConnected indicates the runtime has been closed.
 var ErrNotConnected = errors.New("the agent runtime is closed")
 

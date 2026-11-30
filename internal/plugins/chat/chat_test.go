@@ -693,15 +693,34 @@ func TestToolKindFromItsStartCarriesToTheCall(t *testing.T) {
 	tr.reset()
 	tr.apply(agent.Event{Kind: agent.ToolStarted, Tool: &agent.Tool{ID: "t", Name: "str_replace", Kind: agent.ToolEdit}})
 	tr.apply(agent.Event{Kind: agent.ToolCalled, Tool: &agent.Tool{ID: "t"}})
-	if got := tr.rows[0].tool; got.label != "Edited files" || got.kind != agent.ToolEdit {
+	// Until it finishes, as while it waits for approval, the call is in the
+	// present tense.
+	if got := tr.rows[0].tool; got.label != "Editing files" || got.kind != agent.ToolEdit {
 		t.Fatalf("called %+v", got)
 	}
 	tr.apply(agent.Event{Kind: agent.ToolFinished, Tool: &agent.Tool{ID: "t", Output: []string{"ok"}}})
 	if got := tr.rows[0].tool; got.label != "Edited files" || got.kind != agent.ToolEdit {
 		t.Fatalf("finished %+v", got)
 	}
-	if tr.apply(agent.Event{Kind: agent.ToolCalled, Tool: &agent.Tool{ID: "u", Name: "summon_llama"}}); tr.rows[1].tool.label != "Used summon_llama" {
+	if tr.apply(agent.Event{Kind: agent.ToolCalled, Tool: &agent.Tool{ID: "u", Name: "summon_llama"}}); tr.rows[1].tool.label != "Using summon_llama" {
 		t.Fatalf("other %+v", tr.rows[1].tool)
+	}
+	// A turn that ends without finishing the call leaves it in the past.
+	tr.apply(agent.Event{Kind: agent.TurnInterrupted})
+	if tr.rows[1].tool.label != "Used summon_llama" {
+		t.Fatalf("after the turn %+v", tr.rows[1].tool)
+	}
+	// A stored call still running reads as running.
+	tr.load([]agent.Message{{ID: "m", Role: agent.RoleAssistant, Parts: []agent.Part{
+		{Kind: agent.PartTool, Tool: &agent.Tool{ID: "s", Kind: agent.ToolShell, Command: "go test", Status: "running"}},
+		{Kind: agent.PartTool, Tool: &agent.Tool{ID: "d", Kind: agent.ToolShell, Command: "ls", Status: "completed"}}}}}, 0)
+	if tr.rows[0].tool.label != "Running command" || tr.rows[1].tool.label != "Ran command" {
+		t.Fatalf("stored %+v %+v", tr.rows[0].tool, tr.rows[1].tool)
+	}
+	// It finishes on its own row, keeping its kind.
+	tr.apply(agent.Event{Kind: agent.ToolFinished, Tool: &agent.Tool{ID: "s", Output: []string{"ok"}}})
+	if len(tr.rows) != 2 || tr.rows[0].tool.label != "Ran command" || tr.rows[0].tool.command != "go test" {
+		t.Fatalf("finished stored call: %d rows, %+v", len(tr.rows), tr.rows[0].tool)
 	}
 }
 

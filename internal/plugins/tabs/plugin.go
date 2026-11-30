@@ -8,6 +8,7 @@
 package tabs
 
 import (
+	"context"
 	"slices"
 	"strconv"
 
@@ -66,6 +67,9 @@ type Plugin struct {
 	// told when it goes.
 	paneOn, paneKind string
 	beside           map[string]string // companion tab per workspace
+	// catching asks the backend what the conversations on the strip are
+	// doing, for those whose turns began before the app could see them.
+	catching kernel.Task
 
 	// The dialogs the menus open.
 	renaming tabs.Tab
@@ -126,6 +130,7 @@ func (p *Plugin) Setup(c *kernel.Context) error {
 	kernel.On(c, chat.Leaving, p.leaving)
 	kernel.On(c, shell.PageChanged, p.followPage)
 	kernel.On(c, agent.Events, p.events)
+	kernel.On(c, agent.StatusChanged, func(agent.Status) { p.catchUpWhenReady() })
 	kernel.On(c, workspace.Changed, func(struct{}) { p.recordChanged() })
 	kernel.On(c, kernel.PointChanged, func(point string) {
 		switch point {
@@ -387,6 +392,10 @@ func (p *Plugin) showConversation(conv chat.Conversation) {
 		return
 	}
 	t := tabs.Tab{ID: id, Kind: tabs.Conversation, Session: conv.Session, Folder: p.spaceOf(conv.Directory), Title: p.titleOf(conv)}
+	// An existing conversation may be busy with a turn no event has shown.
+	if _, known := p.states[conv.Session]; !known {
+		defer p.catchUpWhenReady()
+	}
 	// A draft the user left text in keeps its tab.
 	if draft < 0 || p.unsent[p.tabs[draft].ID] != "" {
 		p.insert(t)
@@ -463,6 +472,7 @@ func (p *Plugin) restore() {
 	if activeID == "" && len(p.tabs) > 0 {
 		activeID = p.tabs[0].ID
 	}
+	p.catchUpWhenReady()
 	if conv := p.chat.Current(); conv.Session != "" || activeID == "" {
 		p.showConversation(conv)
 		return
@@ -676,6 +686,83 @@ func (p *Plugin) events(batch []agent.Event) {
 	if shown {
 		p.ctx.Invalidate()
 	}
+}
+
+// catchUpWhenReady catches up while the backend can answer; becoming ready
+// catches up again.
+func (p *Plugin) catchUpWhenReady() {
+	if p.agent.Status().State == agent.Ready {
+		p.catchUp()
+	}
+}
+
+// catchUp asks the backend what each conversation on the strip is doing:
+// waiting for an approval or an answer, or running a turn. Events say so only
+// from when the app sees them, so a turn that began before the app started,
+// or while it was disconnected, would otherwise show as idle. A tab whose
+// state an event changes meanwhile keeps what the event said.
+func (p *Plugin) catchUp() {
+	asked := map[agent.SessionID]tabs.State{}
+	for _, t := range p.tabs {
+		if t.Kind == tabs.Conversation && t.Session != "" {
+			asked[t.Session] = p.states[t.Session]
+		}
+	}
+	if len(asked) == 0 {
+		return
+	}
+	backend := p.agent
+	kernel.Go(p.ctx, &p.catching, func(ctx context.Context) (map[agent.SessionID]tabs.State, error) {
+		now := map[agent.SessionID]tabs.State{}
+		for id := range asked {
+			now[id] = activity(ctx, backend, id)
+		}
+		return now, nil
+	}, func(now map[agent.SessionID]tabs.State, _ error) {
+		moved := false
+		for id, st := range now {
+			was := asked[id]
+			if p.states[id] != was {
+				continue // an event said more recently
+			}
+			switch {
+			case st != tabs.Idle:
+			case was == tabs.Working || was == tabs.Waiting:
+				// It stopped unseen; Unread stays as it is.
+			default:
+				continue
+			}
+			if st != was {
+				p.states[id] = st
+				moved = true
+			}
+		}
+		if moved {
+			p.changed()
+			p.ctx.Invalidate()
+		}
+	})
+}
+
+// activity is what the backend says a conversation is doing; Idle when it
+// can't say.
+func activity(ctx context.Context, backend agent.Service, id agent.SessionID) tabs.State {
+	if a, ok := backend.(agent.PendingApprovals); ok {
+		if list, err := a.PendingApprovals(ctx, id); err == nil && len(list) > 0 {
+			return tabs.Waiting
+		}
+	}
+	if q, ok := backend.(agent.PendingInteractions); ok {
+		if list, err := q.Pending(ctx, id); err == nil && len(list) > 0 {
+			return tabs.Waiting
+		}
+	}
+	if r, ok := backend.(agent.TurnState); ok {
+		if running, err := r.Running(ctx, id); err == nil && running {
+			return tabs.Working
+		}
+	}
+	return tabs.Idle
 }
 
 // onShow reports that the user is looking at the conversation's tab.

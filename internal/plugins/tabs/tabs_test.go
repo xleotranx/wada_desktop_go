@@ -1,6 +1,7 @@
 package tabs
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"testing"
@@ -698,5 +699,50 @@ func TestSplitKeepsChatAndPaneTogetherWithinTheirWorkspace(t *testing.T) {
 	f.p.Close(side.ID)
 	if f.p.splitTab().ID != "" || f.host.PageID != chat.PageID {
 		t.Fatal("closing the pinned pane did not restore the standalone chat")
+	}
+}
+
+// busyAgent says which conversations run a turn or wait for an approval.
+type busyAgent struct {
+	agent.Service
+	running map[agent.SessionID]bool
+	waiting map[agent.SessionID]bool
+}
+
+func (a *busyAgent) Running(_ context.Context, id agent.SessionID) (bool, error) {
+	return a.running[id], nil
+}
+func (a *busyAgent) PendingApprovals(_ context.Context, id agent.SessionID) ([]agent.Approval, error) {
+	if a.waiting[id] {
+		return []agent.Approval{{ID: "p", Session: id}}, nil
+	}
+	return nil, nil
+}
+
+// Turns that began before the app saw them, as before a restart or while it
+// was disconnected, show on their tabs once the backend is ready.
+func TestTabsCatchUpOnTurnsTheAppDidNotSeeStart(t *testing.T) {
+	f := start(t, nil, record())
+	f.open("s1")
+	f.chat.NewChat("")
+	f.open("s2")
+	f.h.Flush()
+	busy := &busyAgent{Service: f.a, running: map[agent.SessionID]bool{"s1": true, "s2": true}, waiting: map[agent.SessionID]bool{"s2": true}}
+	f.p.agent = busy
+	ready := func() {
+		kernel.Emit(f.h, agent.StatusChanged, agent.Status{State: agent.Ready})
+		f.h.Flush()
+	}
+	ready()
+	if f.tab("First").State != tabs.Working || f.tab("Second").State != tabs.Waiting {
+		t.Fatalf("after catching up: %v, %v", f.tab("First").State, f.tab("Second").State)
+	}
+	// Turns that ended unseen settle; a finished one left unread stays so.
+	f.a.Emit(agent.Event{Kind: agent.TurnSucceeded, Session: "s1"})
+	f.h.Flush()
+	busy.running, busy.waiting = nil, nil
+	ready()
+	if f.tab("First").State != tabs.Unread || f.tab("Second").State != tabs.Idle {
+		t.Fatalf("after the turns ended: %v, %v", f.tab("First").State, f.tab("Second").State)
 	}
 }

@@ -796,7 +796,10 @@ space of its directory.
 - **Size.** The PTY follows the pane: from the viewport's size in the last frame
   and the measured monospace cell, the plugin resizes the screen and the PTY
   (at least 20×4) when the columns or rows change, and a new or attached
-  terminal starts at that size.
+  terminal starts at that size. The size is saved (`size`), so the first
+  terminal of a later run starts at it too, rather than 80×24: a shell started
+  just before a resize can miss it and wrap its first line at the old width.
+  Each styled run of a line is as wide as its cells.
 - **Input.** Each attachment has one writer that sends input and resizes in the
   order they were made; when its queue (256) is full, the input is not sent and
   the pane says so.

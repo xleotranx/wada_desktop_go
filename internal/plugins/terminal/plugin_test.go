@@ -477,6 +477,35 @@ func TestThePaneFitsThePTY(t *testing.T) {
 	}
 }
 
+// A terminal starts at the size the pane last fitted, also after a restart,
+// so its shell never starts at a width it would be resized from.
+func TestANewTerminalStartsAtTheFittedSize(t *testing.T) {
+	f := startTerminalTest(t)
+	f.showTerminal(t, "term_1")
+	tt := f.pane()
+	tt.Frame()
+	tt.Frame()
+	waitCond(t, f.h, "fitted", func() bool { return f.p.cols < defaultCols })
+	cols, rows := f.p.cols, f.p.rows
+
+	// A later run, on the same settings, starts its first terminal there.
+	again := fixture{svc: newFakeTermService(), host: &kittest.Host{Data: t.TempDir()}, tabs: &plugintest.Tabs{}}
+	again.h = kerneltest.Start(t, kerneltest.Config{Store: f.h.Store}, again.host.New, again.svc.NewPlugin, again.tabs.New,
+		kerneltest.Keep(&again.p, func() *Plugin { return &Plugin{} }))
+	again.p.createTerminal("/repo/wada")
+	waitCond(t, again.h, "a terminal", func() bool {
+		again.svc.mu.Lock()
+		defer again.svc.mu.Unlock()
+		return len(again.svc.created) == 1
+	})
+	again.svc.mu.Lock()
+	got := again.svc.created[0]
+	again.svc.mu.Unlock()
+	if got.Cols != cols || got.Rows != rows || again.p.screen.cols != cols {
+		t.Fatalf("created %dx%d (screen %d cols), want %dx%d", got.Cols, got.Rows, again.p.screen.cols, cols, rows)
+	}
+}
+
 func TestInputWhileAttachingWaitsForTheAttachment(t *testing.T) {
 	f := startTerminalTest(t)
 	f.showTerminal(t, "term_1")

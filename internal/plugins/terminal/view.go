@@ -113,7 +113,11 @@ func (p *Plugin) paneViewport(c *ui.Context, pal native.Palette, active contract
 						for _, run := range runs {
 							switch run.style {
 							case runNormal:
-								ui.Text(r.Context, run.text).Font("monospace").FontSize(lineFontSize).LineHeight(1.4).TextColor(pal.Text).SingleLine()
+								// The run's cells fix its width: measured, a run's
+								// trailing spaces don't count, and its text would be
+								// elided where the next run starts.
+								ui.Text(r.Context, run.text).Font("monospace").FontSize(lineFontSize).LineHeight(1.4).TextColor(pal.Text).SingleLine().
+									Width(float32(run.cells) * cw).Shrink(0)
 							case runReverse:
 								ui.Box(r.Context).MinWidth(float32(run.cells) * cw).Height(lineHeight - 1).Background(pal.Text).Children(func() {
 									ui.Text(r.Context, run.text).Font("monospace").FontSize(lineFontSize).LineHeight(1.4).TextColor(pal.Bg).SingleLine()

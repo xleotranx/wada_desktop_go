@@ -47,6 +47,10 @@ type Plugin struct {
 	tabs  tabs.Service
 
 	attempt uint64
+	// size is the last fitted grid, so a terminal starts its shell at the
+	// size its pane will give it: a shell that starts before a resize can
+	// miss it, and wrap its first line at the old width.
+	size *kernel.Setting[[2]int]
 
 	shown     bool // a terminal tab is on show
 	terminals []contractterm.Info
@@ -91,9 +95,12 @@ func (p *Plugin) Setup(c *kernel.Context) error {
 	p.agent = kernel.Require(c, agent.ServiceKey)
 	p.host = kernel.Require(c, shell.HostKey)
 	p.tabs = kernel.Require(c, tabs.ServiceKey)
-	p.cols = defaultCols
-	p.rows = defaultRows
-	p.screen = newScreen(defaultCols, defaultRows)
+	p.size = kernel.NewSetting(c, "size", [2]int{defaultCols, defaultRows})
+	p.cols, p.rows = defaultCols, defaultRows
+	if sz := p.size.Get(); sz[0] >= minCols && sz[0] <= maxCols && sz[1] >= minRows && sz[1] <= maxRows {
+		p.cols, p.rows = sz[0], sz[1]
+	}
+	p.screen = newScreen(p.cols, p.rows)
 	p.listState.FollowEnd = true
 
 	c.OnDispose(p.detach)
@@ -555,6 +562,7 @@ func (p *Plugin) resize(cols, rows int) {
 		return
 	}
 	p.cols, p.rows = cols, rows
+	_ = p.size.Set([2]int{cols, rows})
 	p.screen.Resize(cols, rows)
 	p.enqueue(termOp{cols: cols, rows: rows})
 	p.ctx.Invalidate()

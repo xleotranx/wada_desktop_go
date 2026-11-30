@@ -409,7 +409,8 @@ each time, with the SHA-256 of its bytes.
 - **Run to the end.** `workspaces.Service.RunSetup` runs a trusted setup with the
   user's shell in the daemon itself, waits up to ten minutes and returns its
   output; the Chief Agent's `create_workspace` does so before it returns, and
-  reports setup as run, failed with its output's end, not trusted, or none.
+  reports setup as run with its output's end, failed with it, not trusted, or
+  none when the project has no `wada.json` or it has no setup.
 - **Teardown.** Archiving first stops what runs in the workspace: its
   conversations' turns, its child workers, and its terminals, services included.
   A failed stop leaves the workspace active. Then, before it

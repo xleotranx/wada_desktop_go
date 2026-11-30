@@ -202,8 +202,14 @@ func (t *transcript) apply(ev agent.Event) {
 		}
 	case agent.TurnStarted:
 		t.busy = true
-	case agent.TurnSucceeded, agent.TurnInterrupted:
+	case agent.TurnSucceeded:
 		t.settle()
+	case agent.TurnInterrupted:
+		running := t.busy
+		t.settle()
+		if running {
+			t.note("The turn was stopped.")
+		}
 	case agent.TurnFailed:
 		t.settle()
 		if ev.Error != "" {

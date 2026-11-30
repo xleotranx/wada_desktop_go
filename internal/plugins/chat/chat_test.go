@@ -427,6 +427,21 @@ func TestFailedTurnShowsTheReason(t *testing.T) {
 	}
 }
 
+func TestAStoppedTurnSaysSo(t *testing.T) {
+	var tr transcript
+	tr.reset()
+	tr.apply(agent.Event{Kind: agent.TurnStarted, Session: "s"})
+	tr.apply(agent.Event{Kind: agent.TurnInterrupted, Session: "s"})
+	if last := tr.rows[len(tr.rows)-1]; last.kind != rowNote || last.text != "The turn was stopped." || tr.busy {
+		t.Fatalf("note %+v busy %v", last, tr.busy)
+	}
+	// An interruption with no turn running has nothing to say.
+	tr.apply(agent.Event{Kind: agent.TurnInterrupted, Session: "s"})
+	if n := len(tr.rows); n != 1 {
+		t.Fatalf("rows %d", n)
+	}
+}
+
 func TestFilesGoOutAndShowWithTheMessage(t *testing.T) {
 	attach := &extension{setup: func(c *kernel.Context) error {
 		kernel.Transform(c, chat.Outgoing, 0, func(d chat.Draft) (chat.Draft, func(), error) {

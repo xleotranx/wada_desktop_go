@@ -215,6 +215,7 @@ export interface ApprovalItem {
   action: string;
   resources?: string[];
   noAlways?: boolean;
+  settled?: boolean;
 }
 
 // PendingApproval is an approval still waiting for its reply, with the

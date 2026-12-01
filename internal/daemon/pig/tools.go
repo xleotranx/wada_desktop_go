@@ -21,6 +21,11 @@ type Tool struct {
 	Execute    func(ctx context.Context, params json.RawMessage) (any, error)
 }
 
+// RequiresApproval reports whether Ask mode needs a user decision for this tool.
+func (t Tool) RequiresApproval() bool {
+	return permissionFor(modeAsk, nil, toolKind(t.Name)) == ask
+}
+
 // chiefExtension adapts Wada's ChiefTools into a durable.Extension whose tools
 // resolve the calling conversation's ChiefContext dynamically via api.ConversationId().
 func (e *engine) chiefExtension() *durable.Extension {

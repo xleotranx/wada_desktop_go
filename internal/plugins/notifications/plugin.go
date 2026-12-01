@@ -82,7 +82,7 @@ func (p *Plugin) events(batch []agent.Event) {
 				p.notify(e.Session, "The turn stopped with an error.")
 			}
 		case agent.ApprovalRequested:
-			if p.approvals.Get() && e.Approval != nil {
+			if p.approvals.Get() && e.Approval != nil && !e.Approval.Settled {
 				p.notify(e.Session, "Waiting for your approval to "+action(*e.Approval)+".")
 			}
 		case agent.InteractionRequested:

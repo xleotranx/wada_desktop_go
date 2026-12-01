@@ -1,6 +1,8 @@
 package relay
 
 import (
+	"encoding/base64"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -72,5 +74,25 @@ func TestOfferEncodeDecodeURLVariants(t *testing.T) {
 		if _, err := DecodeOffer(bad); err == nil {
 			t.Fatalf("expected error decoding %q", bad)
 		}
+	}
+}
+
+func TestOfferDirectEndpointValidation(t *testing.T) {
+	offer := Offer{Version: OfferVersion, ServerPubKey: EncodeKey([32]byte{1}), DirectURL: "ssh://workstation"}
+	if _, err := EncodeOffer(offer); err == nil {
+		t.Fatal("encoded an SSH pairing endpoint")
+	}
+	raw, err := json.Marshal(offer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := DecodeOffer(base64.RawURLEncoding.EncodeToString(raw)); err == nil {
+		t.Fatal("decoded an SSH pairing endpoint")
+	}
+
+	offer.DirectURL = "https://workstation.example/daemon/?route=local"
+	got, err := offer.DirectWebSocketURL()
+	if err != nil || got != "wss://workstation.example/daemon/ws?route=local" {
+		t.Fatalf("TLS endpoint = %q, %v", got, err)
 	}
 }

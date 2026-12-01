@@ -32,8 +32,17 @@ func TestWorkersCallTheChiefToolsOverMCP(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = o.Close() })
+	approvals := make(chan protocol.Event, 4)
+	settled := make(chan string, 4)
 	go func() {
-		for range o.Events() {
+		for event := range o.Events() {
+			if event.Kind == protocol.EventApprovalRequested && event.Approval != nil {
+				if event.Approval.Settled {
+					settled <- event.Approval.ID
+				} else {
+					approvals <- event
+				}
+			}
 		}
 	}()
 	folder, err := filepath.EvalSymlinks(t.TempDir())
@@ -48,13 +57,15 @@ func TestWorkersCallTheChiefToolsOverMCP(t *testing.T) {
 		t.Fatalf("the worker was started without the MCP server: %+v", started)
 	}
 	ep := *started[0].MCP
+	httpClient := &http.Client{Timeout: 5 * time.Second}
 	post := func(token, body string) (int, map[string]any) {
 		req, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, ep.URL, strings.NewReader(body))
 		req.Header.Set("Authorization", "Bearer "+token)
 		req.Header.Set("Content-Type", "application/json")
-		res, err := http.DefaultClient.Do(req)
+		res, err := httpClient.Do(req)
 		if err != nil {
-			t.Fatal(err)
+			t.Error(err)
+			return 0, nil
 		}
 		defer res.Body.Close()
 		var out map[string]any
@@ -71,11 +82,89 @@ func TestWorkersCallTheChiefToolsOverMCP(t *testing.T) {
 		t.Fatalf("tools/list = %s", b)
 	}
 
-	// The worker's own spawn is its child, in ask mode like itself.
-	_, call := post(ep.Token, `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"spawn_agent","arguments":{"provider":"scripted","name":"child","mode":"full"}}}`)
-	result, _ := call["result"].(map[string]any)
-	if result == nil || result["isError"] != false {
-		t.Fatalf("spawn_agent over MCP = %+v", call)
+	const spawn = `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"spawn_agent","arguments":{"provider":"scripted","name":"child","mode":"full"}}}`
+	result := func(call map[string]any) map[string]any {
+		value, _ := call["result"].(map[string]any)
+		return value
+	}
+	_, read := post(ep.Token, `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"list_providers"}}`)
+	if result(read)["isError"] != false {
+		t.Fatalf("read-only tool over MCP = %+v", read)
+	}
+	_, idle := post(ep.Token, spawn)
+	if result(idle)["isError"] != true || len(started) != 1 {
+		t.Fatalf("idle worker attempted to spawn a child: %+v", idle)
+	}
+
+	if _, err := o.Send(t.Context(), protocol.SendRequest{Session: parent.ID, Text: "Delegate a task"}); err != nil {
+		t.Fatal(err)
+	}
+	startCall := func() (<-chan map[string]any, protocol.ReplyRequest) {
+		t.Helper()
+		done := make(chan map[string]any, 1)
+		go func() {
+			_, call := post(ep.Token, spawn)
+			done <- call
+		}()
+		select {
+		case event := <-approvals:
+			ap := event.Approval
+			if event.Session != "chief" || ap == nil || ap.Session != parent.ID ||
+				ap.Action != "spawn_agent" || !ap.NoAlways || len(ap.Resources) != 1 || len(started) != 1 {
+				t.Fatalf("MCP approval = %+v, starts = %d", event, len(started))
+			}
+			return done, protocol.ReplyRequest{Session: ap.Session, Approval: ap.ID}
+		case call := <-done:
+			t.Fatalf("tool returned before approval: %+v", call)
+		case <-time.After(3 * time.Second):
+			t.Fatal("MCP approval did not arrive")
+		}
+		return nil, protocol.ReplyRequest{}
+	}
+	done, reply := startCall()
+	reply.Decision = protocol.DecisionAlways
+	if err := o.Reply(t.Context(), reply); err == nil {
+		t.Fatal("a permanent approval was accepted")
+	}
+	reply.Decision = protocol.DecisionReject
+	if err := o.Reply(t.Context(), reply); err != nil {
+		t.Fatal(err)
+	}
+	if call := <-done; result(call)["isError"] != true || len(started) != 1 {
+		t.Fatalf("denied spawn_agent over MCP = %+v, starts = %d", call, len(started))
+	}
+
+	if id := <-settled; id != reply.Approval {
+		t.Fatalf("settled %q, expected %q", id, reply.Approval)
+	}
+	done, reply = startCall()
+	worker := o.getWorker(parent.ID)
+	worker.sess.(*scriptedSession).events <- protocol.Event{Kind: protocol.EventTurnInterrupted}
+	if call := <-done; result(call)["isError"] != true || len(started) != 1 {
+		t.Fatalf("interrupted spawn_agent over MCP = %+v, starts = %d", call, len(started))
+	}
+	if id := <-settled; id != reply.Approval {
+		t.Fatalf("settled %q, expected %q", id, reply.Approval)
+	}
+	reply.Decision = protocol.DecisionOnce
+	if err := o.Reply(t.Context(), reply); err == nil {
+		t.Fatal("a canceled approval was accepted")
+	}
+	if _, err := o.Send(t.Context(), protocol.SendRequest{Session: parent.ID, Text: "Delegate a task"}); err != nil {
+		t.Fatal(err)
+	}
+
+	// One approval runs exactly this call. The child still inherits Ask mode.
+	done, reply = startCall()
+	reply.Decision = protocol.DecisionOnce
+	if err := o.Reply(t.Context(), reply); err != nil {
+		t.Fatal(err)
+	}
+	if call := <-done; result(call)["isError"] != false {
+		t.Fatalf("approved spawn_agent over MCP = %+v", call)
+	}
+	if err := o.Reply(t.Context(), reply); err == nil {
+		t.Fatal("the approval could still be used")
 	}
 	if len(started) != 2 || started[1].Mode != "ask" || started[1].Directory != folder {
 		t.Fatalf("child started = %+v", started)

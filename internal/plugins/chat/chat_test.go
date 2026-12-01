@@ -308,6 +308,40 @@ func TestReplyRemovesTheApproval(t *testing.T) {
 	}
 }
 
+func TestWorkerApprovalUsesItsOwnerAndClearsOnSettlement(t *testing.T) {
+	h, p, f, _ := start(t)
+	p.Open(agent.Session{ID: "parent"})
+	h.Flush()
+
+	show := func(a agent.Approval) {
+		kernel.Emit(h, agent.Events, []agent.Event{{Kind: agent.ApprovalRequested, Session: "parent", Approval: &a}})
+	}
+	approval := agent.Approval{ID: "ap", Session: "worker", Kind: agent.ToolOther, Action: "create_workspace", NoAlways: true}
+	show(approval)
+	tt := ui.NewTester(p.view, 1000, 800)
+	tt.Frame()
+	if err := tt.Click("Allow once"); err != nil {
+		t.Fatal(err)
+	}
+	h.Flush()
+	if got := f.Replies(); len(got) != 1 || got[0].Session != "worker" || got[0].Approval != approval.ID {
+		t.Fatalf("replies = %+v", got)
+	}
+
+	approval.ID = "canceled"
+	show(approval)
+	tt.Frame()
+	if !tt.HasText("Allow once") {
+		t.Fatal("pending worker approval is missing")
+	}
+	approval.Settled = true
+	show(approval)
+	tt.Frame()
+	if tt.HasText("Allow once") {
+		t.Fatal("settled worker approval is still visible")
+	}
+}
+
 func TestSwitchingDropsTheEarlierConversationsLoad(t *testing.T) {
 	h, p, f, _ := start(t)
 	f.Stored["s1"] = []agent.Message{{Role: agent.RoleUser, Text: "from one"}}

@@ -427,6 +427,7 @@ func fromProtoApproval(a *protocol.Approval) *agent.Approval {
 		Resources: slices.Clone(a.Resources),
 		Save:      slices.Clone(a.Save),
 		NoAlways:  a.NoAlways,
+		Settled:   a.Settled,
 	}
 }
 

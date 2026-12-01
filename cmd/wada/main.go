@@ -810,7 +810,7 @@ func runPrompt(ctx context.Context, c *client.Client, remote bool, args []string
 				fmt.Fprintf(os.Stderr, "[tool] %s %s\n", ev.Tool.Name, ev.Tool.Command)
 			}
 		case protocol.EventApprovalRequested:
-			if ev.Approval != nil {
+			if ev.Approval != nil && !ev.Approval.Settled {
 				choices := "y=once / n=reject"
 				if !ev.Approval.NoAlways {
 					choices = "y=once / a=always / n=reject"

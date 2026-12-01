@@ -662,7 +662,11 @@ func (p *Plugin) events(batch []agent.Event) {
 		switch e.Kind {
 		case agent.TurnStarted, agent.TextStarted, agent.TextDelta, agent.ToolStarted, agent.ToolCalled, agent.ToolFinished:
 			set(e.Session, tabs.Working)
-		case agent.ApprovalRequested, agent.InteractionRequested:
+		case agent.ApprovalRequested:
+			if e.Approval == nil || !e.Approval.Settled {
+				set(e.Session, tabs.Waiting)
+			}
+		case agent.InteractionRequested:
 			set(e.Session, tabs.Waiting)
 		case agent.TurnSucceeded, agent.TurnFailed:
 			if p.onShow(e.Session) {

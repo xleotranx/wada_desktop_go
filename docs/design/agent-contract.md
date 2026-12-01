@@ -102,9 +102,13 @@ session extension and configuration removed when its process ends, and an ACP
 agent through `session/new`'s `mcpServers` when its `initialize` says it takes
 HTTP servers. A worker calls the tools as itself: its folder is the conversation's
 folder, what it spawns is its own child, and its children run in ask mode
-unless it runs without approvals. Stopping a worker revokes its token and
-stops its children. The server answers each request with one JSON response
-and opens no event stream.
+unless it runs without approvals. In Ask mode, Wada's MCP server allows reads
+and searches immediately. Other calls wait for a one-time decision in the
+parent conversation, or the worker conversation for a standalone worker.
+The decision applies to that call's exact arguments. Ending the turn or
+disconnecting the MCP request clears the approval. Stopping a worker also
+revokes its token and stops its children. The server answers each request with
+one JSON response and opens no event stream.
 
 ### Agent profiles
 

@@ -595,7 +595,8 @@ func (p *Plugin) stop() {
 }
 
 func (p *Plugin) reply(a agent.Approval, d agent.Decision) {
-	parent, id := p.conv.Session, p.conv.Session
+	parent := p.conv.Session
+	id := cmp.Or(a.Session, parent)
 	backend := p.agent
 	var task kernel.Task
 	kernel.Go(p.ctx, &task, func(ctx context.Context) (struct{}, error) {

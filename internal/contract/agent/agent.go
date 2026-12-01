@@ -513,4 +513,5 @@ type Approval struct {
 	Resources []string // what it wants to act on
 	Save      []string // the patterns Always would remember
 	NoAlways  bool     // the backend cannot remember an approval
+	Settled   bool     // the approval no longer awaits a decision
 }

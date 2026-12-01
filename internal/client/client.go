@@ -100,8 +100,11 @@ func Dial(ctx context.Context, opts Options) (*Client, error) {
 	if IsSSHEndpoint(opts.Endpoint) {
 		return DialSSH(ctx, opts.Endpoint, "", opts)
 	}
-	wsURL := normalizeWSURL(opts.Endpoint)
-	ws, _, err := websocket.DefaultDialer.DialContext(ctx, wsURL, http.Header{})
+	return dialWebSocket(ctx, normalizeWSURL(opts.Endpoint), opts)
+}
+
+func dialWebSocket(ctx context.Context, endpoint string, opts Options) (*Client, error) {
+	ws, _, err := websocket.DefaultDialer.DialContext(ctx, endpoint, http.Header{})
 	if err != nil {
 		return nil, err
 	}
@@ -123,6 +126,10 @@ func DialOffer(ctx context.Context, rawOffer string, opts Options) (*Client, err
 	if err != nil {
 		return nil, err
 	}
+	direct, err := off.DirectWebSocketURL()
+	if err != nil {
+		return nil, err
+	}
 	if opts.Credential == "" && opts.Password == "" && off.Token != "" {
 		opts.Credential = off.Token
 	}
@@ -132,21 +139,19 @@ func DialOffer(ctx context.Context, rawOffer string, opts Options) (*Client, err
 			return nil, perr
 		}
 		cli, rerr := DialRelay(ctx, off.RelayURL, pub, opts)
-		if rerr == nil || off.DirectURL == "" {
+		if rerr == nil || direct == "" {
 			return cli, rerr
 		}
-		opts.Endpoint = off.DirectURL
-		cli, derr := Dial(ctx, opts)
+		if !strings.HasPrefix(direct, "wss://") {
+			return nil, fmt.Errorf("client: relay unavailable and direct fallback requires wss://: %w", rerr)
+		}
+		cli, derr := dialWebSocket(ctx, direct, opts)
 		if derr != nil {
 			return nil, errors.Join(rerr, derr)
 		}
 		return cli, nil
 	}
-	if off.DirectURL == "" {
-		return nil, errors.New("client: offer has no reachable endpoint")
-	}
-	opts.Endpoint = off.DirectURL
-	return Dial(ctx, opts)
+	return dialWebSocket(ctx, direct, opts)
 }
 
 // IsUnauthorized reports that the daemon refused the client's credential or

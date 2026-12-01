@@ -26,6 +26,41 @@ type Offer struct {
 	RequiresPassword bool   `json:"requiresPassword,omitempty"`
 }
 
+// DirectWebSocketURL returns the offer's direct endpoint with its WebSocket
+// scheme and RPC path. An empty endpoint means the offer is relay-only.
+func (o Offer) DirectWebSocketURL() (string, error) {
+	if o.DirectURL == "" {
+		return "", nil
+	}
+	u, err := url.Parse(o.DirectURL)
+	invalid := errors.New("relay: pairing offer requires a WebSocket or HTTP direct URL")
+	if err != nil || u.Hostname() == "" || u.User != nil || u.Fragment != "" {
+		return "", invalid
+	}
+	switch u.Scheme {
+	case "http":
+		u.Scheme = "ws"
+	case "https":
+		u.Scheme = "wss"
+	case "ws", "wss":
+	default:
+		return "", invalid
+	}
+	u.Path = websocketPath(u.Path)
+	if u.RawPath != "" {
+		u.RawPath = websocketPath(u.RawPath)
+	}
+	return u.String(), nil
+}
+
+func websocketPath(path string) string {
+	path = strings.TrimRight(path, "/")
+	if strings.HasSuffix(path, "/ws") {
+		return path
+	}
+	return path + "/ws"
+}
+
 // EncodeOffer encodes an Offer as unpadded base64url JSON.
 func EncodeOffer(o Offer) (string, error) {
 	if o.Version == 0 {
@@ -39,6 +74,9 @@ func EncodeOffer(o Offer) (string, error) {
 	}
 	if o.RelayURL == "" && o.DirectURL == "" {
 		return "", errors.New("relay: offer requires relayUrl or directUrl")
+	}
+	if _, err := o.DirectWebSocketURL(); err != nil {
+		return "", err
 	}
 	raw, err := json.Marshal(o)
 	if err != nil {
@@ -97,6 +135,9 @@ func DecodeOffer(raw string) (Offer, error) {
 	}
 	if o.RelayURL == "" && o.DirectURL == "" {
 		return Offer{}, errors.New("relay: offer has no connection endpoints")
+	}
+	if _, err := o.DirectWebSocketURL(); err != nil {
+		return Offer{}, err
 	}
 	return o, nil
 }

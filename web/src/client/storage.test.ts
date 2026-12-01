@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { encodeBase64Url, encodeOffer } from "../crypto/offer";
 import { type SavedHost, deleteHost, loadSavedHosts, openSavedHost, upsertHost } from "./storage";
 
 function host(id: string, name: string): SavedHost {
@@ -27,6 +28,28 @@ describe("saved hosts", () => {
     expect(loadSavedHosts()).toEqual([host("a", "New")]);
     expect(deleteHost("a")).toEqual([]);
   });
+
+  it("keeps a saved host until an address or key replacement is confirmed", () => {
+    const paired = (relayUrl: string, key: number): SavedHost => ({
+      ...host("daemon", "Workstation"),
+      offer: encodeOffer({
+        v: 1, serverId: "daemon", relayUrl,
+        serverPubKey: encodeBase64Url(new Uint8Array(32).fill(key)),
+      }),
+    });
+    const saved = paired("https://relay.example", 1);
+    upsertHost(saved);
+    for (const replacement of [paired("https://other.example", 1), paired("https://relay.example", 2)]) {
+      expect(upsertHost(replacement)).toBeNull();
+      expect(upsertHost(replacement, () => false)).toBeNull();
+      expect(loadSavedHosts()).toEqual([saved]);
+    }
+    const replacement = paired("https://relay.example", 2);
+    const confirmReplacement = vi.fn(() => true);
+    expect(upsertHost(replacement, confirmReplacement)).toEqual([replacement]);
+    expect(confirmReplacement).toHaveBeenCalledWith(saved);
+  });
+
 });
 
 it("leaves the current connection alone while another host needs a password", async () => {

@@ -79,7 +79,8 @@ On the host it runs `sh -lc 'exec wadad --stdio-bridge'`, or the host's
 `--ssh-command`. The bridge finds the host's daemon, starting it detached
 when none runs, gives the client its local credential and carries the
 WebSocket connection over ssh's stdio. Desktop takes the same `ssh://` target
-under **Settings → Daemon → Add remote host**.
+under **Settings → Daemon → Add remote host**. Use a separate SSH host entry
+when you want SSH transport. Pairing offers carry WebSocket endpoints.
 
 ## Encrypted relay and Docker
 
@@ -113,6 +114,9 @@ under **Settings → Daemon → Add remote host**.
    wada daemon pair --app-url https://app.wada.dev
    ```
    Or copy the link from Desktop under **Settings → Daemon → Copy Pairing Link**.
+   If a relay connection fails, Desktop and CLI can try the offer's direct
+   endpoint over TLS (`wss://`). The web client asks you to review a pairing
+   link for a saved host and confirm any change to its endpoint or public key.
    If the relay has a `WADA_RELAY_TOKEN`, enter it as the relay token when
    pairing in the Web/PWA client; the browser sends it as the `token` query
    parameter, because browsers cannot set WebSocket headers. In Desktop, enter it

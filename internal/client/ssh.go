@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/gorilla/websocket"
 )
@@ -41,22 +42,10 @@ type bridgeHello struct {
 // bridge it starts finds or starts the host's daemon, gives its local
 // credential and then carries the WebSocket connection over ssh's stdio.
 func DialSSH(ctx context.Context, endpoint, command string, opts Options) (*Client, error) {
-	u, err := url.Parse(endpoint)
-	if err != nil || u.Scheme != "ssh" || u.Host == "" {
-		return nil, fmt.Errorf("client: %q is no ssh://[user@]host[:port] endpoint", endpoint)
+	args, target, err := sshArgs(endpoint, command)
+	if err != nil {
+		return nil, err
 	}
-	args := []string{"-T", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3"}
-	if p := u.Port(); p != "" {
-		args = append(args, "-p", p)
-	}
-	target := u.Hostname()
-	if u.User != nil {
-		target = u.User.Username() + "@" + target
-	}
-	if command == "" {
-		command = DefaultSSHCommand
-	}
-	args = append(args, target, command)
 	ssh := os.Getenv("WADA_SSH")
 	if ssh == "" {
 		ssh = "ssh"
@@ -120,6 +109,41 @@ func DialSSH(ctx context.Context, endpoint, command string, opts Options) (*Clie
 		return fail(err)
 	}
 	return dialTransport(ctx, ws, opts)
+}
+
+func sshArgs(endpoint, command string) (args []string, target string, err error) {
+	invalid := errors.New("client: expected an ssh://[user@]host[:port] endpoint")
+	u, err := url.Parse(endpoint)
+	if err != nil || u.Scheme != "ssh" || (u.Path != "" && u.Path != "/") ||
+		u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
+		return nil, "", invalid
+	}
+	target = u.Hostname()
+	if target == "" || strings.HasPrefix(target, "-") || strings.ContainsFunc(target, func(r rune) bool {
+		return r != ':' && r != '%' && !sshNameCharacter(r)
+	}) {
+		return nil, "", invalid
+	}
+	args = []string{"-T", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3"}
+	if port := u.Port(); port != "" {
+		args = append(args, "-p", port)
+	}
+	if u.User != nil {
+		user := u.User.Username()
+		if _, hasPassword := u.User.Password(); hasPassword || user == "" || strings.HasPrefix(user, "-") ||
+			strings.ContainsFunc(user, func(r rune) bool { return !sshNameCharacter(r) }) {
+			return nil, "", invalid
+		}
+		target = user + "@" + target
+	}
+	if command == "" {
+		command = DefaultSSHCommand
+	}
+	return append(args, "--", target, command), target, nil
+}
+
+func sshNameCharacter(r rune) bool {
+	return unicode.IsLetter(r) || unicode.IsDigit(r) || strings.ContainsRune("-_.+", r)
 }
 
 // ServeStdioBridge is the host's end of DialSSH: it finds the wadad of

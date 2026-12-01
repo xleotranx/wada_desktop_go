@@ -1,3 +1,5 @@
+import { decodeBase64Url, decodeOffer, encodeBase64Url, normalizeDirectWSURL, relayClientWSURL } from "../crypto/offer";
+
 export interface SavedHost {
   id: string;
   name: string;
@@ -31,10 +33,51 @@ function saveHosts(list: SavedHost[]): void {
   localStorage.setItem(HOSTS_KEY, JSON.stringify(list));
 }
 
-export function upsertHost(host: SavedHost): SavedHost[] {
-  // Hosts are identified by id alone: two daemons may share a display name.
-  const list = loadSavedHosts().filter((h) => h.id !== host.id);
-  const next = [host, ...list];
+function hostConnection(host: SavedHost): { relay: string; direct: string; key: string } {
+  const offer = host.offer ? decodeOffer(host.offer) : undefined;
+  const publicKey = offer ? decodeBase64Url(offer.serverPubKey) : undefined;
+  const endpoint = offer ? offer.directUrl : host.directUrl;
+  return {
+    relay: offer?.relayUrl && publicKey ? relayClientWSURL(offer.relayUrl, publicKey) : "",
+    direct: endpoint ? normalizeDirectWSURL(endpoint) : "",
+    key: publicKey ? encodeBase64Url(publicKey) : "",
+  };
+}
+
+export function sameHostConnection(previous: SavedHost, next: SavedHost): boolean {
+  try {
+    const a = hostConnection(previous);
+    const b = hostConnection(next);
+    return a.relay === b.relay && a.direct === b.direct && a.key === b.key;
+  } catch {
+    return false;
+  }
+}
+
+export function describeHostConnection(host: SavedHost): string {
+  try {
+    const { relay, direct, key } = hostConnection(host);
+    const addresses = [relay, direct].filter(Boolean).map((endpoint) => {
+      const u = new URL(endpoint);
+      return `${u.origin}${u.pathname}`;
+    });
+    if (key) addresses.push(`Public key ${key}`);
+    return addresses.join(" · ") || "Unavailable";
+  } catch {
+    return "Unavailable";
+  }
+}
+
+export function upsertHost(
+  host: SavedHost,
+  confirmReplacement?: (previous: SavedHost) => boolean,
+): SavedHost[] | null {
+  const hosts = loadSavedHosts();
+  const previous = hosts.find((h) => h.id === host.id);
+  if (previous && !sameHostConnection(previous, host) && !confirmReplacement?.(previous)) {
+    return null;
+  }
+  const next = [host, ...hosts.filter((h) => h.id !== host.id)];
   saveHosts(next);
   return next;
 }

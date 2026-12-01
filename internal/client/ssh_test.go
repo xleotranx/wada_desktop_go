@@ -8,8 +8,25 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 )
+
+func TestSSHDestinationAndCommandFollowOptionTerminator(t *testing.T) {
+	args, target, err := sshArgs("ssh://dev@[2001:db8::1]:2222", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"-p", "2222", "--", "dev@2001:db8::1", DefaultSSHCommand}
+	if target != want[3] || !slices.Equal(args[len(args)-len(want):], want) {
+		t.Fatalf("SSH target %q, arguments %q", target, args)
+	}
+	for _, endpoint := range []string{"ssh://-workstation", "ssh://-dev@workstation", "ssh://dev%20user@workstation"} {
+		if _, _, err := sshArgs(endpoint, ""); err == nil {
+			t.Errorf("accepted invalid SSH destination %q", endpoint)
+		}
+	}
+}
 
 func TestStdioBridgeStartsAndCarriesTheDaemon(t *testing.T) {
 	dir := t.TempDir()

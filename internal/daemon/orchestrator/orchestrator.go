@@ -51,7 +51,8 @@ type managedWorker struct {
 	stopped bool
 	msgSeq  int
 	// approvals are the ones still waiting for a reply, by ID.
-	approvals map[string]protocol.Approval
+	approvals   map[string]protocol.Approval
+	mcpApproval *chiefApproval
 	// mcpToken is the worker's token on the orchestrator's MCP server.
 	mcpToken string
 	// profile is the agent profile it started as, whose instructions its
@@ -355,6 +356,9 @@ func (o *Orchestrator) pumpWorker(w *managedWorker) {
 		switch ev.Kind {
 		case protocol.EventTurnStarted:
 			w.info.Status = protocol.WorkerRunning
+			if len(w.approvals) > 0 {
+				w.info.Status = protocol.WorkerWaitingApproval
+			}
 			w.info.LastError = ""
 			w.turnOpen = true
 			cp := w.info
@@ -513,7 +517,11 @@ func (w *managedWorker) finalizeTurnLocked(status protocol.WorkerStatus, lastErr
 	w.info.Status = status
 	w.info.LastError = lastErr
 	w.turnOpen = false
-	clear(w.approvals) // nothing waits on a finished turn's approvals
+	if w.mcpApproval != nil {
+		w.mcpApproval.cancel()
+		w.mcpApproval = nil
+	}
+	clear(w.approvals)
 	if m, ok := w.activeMessageLocked(); ok {
 		w.msgSeq++
 		w.msgs = append(w.msgs, m)
@@ -687,7 +695,7 @@ func (o *Orchestrator) spawnWorker(ctx context.Context, args spawnWorkerArgs) (p
 		// The worker calls the Chief tools as itself: what it spawns is its
 		// own, and it gets no more access than it has.
 		cc := pig.ChiefContext{SessionID: workerID, Dir: dir, FullAccess: mode == "full"}
-		ep, err := o.mcp.Register(mcpTools(o.ChiefTools(func() pig.ChiefContext { return cc })))
+		ep, err := o.mcp.Register(o.mcpTools(cc))
 		if err != nil {
 			return protocol.WorkerInfo{}, err
 		}
@@ -1170,6 +1178,9 @@ func (o *Orchestrator) Abort(ctx context.Context, id string) error {
 }
 
 func (o *Orchestrator) Reply(ctx context.Context, req protocol.ReplyRequest) error {
+	if strings.HasPrefix(req.Approval, chiefApprovalPrefix) {
+		return o.replyChiefApproval(req)
+	}
 	if w := o.getWorker(req.Session); w != nil && w.sess != nil {
 		if err := w.sess.Reply(ctx, req.Approval, req.Decision); err != nil {
 			return err
@@ -1244,6 +1255,9 @@ func (o *Orchestrator) stopWorker(ctx context.Context, w *managedWorker) error {
 		w.mu.Lock()
 		already := w.stopped
 		w.stopped = true
+		if w.mcpApproval != nil {
+			w.mcpApproval.cancel()
+		}
 		token := w.mcpToken
 		w.mcpToken = ""
 		if !w.turnOpen && w.info.Status == protocol.WorkerIdle {
@@ -1293,11 +1307,21 @@ func (o *Orchestrator) removeWorker(w *managedWorker) {
 			log.Printf("orchestrator: delete PiG worker %s: %v", id, err)
 		}
 		cancel()
-	} else if w.sess != nil {
-		_ = w.sess.Close()
-	}
-	if w.mcpToken != "" {
-		o.mcp.Revoke(w.mcpToken)
+	} else {
+		w.mu.Lock()
+		w.stopped = true
+		if w.mcpApproval != nil {
+			w.mcpApproval.cancel()
+		}
+		token := w.mcpToken
+		w.mcpToken = ""
+		w.mu.Unlock()
+		if token != "" {
+			o.mcp.Revoke(token)
+		}
+		if w.sess != nil {
+			_ = w.sess.Close()
+		}
 	}
 	o.mu.Lock()
 	delete(o.workers, id)
@@ -1316,15 +1340,6 @@ func (o *Orchestrator) removeWorker(w *managedWorker) {
 			o.removeWorker(c)
 		}
 	}
-}
-
-// mcpTools are the Chief tools as MCP tools.
-func mcpTools(tools []pig.Tool) []mcp.Tool {
-	out := make([]mcp.Tool, 0, len(tools))
-	for _, t := range tools {
-		out = append(out, mcp.Tool{Name: t.Name, Description: t.Description, InputSchema: t.Parameters, Call: t.Execute})
-	}
-	return out
 }
 
 func (o *Orchestrator) Spawn(ctx context.Context, req protocol.SpawnRequest) (protocol.Session, error) {

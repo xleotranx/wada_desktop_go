@@ -185,6 +185,10 @@ func (t *transcript) apply(ev agent.Event) {
 		r.tool = newToolRow(done, false)
 		delete(t.started, ev.Tool.ID)
 	case agent.ApprovalRequested:
+		if ev.Approval.Settled {
+			t.removeApproval(ev.Approval.ID)
+			break
+		}
 		if !slices.ContainsFunc(t.rows, func(r *row) bool { return r.approval != nil && r.approval.ID == ev.Approval.ID }) {
 			a := *ev.Approval
 			t.add(&row{kind: rowApproval, approval: &a})

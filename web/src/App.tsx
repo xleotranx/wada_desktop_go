@@ -31,9 +31,11 @@ import {
 import {
   type SavedHost,
   deleteHost,
+  describeHostConnection,
   loadActiveHostId,
   openSavedHost,
   loadSavedHosts,
+  sameHostConnection,
   saveActiveHostId,
   upsertHost,
 } from "./client/storage";
@@ -207,8 +209,18 @@ export function App() {
           requiresPassword: offer.requiresPassword,
           addedAt: Date.now(),
         };
-        setHosts(upsertHost(host));
-        void openHost(host);
+        const previous = loadSavedHosts().find((h) => h.id === host.id);
+        const saved = previous ? null : upsertHost(host);
+        if (saved) {
+          setHosts(saved);
+          void openHost(host);
+        } else {
+          const same = previous && sameHostConnection(previous, host);
+          openPairFor(same ? { ...host, relayToken: previous.relayToken } : host);
+          setPairMessage(same
+            ? `Review the pairing offer for ${previous.name} before connecting.`
+            : `This offer changes the saved daemon address or public key to ${describeHostConnection(host)}.`);
+        }
       } catch (err) {
         setConnError(errorText(err, "Invalid pairing link"));
       }
@@ -465,6 +477,10 @@ export function App() {
       case EV_APPROVAL_REQUESTED: {
         const ap = ev.approval;
         if (!ap) return;
+        if (ap.settled) {
+          setApprovals((prev) => prev.filter((x) => x.id !== ap.id));
+          return;
+        }
         // A worker's approval arrives on its parent's session.
         const shown: ShownApproval = { ...ap, shownIn: ev.session || ap.session };
         setApprovals((prev) => (prev.some((x) => x.id === ap.id) ? prev : [...prev, shown]));
@@ -576,9 +592,13 @@ export function App() {
       setConnError(errorText(err, "Invalid pairing link"));
       return;
     }
+    const saved = upsertHost(host, (previous) => window.confirm(
+      `Replace ${previous.name} and connect?\n\nSaved daemon\n${describeHostConnection(previous)}\n\nNew daemon\n${describeHostConnection(host)}`
+    ));
+    if (!saved) return;
     const password = pairPassword;
     setPairPassword("");
-    setHosts(upsertHost(host));
+    setHosts(saved);
     setPairOpen(false);
     void openHost(host, password);
   }
@@ -1414,7 +1434,12 @@ export function App() {
               <textarea
                 rows={3}
                 value={pairInput}
-                onChange={(e) => setPairInput(e.target.value)}
+                onChange={(e) => {
+                  setPairInput(e.target.value);
+                  setPairPassword("");
+                  setPairRelayToken("");
+                  setPairMessage("");
+                }}
                 placeholder="https://app.wada.dev/#offer=... or my-mac.tailnet.ts.net"
                 required
               />

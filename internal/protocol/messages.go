@@ -1013,6 +1013,7 @@ type Approval struct {
 	Resources []string `json:"resources,omitempty"`
 	Save      []string `json:"save,omitempty"`
 	NoAlways  bool     `json:"noAlways,omitempty"` // the backend cannot remember an approval
+	Settled   bool     `json:"settled,omitempty"`  // the approval no longer awaits a decision
 }
 
 // PendingApproval is an approval still waiting for its reply. ShownIn is the

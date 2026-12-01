@@ -53,6 +53,9 @@ export function decodeOffer(raw: string): WadaOffer {
   }
   const decoded = new TextDecoder().decode(decodeBase64Url(s));
   const parsed = JSON.parse(decoded) as WadaOffer;
+  if (!parsed || typeof parsed !== "object") {
+    throw new Error("Invalid pairing offer");
+  }
   if (parsed.v !== 1) {
     throw new Error(`Unsupported offer version: ${parsed.v}`);
   }
@@ -60,9 +63,19 @@ export function decodeOffer(raw: string): WadaOffer {
   if (pub.length !== 32) {
     throw new Error("Invalid server public key length");
   }
+  if (parsed.serverId !== undefined && typeof parsed.serverId !== "string") {
+    throw new Error("Invalid daemon ID");
+  }
   if (!parsed.relayUrl && !parsed.directUrl) {
     throw new Error("Offer missing relayUrl and directUrl");
   }
+  if (parsed.directUrl) {
+    if (!/^(https?|wss?):\/\//i.test(parsed.directUrl)) {
+      throw new Error("Pairing offers require a WebSocket or HTTP direct URL");
+    }
+    normalizeDirectWSURL(parsed.directUrl);
+  }
+  if (parsed.relayUrl) relayClientWSURL(parsed.relayUrl, pub);
   return parsed;
 }
 
@@ -76,8 +89,7 @@ export function relayClientWSURL(baseURL: string, serverPubKey: Uint8Array, auth
     raw = `wss://${raw}`;
   }
   const u = new URL(raw);
-  if (u.protocol === "http:") u.protocol = "ws:";
-  if (u.protocol === "https:") u.protocol = "wss:";
+  useWebSocketScheme(u);
   const basePath = u.pathname
     .replace(/\/+$/, "")
     .replace(/\/ws\/(client|daemon)$/, "");
@@ -111,10 +123,19 @@ export function parseHostTarget(raw: string): { offer: string } | { endpoint: st
 }
 
 export function normalizeDirectWSURL(endpoint: string): string {
-  let raw = endpoint.trim();
-  if (raw.startsWith("http://")) raw = "ws://" + raw.slice("http://".length);
-  else if (raw.startsWith("https://")) raw = "wss://" + raw.slice("https://".length);
-  else if (!raw.startsWith("ws://") && !raw.startsWith("wss://")) raw = "ws://" + raw;
-  const trimmed = raw.replace(/\/+$/, "");
-  return trimmed.endsWith("/ws") ? trimmed : `${trimmed}/ws`;
+  const raw = endpoint.trim();
+  const u = new URL(raw.includes("://") ? raw : `ws://${raw}`);
+  useWebSocketScheme(u);
+  const path = u.pathname.replace(/\/+$/, "");
+  u.pathname = path.endsWith("/ws") ? path : `${path}/ws`;
+  return u.toString();
+}
+
+function useWebSocketScheme(u: URL): void {
+  if (u.protocol === "http:") u.protocol = "ws:";
+  if (u.protocol === "https:") u.protocol = "wss:";
+  if ((u.protocol !== "ws:" && u.protocol !== "wss:") || !u.hostname ||
+      u.username || u.password || u.href.includes("#")) {
+    throw new Error("Expected a WebSocket or HTTP URL");
+  }
 }

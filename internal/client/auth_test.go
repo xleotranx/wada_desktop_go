@@ -5,6 +5,8 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
+	"sync/atomic"
 	"testing"
 
 	"wada-desktop-go/internal/protocol"
@@ -28,5 +30,30 @@ func TestIsUnauthorized(t *testing.T) {
 	_, err := DialRelay(context.Background(), srv.URL, [32]byte{1}, Options{RelayAuthToken: "wrong"})
 	if !errors.Is(err, relay.ErrUnauthorized) || !IsUnauthorized(err) {
 		t.Fatalf("relay refusal = %v", err)
+	}
+}
+
+func TestDialOfferDoesNotFallBackToPlaintext(t *testing.T) {
+	relayServer := httptest.NewServer(http.NotFoundHandler())
+	defer relayServer.Close()
+	var directRequests atomic.Int32
+	directServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		directRequests.Add(1)
+		http.NotFound(w, r)
+	}))
+	defer directServer.Close()
+
+	offer, err := relay.EncodeOffer(relay.Offer{
+		RelayURL: relayServer.URL, DirectURL: directServer.URL, ServerPubKey: relay.EncodeKey([32]byte{1}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := DialOffer(t.Context(), offer, Options{Password: "test-password"}); err == nil ||
+		!strings.Contains(err.Error(), "direct fallback requires wss://") {
+		t.Fatalf("DialOffer error = %v", err)
+	}
+	if got := directRequests.Load(); got != 0 {
+		t.Fatalf("plaintext endpoint received %d requests", got)
 	}
 }

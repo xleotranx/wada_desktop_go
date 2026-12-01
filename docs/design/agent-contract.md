@@ -3,7 +3,7 @@
 `internal/contract/agent` declares Wada's backend-neutral services and events.
 `internal/plugins/daemon` implements the desktop side by connecting over WebSocket RPC
 (`internal/client` + `internal/protocol`) to the headless `wadad` daemon
-(`internal/daemon/server` + `internal/daemon/pig`), which embeds PiG v0.8.0 through
+(`internal/daemon/server` + `internal/daemon/pig`), which embeds PiG v0.9.0 through
 its public Go SDK. PiG types never leave `internal/daemon/pig`; the kit and UI
 plugins have no PiG dependency.
 

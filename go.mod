@@ -7,7 +7,7 @@ toolchain go1.27.4
 tool github.com/egoist/mygo/cmd/mygo
 
 require (
-	github.com/MichaelKinsy/PiG v0.8.0
+	github.com/MichaelKinsy/PiG v0.9.0
 	github.com/Microsoft/go-winio v0.6.4
 	github.com/creack/pty v1.1.24
 	github.com/egoist/mygo v0.10.0
@@ -24,7 +24,7 @@ require (
 require (
 	cloud.google.com/go/compute/metadata v0.9.0 // indirect
 	github.com/BurntSushi/toml v1.6.0 // indirect
-	github.com/MichaelKinsy/PiG/extensions/sdk v0.8.0 // indirect
+	github.com/MichaelKinsy/PiG/extensions/sdk v0.9.0 // indirect
 	github.com/ProtonMail/go-crypto v1.4.1 // indirect
 	github.com/aws/aws-sdk-go-v2 v1.47.1 // indirect
 	github.com/aws/aws-sdk-go-v2/aws/protocol/eventstream v1.7.10 // indirect

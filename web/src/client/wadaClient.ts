@@ -372,7 +372,7 @@ export class WadaClient {
     return null;
   }
 
-  private sendWire(kind: typeof WS_TEXT | typeof WS_BINARY, payload: Uint8Array): void {
+  private sendWire(kind: typeof WS_TEXT | typeof WS_BINARY, payload: Uint8Array<ArrayBuffer>): void {
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
       throw new Error("Not connected to daemon");
     }

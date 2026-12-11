@@ -302,7 +302,7 @@ export interface TerminalInfo {
   exitCode?: number;
 }
 
-export function encodeBinaryFrame(op: FrameOp, channel: number, payload: Uint8Array): Uint8Array {
+export function encodeBinaryFrame(op: FrameOp, channel: number, payload: Uint8Array): Uint8Array<ArrayBuffer> {
   const out = new Uint8Array(2 + payload.length);
   out[0] = op;
   out[1] = channel & 0xff;

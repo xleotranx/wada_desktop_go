@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/MichaelKinsy/PiG/ai"
+	"github.com/Pi-in-Go/PiG/ai"
 	"wada-desktop-go/internal/daemon/pig"
 	"wada-desktop-go/internal/daemon/worktree"
 	"wada-desktop-go/internal/protocol"

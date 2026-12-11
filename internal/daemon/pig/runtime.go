@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"sync"
 
-	"github.com/MichaelKinsy/PiG/coding"
+	"github.com/Pi-in-Go/PiG/coding"
 	"wada-desktop-go/internal/protocol"
 )
 

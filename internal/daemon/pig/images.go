@@ -7,7 +7,7 @@ import (
 	"errors"
 	"image"
 
-	"github.com/MichaelKinsy/PiG/coding/extension/host/subprocess"
+	"github.com/Pi-in-Go/PiG/coding/extension/host/subprocess"
 	"wada-desktop-go/internal/protocol"
 )
 

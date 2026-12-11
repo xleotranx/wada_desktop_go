@@ -7,7 +7,7 @@ const NOISE_PROTOCOL_NAME = "Noise_NK_25519_ChaChaPoly_SHA256";
 const KEY_SIZE = 32;
 const MAX_NONCE = 0xffff_ffff_ffff_ffffn;
 
-export function concatBytes(...parts: Uint8Array[]): Uint8Array {
+export function concatBytes(...parts: Uint8Array[]): Uint8Array<ArrayBuffer> {
   let len = 0;
   for (const p of parts) len += p.length;
   const out = new Uint8Array(len);
@@ -19,7 +19,7 @@ export function concatBytes(...parts: Uint8Array[]): Uint8Array {
   return out;
 }
 
-export function utf8Bytes(s: string): Uint8Array {
+export function utf8Bytes(s: string): Uint8Array<ArrayBuffer> {
   return new TextEncoder().encode(s);
 }
 
@@ -66,7 +66,7 @@ class CipherState {
     return this.keyBytes ? new Uint8Array(this.keyBytes) : null;
   }
 
-  encryptWithAD(ad: Uint8Array, plaintext: Uint8Array): Uint8Array {
+  encryptWithAD(ad: Uint8Array, plaintext: Uint8Array): Uint8Array<ArrayBuffer> {
     if (!this.keyBytes) {
       return new Uint8Array(plaintext);
     }
@@ -171,13 +171,13 @@ export class NoiseNKInitiator {
     this.ss.mixHash(this.rs);
   }
 
-  writeMessage(payload: Uint8Array = new Uint8Array(0)): Uint8Array {
+  writeMessage(payload: Uint8Array = new Uint8Array(0)): Uint8Array<ArrayBuffer> {
     if (this.msgIndex !== 0) {
       throw new Error("Unexpected initiator writeMessage state");
     }
     this.ePriv = this.fixedEphemeralPriv
       ? new Uint8Array(this.fixedEphemeralPriv)
-      : x25519.utils.randomPrivateKey();
+      : x25519.utils.randomSecretKey();
     const ePub = x25519.getPublicKey(this.ePriv);
     this.ss.mixHash(ePub);
     const shared = x25519.getSharedSecret(this.ePriv, this.rs);
@@ -252,7 +252,7 @@ export class NoiseNKResponder {
     }
     const ePriv = this.fixedEphemeralPriv
       ? new Uint8Array(this.fixedEphemeralPriv)
-      : x25519.utils.randomPrivateKey();
+      : x25519.utils.randomSecretKey();
     const ePub = x25519.getPublicKey(ePriv);
     this.ss.mixHash(ePub);
     const shared = x25519.getSharedSecret(ePriv, this.rePub);

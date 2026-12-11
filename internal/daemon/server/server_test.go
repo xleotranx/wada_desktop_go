@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/MichaelKinsy/PiG/ai"
+	"github.com/Pi-in-Go/PiG/ai"
 	"github.com/gorilla/websocket"
 	"wada-desktop-go/internal/client"
 	"wada-desktop-go/internal/daemon/pig"

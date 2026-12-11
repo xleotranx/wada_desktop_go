@@ -80,7 +80,7 @@ linters:
           list-mode: strict
           allow:
             - "$gostd"
-            - "github.com/MichaelKinsy/PiG"
+            - "github.com/Pi-in-Go/PiG"
             - "github.com/google/uuid"
             - "wada-desktop-go/internal/protocol"
         daemon_plugin:

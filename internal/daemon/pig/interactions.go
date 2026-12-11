@@ -8,9 +8,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/MichaelKinsy/PiG/durable"
-	durableharness "github.com/MichaelKinsy/PiG/durable/harness"
-	"github.com/MichaelKinsy/PiG/schema"
+	"github.com/Pi-in-Go/PiG/durable"
+	durableharness "github.com/Pi-in-Go/PiG/durable/harness"
+	"github.com/Pi-in-Go/PiG/schema"
 	"wada-desktop-go/internal/protocol"
 )
 

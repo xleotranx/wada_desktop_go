@@ -15,7 +15,7 @@ import (
 	"wada-desktop-go/internal/daemon/pig"
 	"wada-desktop-go/internal/protocol"
 
-	"github.com/MichaelKinsy/PiG/ai"
+	"github.com/Pi-in-Go/PiG/ai"
 )
 
 func TestProjectFoldersSuggestsDirectoriesOnTheDaemon(t *testing.T) {

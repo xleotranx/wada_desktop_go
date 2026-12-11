@@ -15,7 +15,7 @@ vet:
 # which refuses to lint a module that targets a newer Go, so it is built with
 # this module's toolchain.
 lint:
-	GOTOOLCHAIN=$$(go env GOVERSION) go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0 run
+	GOTOOLCHAIN=$$(go env GOVERSION) go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0 run
 
 test:
 	go test -race ./...
@@ -37,7 +37,7 @@ licenses-check:
 	python3 -I scripts/licenses.py --check
 
 audit:
-	go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
+	go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
 
 # Scan only publishable commit history; local app data is not an input.
 secrets:

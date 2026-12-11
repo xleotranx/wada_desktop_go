@@ -15,7 +15,7 @@ LEGAL = ("LICENSE*", "NOTICE*", "COPYING*", "COPYRIGHT*", "AUTHORS*", "OFL*", "P
 # version and the license file kept beside them.
 VENDORED = ()
 EXTRA = {
-    "github.com/MichaelKinsy/PiG": ("LICENSES/*", "third_party/*/LICENSE*", "third_party/*/NOTICE*"),
+    "github.com/Pi-in-Go/PiG": ("LICENSES/*", "third_party/*/LICENSE*", "third_party/*/NOTICE*"),
     "github.com/egoist/mygo": ("internal/shader/LICENSE", "plugins/*/LICENSE"),
     "github.com/oneo-me/onevra/source": ("icons/lucide/LICENSE", "components/LICENSE.mygo"),
 }
@@ -63,7 +63,7 @@ def generate():
                         "notices": [{"file": path.name, "sha256": hashlib.sha256(data).hexdigest()}]})
     inventory = {"targets": TARGETS, "modules": records}
     generated = {"DEPENDENCIES.txt": "".join(text), "inventory.json": json.dumps(inventory, indent=2) + "\n"}
-    pig = modules["github.com/MichaelKinsy/PiG"][1]
+    pig = modules["github.com/Pi-in-Go/PiG"][1]
     for name in ("LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md"):
         generated[f"pig/{name}"] = (pig / name).read_text()
     return generated

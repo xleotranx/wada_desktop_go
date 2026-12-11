@@ -2,10 +2,9 @@ package browser
 
 import (
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
-	"github.com/oneo-me/onevra/source/icons/lucide"
 	"github.com/xleotranx/wada-kit/native"
 	"wada-desktop-go/internal/contract/tabs"
+	lucide "wada-desktop-go/internal/icons"
 )
 
 // paneView is a browser tab: its toolbar over its page.
@@ -24,7 +23,7 @@ func (p *Plugin) paneView(c *ui.Context, t tabs.Tab) {
 			c.Key("reload")
 			tool(c, pal, lucide.RotateCw, "Reload", pg.view == nil, func() { pg.view.Reload() })
 			c.Key("address")
-			components.TextBox(c, &pg.address, components.TextBoxOptions{}).Grow(1).FontSize(12.5).
+			native.TextBox(c, &pg.address, native.TextBoxOptions{}).Grow(1).FontSize(12.5).
 				Placeholder("Address").OnSubmit(func() { p.navigate(pg, pg.address) })
 			c.Key("external")
 			tool(c, pal, lucide.ExternalLink, "Open in your browser", false, func() { p.host.OpenURL(Normalize(pg.address)) })

@@ -4,7 +4,6 @@ import (
 	"wada-desktop-go/internal/contract/chat"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"github.com/xleotranx/wada-kit/kernel"
 	"github.com/xleotranx/wada-kit/native"
 )
@@ -76,7 +75,7 @@ func (p *Plugin) settingsSection(c *ui.Context) {
 		})
 		on := p.workOn.Get()
 		value := on
-		components.Switch(c, &value, "Show the work panel", components.SwitchOptions{HideLabel: true})
+		native.Switch(c, &value, "Show the work panel", native.SwitchOptions{HideLabel: true})
 		if value != on {
 			p.workOn.Set(value)
 		}

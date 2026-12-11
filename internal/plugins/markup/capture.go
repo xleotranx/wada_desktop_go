@@ -15,10 +15,9 @@ import (
 	"wada-desktop-go/internal/contract/agent"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
-	"github.com/oneo-me/onevra/source/icons/lucide"
 	"github.com/xleotranx/wada-kit/kernel"
 	"github.com/xleotranx/wada-kit/native"
+	lucide "wada-desktop-go/internal/icons"
 )
 
 // captureFunc lets the user take a screenshot, off the UI thread, and
@@ -105,7 +104,7 @@ func (p *Plugin) captureScreen() {
 	}, func(shot captured, err error) {
 		p.host.SetHidden(false)
 		if err != nil {
-			p.host.Toast(ui.Toast{Title: "The screenshot was not taken", Description: err.Error(), Type: components.ToastError})
+			p.host.Toast(ui.Toast{Title: "The screenshot was not taken", Description: err.Error(), Type: native.ToastError})
 			return
 		}
 		if shot.Data == nil {
@@ -118,7 +117,7 @@ func (p *Plugin) captureScreen() {
 		}
 		id, err := p.images.Attach(agent.File{Name: name, MIME: "image/png", Data: shot.Data}, shot.Preview)
 		if err != nil {
-			p.host.Toast(ui.Toast{Title: "The screenshot was not attached", Description: err.Error(), Type: components.ToastError})
+			p.host.Toast(ui.Toast{Title: "The screenshot was not attached", Description: err.Error(), Type: native.ToastError})
 			return
 		}
 		p.begin(id)

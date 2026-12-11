@@ -9,9 +9,9 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
-	onechat "github.com/oneo-me/onevra/source/components/chat"
-	"github.com/oneo-me/onevra/source/icons/lucide"
 	"github.com/xleotranx/wada-kit/native"
+	onechat "wada-desktop-go/internal/chatui"
+	lucide "wada-desktop-go/internal/icons"
 )
 
 const drawerWidth = 420
@@ -136,14 +136,14 @@ func (p *Plugin) addButton(c *ui.Context, pal native.Palette, text string) {
 
 func (p *Plugin) composer(c *ui.Context, pal native.Palette, s *side) {
 	ui.Column(c).FillWidth().Shrink(0).Padding(8, 12, 12, 12).Children(func() {
-		result := onechat.Composer(c.Key("composer"), &s.draft, onechat.ComposerOptions{
+		result, input, card := onechat.Composer(c.Key("composer"), &s.draft, onechat.ComposerOptions{
 			Label: "Side chat message", Placeholder: "Ask in the side chat", SendLabel: "Send", StopLabel: "Stop",
 			Running:      s.running(),
 			SendDisabled: p.agent.Status().State != agent.Ready || s.loading.Running() || p.creating.Running(),
 		})
-		result.Card.Radius(14)
+		card.Radius(14)
 		if s.focus {
-			result.Input.Focus()
+			input.Focus()
 			s.focus = false
 		}
 		if result.Send {

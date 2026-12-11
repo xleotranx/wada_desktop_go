@@ -6,10 +6,10 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	onechat "github.com/oneo-me/onevra/source/components/chat"
-	"github.com/oneo-me/onevra/source/icons/lucide"
 	"github.com/xleotranx/wada-kit/native"
+	onechat "wada-desktop-go/internal/chatui"
 	"wada-desktop-go/internal/contract/agent"
+	lucide "wada-desktop-go/internal/icons"
 )
 
 const (
@@ -97,14 +97,14 @@ func (p *Plugin) harnessPickerView(c *ui.Context) {
 	if prof, ok := p.profile(p.selectedProfile); ok {
 		selected, label = profilePrefix+prof.Name, prof.Name
 	}
-	picked := onechat.Picker(c, &p.picker, onechat.PickerOptions{
+	chosen, trigger := onechat.Picker(c, &p.picker, onechat.PickerOptions{
 		Label:    label,
 		Options:  options,
 		Selected: selected,
 		Width:    260,
 	})
-	picked.Trigger.MaxWidth(150).Tooltip("Agent: " + label)
-	if chosen := picked.Chosen; chosen != "" {
+	trigger.MaxWidth(150).Tooltip("Agent: " + label)
+	if chosen != "" {
 		p.ctx.Post(func() { p.choose(chosen) })
 	}
 }

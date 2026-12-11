@@ -11,11 +11,11 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
-	onechat "github.com/oneo-me/onevra/source/components/chat"
 	"github.com/xleotranx/wada-kit/contract/settings"
 	"github.com/xleotranx/wada-kit/contract/shell"
 	"github.com/xleotranx/wada-kit/kernel"
+	"github.com/xleotranx/wada-kit/native"
+	onechat "wada-desktop-go/internal/chatui"
 	"wada-desktop-go/internal/contract/agent"
 	"wada-desktop-go/internal/contract/chat"
 )
@@ -479,7 +479,7 @@ func (p *Plugin) stopWorker(id agent.SessionID) {
 	}, func(_ struct{}, err error) {
 		delete(p.stopTasks, id)
 		if err != nil {
-			p.host.Toast(ui.Toast{Title: "Could not stop the agent", Description: err.Error(), Type: components.ToastError})
+			p.host.Toast(ui.Toast{Title: "Could not stop the agent", Description: err.Error(), Type: native.ToastError})
 		}
 		p.reloadWorkspaceState()
 	})

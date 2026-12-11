@@ -13,11 +13,11 @@ import (
 	"wada-desktop-go/internal/plugintest"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/icons/lucide"
 	"github.com/xleotranx/wada-kit/contract/shell"
 	"github.com/xleotranx/wada-kit/kernel"
 	"github.com/xleotranx/wada-kit/kernel/kerneltest"
 	"github.com/xleotranx/wada-kit/kittest"
+	lucide "wada-desktop-go/internal/icons"
 )
 
 type fixture struct {

@@ -24,12 +24,11 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
-	onechat "github.com/oneo-me/onevra/source/components/chat"
-	"github.com/oneo-me/onevra/source/icons/lucide"
 	"github.com/xleotranx/wada-kit/contract/shell"
 	"github.com/xleotranx/wada-kit/kernel"
 	"github.com/xleotranx/wada-kit/native"
+	onechat "wada-desktop-go/internal/chatui"
+	lucide "wada-desktop-go/internal/icons"
 )
 
 // Limits for one message. Files travel base64-encoded in one request.
@@ -168,7 +167,7 @@ func (p *Plugin) pick() {
 	kernel.Go(p.ctx, &p.picking, func(context.Context) ([]string, error) { return p.choose() },
 		func(paths []string, err error) {
 			if err != nil {
-				p.host.Toast(ui.Toast{Title: "The file chooser did not open", Description: err.Error(), Type: components.ToastError})
+				p.host.Toast(ui.Toast{Title: "The file chooser did not open", Description: err.Error(), Type: native.ToastError})
 				return
 			}
 			p.add(paths)
@@ -264,7 +263,7 @@ func (p *Plugin) accept(reads []read) {
 		if len(failed) > 1 {
 			desc = fmt.Sprintf("%s, and %d more", desc, len(failed)-1)
 		}
-		p.host.Toast(ui.Toast{Title: "Some files were not attached", Description: desc, Type: components.ToastError})
+		p.host.Toast(ui.Toast{Title: "Some files were not attached", Description: desc, Type: native.ToastError})
 	}
 }
 
@@ -382,14 +381,14 @@ func (p *Plugin) list(c *ui.Context) {
 			} else if strings.HasPrefix(f.file.MIME, "image/") {
 				opts.Icon = lucide.Image
 			}
-			if onechat.Attachment(c, opts).Remove {
+			if onechat.Attachment(c, opts) {
 				path := f.path
 				// Removal changes the list being drawn, so it waits for the frame to end.
 				p.ctx.Post(func() { p.remove(path) })
 			}
 			if f.thumb != nil {
 				for _, e := range kernel.Items(p.ctx, attachment.Actions) {
-					components.Button(c.Key(fmt.Sprintf("%d/%s", f.id, e.ID)), e.Value.Title, components.ButtonGhost).
+					native.Button(c.Key(fmt.Sprintf("%d/%s", f.id, e.ID)), e.Value.Title, native.ButtonGhost).
 						Label(e.Value.Title + " " + f.file.Name).Height(26).OnClick(func() {
 						kernel.Invoke(p.ctx, e, func(a attachment.Action) { a.Run(f.id) })
 					})

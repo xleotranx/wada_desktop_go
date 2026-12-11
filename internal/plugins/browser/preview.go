@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"github.com/xleotranx/wada-kit/contract/shell"
 	"github.com/xleotranx/wada-kit/kernel"
 	"github.com/xleotranx/wada-kit/native"
@@ -102,7 +101,7 @@ func (p *Plugin) approvePreview(allow bool) {
 		return svc.ClaimPreview(ctx, req.ID, allow)
 	}, func(claimed *browser.Request, err error) {
 		if err != nil {
-			p.host.Toast(ui.Toast{Title: "Browser request could not be applied", Description: err.Error(), Type: components.ToastError})
+			p.host.Toast(ui.Toast{Title: "Browser request could not be applied", Description: err.Error(), Type: native.ToastError})
 			return
 		}
 		if claimed == nil || !allow {
@@ -236,8 +235,8 @@ func (p *Plugin) previewDialog(c *ui.Context) {
 		}
 		ui.Text(c, action).TextColor(pal.Text)
 		ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-			components.Button(c, "Decline", components.ButtonSecondary).OnClick(func() { p.approvePreview(false) })
-			components.Button(c, "Allow once", components.ButtonPrimary).OnClick(func() { p.approvePreview(true) })
+			native.Button(c, "Decline", native.ButtonSecondary).OnClick(func() { p.approvePreview(false) })
+			native.Button(c, "Allow once", native.ButtonPrimary).OnClick(func() { p.approvePreview(true) })
 		})
 	})
 }

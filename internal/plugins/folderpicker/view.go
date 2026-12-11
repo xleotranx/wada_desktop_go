@@ -4,9 +4,9 @@ import (
 	"wada-desktop-go/internal/contract/agent"
 
 	"github.com/egoist/mygo/ui"
-	onechat "github.com/oneo-me/onevra/source/components/chat"
-	"github.com/oneo-me/onevra/source/icons/lucide"
 	"github.com/xleotranx/wada-kit/native"
+	onechat "wada-desktop-go/internal/chatui"
+	lucide "wada-desktop-go/internal/icons"
 )
 
 // Picker IDs that aren't workspaces; a workspace's ID is its directory, which
@@ -42,15 +42,15 @@ func (p *Plugin) chip(c *ui.Context) {
 		name := p.workspace.Name(conv.Directory)
 		label, selected, tooltip = name, conv.Directory, "Workspace: "+name+" · "+native.Tilde(conv.Directory)
 	}
-	picked := onechat.Picker(c, &p.picker, onechat.PickerOptions{
+	chosen, trigger := onechat.Picker(c, &p.picker, onechat.PickerOptions{
 		Label: label, SearchLabel: "Search workspaces", EmptyText: "No workspaces match",
 		Icon: lucide.Folder, Options: options, Selected: selected, Width: 300,
 	})
-	picked.Trigger.MaxWidth(180).Tooltip(tooltip)
+	trigger.MaxWidth(180).Tooltip(tooltip)
 	if selected == inbox {
-		picked.Trigger.TextColor(pal.Muted)
+		trigger.TextColor(pal.Muted)
 	}
-	if chosen := picked.Chosen; chosen != "" {
+	if chosen != "" {
 		// Choosing is not rendering's job: act once the frame is done.
 		p.ctx.Post(func() { p.pick(chosen) })
 	}

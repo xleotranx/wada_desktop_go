@@ -18,9 +18,9 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"github.com/xleotranx/wada-kit/contract/shell"
 	"github.com/xleotranx/wada-kit/kernel"
+	"github.com/xleotranx/wada-kit/native"
 )
 
 // syncPages bounds how far a full sync reads back through the backend's
@@ -180,7 +180,7 @@ func (p *Plugin) ChooseProject(done func(agent.Workspace)) {
 	}
 	st := p.agent.Status()
 	if st.State != agent.Ready {
-		p.host.Toast(ui.Toast{Title: "Connect to Wada before adding a project", Type: components.ToastError})
+		p.host.Toast(ui.Toast{Title: "Connect to Wada before adding a project", Type: native.ToastError})
 		return
 	}
 	if st.RemoteHost != "" {
@@ -192,7 +192,7 @@ func (p *Plugin) ChooseProject(done func(agent.Workspace)) {
 	choose := p.choose
 	p.addProject(func(context.Context) (string, error) { return choose() }, done,
 		func(err error) {
-			p.host.Toast(ui.Toast{Title: "The project was not added", Description: err.Error(), Type: components.ToastError})
+			p.host.Toast(ui.Toast{Title: "The project was not added", Description: err.Error(), Type: native.ToastError})
 		})
 }
 
@@ -235,7 +235,7 @@ func (p *Plugin) ArchiveProject(id agent.ProjectID, done func()) {
 		return struct{}{}, ws.ArchiveProject(ctx, id)
 	}, func(_ struct{}, err error) {
 		if err != nil {
-			p.host.Toast(ui.Toast{Title: "The project was not removed", Description: err.Error(), Type: components.ToastError})
+			p.host.Toast(ui.Toast{Title: "The project was not removed", Description: err.Error(), Type: native.ToastError})
 			return
 		}
 		if origin != p.origin {

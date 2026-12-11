@@ -5,9 +5,8 @@ import (
 	"strconv"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
-	"github.com/oneo-me/onevra/source/icons/lucide"
 	"github.com/xleotranx/wada-kit/native"
+	lucide "wada-desktop-go/internal/icons"
 )
 
 // sideWidth is the notes column beside the canvas.
@@ -55,7 +54,7 @@ func (p *Plugin) editor(c *ui.Context) {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
 			ui.Text(c, "Drag to draw · 1–5 ink · ⌘Z undo · ⌘-scroll zooms · Hide blacks out pixels before sending · your file stays unchanged").
 				FontSize(12).TextColor(pal.Muted).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-			components.Button(c.Key("cancel"), "Cancel", components.ButtonSecondary).OnClick(p.close)
+			native.Button(c.Key("cancel"), "Cancel", native.ButtonSecondary).OnClick(p.close)
 			label := "Use marked-up image"
 			switch {
 			case p.saving.Running():
@@ -63,7 +62,7 @@ func (p *Plugin) editor(c *ui.Context) {
 			case len(p.marks) == 0 && p.restoring() && p.about == "":
 				label = "Use original image"
 			}
-			components.Button(c.Key("apply"), label, components.ButtonPrimary).
+			native.Button(c.Key("apply"), label, native.ButtonPrimary).
 				Disabled(!p.canApply()).OnClick(func() { p.apply(pal) })
 		})
 	})
@@ -112,14 +111,14 @@ func (p *Plugin) toolbar(c *ui.Context, pal native.Palette, v viewport) {
 			return
 		}
 		cx, cy := v.CW/2, v.CH/2
-		components.Button(c.Key("zoom-out"), "−", components.ButtonGhost).Label("Zoom out").
+		native.Button(c.Key("zoom-out"), "−", native.ButtonGhost).Label("Zoom out").
 			Disabled(p.zoom <= 0).OnClick(func() { p.zoomAt(v, v.K/1.25, cx, cy) })
 		ui.Text(c, fmt.Sprintf("%d%%", int(v.K*100+.5))).FontSize(12).TextColor(pal.Muted).Width(40).TextAlign(ui.Center)
-		components.Button(c.Key("zoom-in"), "+", components.ButtonGhost).Label("Zoom in").
+		native.Button(c.Key("zoom-in"), "+", native.ButtonGhost).Label("Zoom in").
 			Disabled(v.K >= 8).OnClick(func() { p.zoomAt(v, v.K*1.25, cx, cy) })
-		components.Button(c.Key("fit"), "Fit", components.ButtonGhost).Label("Fit the screenshot").
+		native.Button(c.Key("fit"), "Fit", native.ButtonGhost).Label("Fit the screenshot").
 			Disabled(p.zoom <= 0).OnClick(func() { p.zoom, p.scrollX, p.scrollY = 0, 0, 0 })
-		components.Button(c.Key("actual"), "1:1", components.ButtonGhost).Label("Actual size").
+		native.Button(c.Key("actual"), "1:1", native.ButtonGhost).Label("Actual size").
 			OnClick(func() { p.zoomAt(v, 1, cx, cy) })
 	})
 }
@@ -218,7 +217,7 @@ func (p *Plugin) side(c *ui.Context, pal native.Palette, height float32, selecte
 	busy := p.busy()
 	ui.Column(c.Key("side")).Width(sideWidth).Height(height).Shrink(0).Gap(8).Children(func() {
 		ui.Text(c, "About this screenshot").FontSize(12).FontWeight(600).TextColor(pal.Muted)
-		components.TextBox(c.Key("about"), &p.about, components.TextBoxOptions{Multiline: true}).
+		native.TextBox(c.Key("about"), &p.about, native.TextBoxOptions{Multiline: true}).
 			Label("About this screenshot").Placeholder("What should change? · optional").Lines(2, 5).FillWidth().Disabled(busy)
 		ui.Text(c, fmt.Sprintf("Marks · %d", len(p.marks))).FontSize(12).FontWeight(600).TextColor(pal.Muted)
 		if len(p.marks) == 0 {
@@ -257,7 +256,7 @@ func (p *Plugin) row(c *ui.Context, pal native.Palette, n int, m mark, selected,
 			ui.Box(c).Size(22, 22).Radius(11).Background(ink.Mark).Center().Shrink(0).Children(func() {
 				ui.Text(c, strconv.Itoa(n)).FontSize(11).FontWeight(700).TextColor(ink.On)
 			})
-			components.TextBox(c.Key("note"), p.note(m.ID), components.TextBoxOptions{}).
+			native.TextBox(c.Key("note"), p.note(m.ID), native.TextBoxOptions{}).
 				Label(fmt.Sprintf("Note for mark %d", n)).Placeholder(m.Kind.String()+" · what about it?").
 				Grow(1).MinWidth(0).Disabled(busy).FocusBind(&p.focus, m.ID)
 			if m.detailable() {

@@ -6,11 +6,10 @@ import (
 	"wada-desktop-go/internal/contract/workspace"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
-	"github.com/oneo-me/onevra/source/icons/lucide"
 	"github.com/xleotranx/wada-kit/contract/shell"
 	"github.com/xleotranx/wada-kit/kernel"
 	"github.com/xleotranx/wada-kit/native"
+	lucide "wada-desktop-go/internal/icons"
 )
 
 // folderGate reports that the page should ask for a folder instead of the
@@ -115,20 +114,20 @@ func (p *Plugin) folderGateView(c *ui.Context, pal native.Palette) {
 				ui.Row(c).Wrap().Justify(ui.Center).Gap(8).Children(func() {
 					for _, w := range known {
 						c.Key(string(w.ID))
-						components.Button(c, w.Name, components.ButtonSecondary).OnClick(func() {
+						native.Button(c, w.Name, native.ButtonSecondary).OnClick(func() {
 							p.SetDirectory(w.Directory)
 							p.focus = true
 						})
 					}
 				})
 			}
-			add := components.ButtonPrimary
+			add := native.ButtonPrimary
 			if len(known) > 0 {
-				add = components.ButtonGhost
+				add = native.ButtonGhost
 			}
 			ui.Row(c).Gap(8).Children(func() {
-				components.Button(c, "Add a project", add).OnClick(p.chooseFolder)
-				components.Button(c, "Ask in the Inbox", components.ButtonGhost).OnClick(p.askWithoutFolder)
+				native.Button(c, "Add a project", add).OnClick(p.chooseFolder)
+				native.Button(c, "Ask in the Inbox", native.ButtonGhost).OnClick(p.askWithoutFolder)
 			})
 			ui.Text(c, "You can change the workspace from the composer.").FontSize(11.5).TextColor(pal.Faint).TextAlign(ui.Center)
 		})

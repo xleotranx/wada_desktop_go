@@ -15,10 +15,10 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
-	"github.com/oneo-me/onevra/source/components"
-	"github.com/oneo-me/onevra/source/icons/lucide"
 	"github.com/xleotranx/wada-kit/contract/shell"
 	"github.com/xleotranx/wada-kit/kernel"
+	"github.com/xleotranx/wada-kit/native"
+	lucide "wada-desktop-go/internal/icons"
 )
 
 // preamble goes before the first message of a side chat, which starts
@@ -495,7 +495,7 @@ func (p *Plugin) addToChat(text string) {
 
 func (p *Plugin) saveLinks() {
 	if err := p.ctx.Settings().Set("side-chats-v1", p.links); err != nil {
-		p.host.Toast(ui.Toast{Title: "Could not remember the side chat", Description: err.Error(), Type: components.ToastError})
+		p.host.Toast(ui.Toast{Title: "Could not remember the side chat", Description: err.Error(), Type: native.ToastError})
 	}
 }
 

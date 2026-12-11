@@ -20,10 +20,10 @@ import (
 	"wada-desktop-go/internal/contract/workspace"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
-	onechat "github.com/oneo-me/onevra/source/components/chat"
 	"github.com/xleotranx/wada-kit/contract/shell"
 	"github.com/xleotranx/wada-kit/kernel"
+	"github.com/xleotranx/wada-kit/native"
+	onechat "wada-desktop-go/internal/chatui"
 )
 
 // Command IDs other plugins may invoke.
@@ -324,7 +324,7 @@ func (p *Plugin) archive(force bool) {
 			p.unsaved = err.Error()
 		case err != nil:
 			p.archiveOn = false
-			p.host.Toast(ui.Toast{Title: "The workspace was not archived", Description: err.Error(), Type: components.ToastError})
+			p.host.Toast(ui.Toast{Title: "The workspace was not archived", Description: err.Error(), Type: native.ToastError})
 		default:
 			p.archiveOn = false
 		}
@@ -450,7 +450,7 @@ func (p *Plugin) trust() {
 		return struct{}{}, rec.TrustConfig(ctx, w.ID, hash)
 	}, func(_ struct{}, err error) {
 		if err != nil {
-			p.host.Toast(ui.Toast{Title: "wada.json was not trusted", Description: err.Error(), Type: components.ToastError})
+			p.host.Toast(ui.Toast{Title: "wada.json was not trusted", Description: err.Error(), Type: native.ToastError})
 			return
 		}
 		switch {
@@ -515,7 +515,7 @@ func (p *Plugin) run(w agent.Workspace, failed, then string, fn func(context.Con
 				}
 			})
 		case err != nil:
-			p.host.Toast(ui.Toast{Title: failed, Description: err.Error(), Type: components.ToastError})
+			p.host.Toast(ui.Toast{Title: failed, Description: err.Error(), Type: native.ToastError})
 		}
 		p.readConfig()
 	})
@@ -594,7 +594,7 @@ func (p *Plugin) commit() {
 			return
 		}
 		p.closeWriting()
-		p.host.Toast(ui.Toast{Title: "Committed " + shortSHA(sha), Description: firstLine(msg), Type: components.ToastSuccess})
+		p.host.Toast(ui.Toast{Title: "Committed " + shortSHA(sha), Description: firstLine(msg), Type: native.ToastSuccess})
 	})
 }
 
@@ -622,7 +622,7 @@ func (p *Plugin) createPR() {
 			if w.Directory == p.prFor {
 				p.pr = pr
 			}
-			p.host.Toast(ui.Toast{Title: "Opened pull request #" + strconv.Itoa(pr.Number), Description: title, Type: components.ToastSuccess})
+			p.host.Toast(ui.Toast{Title: "Opened pull request #" + strconv.Itoa(pr.Number), Description: title, Type: native.ToastSuccess})
 		}
 	})
 }

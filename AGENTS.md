@@ -5,7 +5,7 @@ agent works beside the chat that started it, and its work is reviewed in the
 conversation.
 
 - Everything is a plugin on a small kernel.
-- All UI is Go, built with Onevra components and theme.
+- All UI is Go, built with MyGo and `wada-kit/native`.
 - PiG is the embedded agent backend. Use PiG's pinned public Go SDK and keep its
   types inside `internal/daemon/pig`.
 - This is development software with no users: replace internal APIs directly and
@@ -21,8 +21,8 @@ conversation.
 - Check MyGo APIs against the pinned module, particularly `ui/doc.go`:
   `go list -m -f '{{.Dir}}' github.com/egoist/mygo`.
 - Design notes, which must stay in step with the code:
-  [kernel API](https://github.com/xleotranx/wada-kit/blob/v0.4.1/docs/kernel-api.md),
-  [kit shell](https://github.com/xleotranx/wada-kit/blob/v0.4.1/docs/shell.md),
+  [kernel API](https://github.com/xleotranx/wada-kit/blob/v0.5.0/docs/kernel-api.md),
+  [kit shell](https://github.com/xleotranx/wada-kit/blob/v0.5.0/docs/shell.md),
   [agent contract](docs/design/agent-contract.md),
   [shell and built-in plugins](docs/design/shell-and-plugins.md),
   [kit dependency maintenance](docs/design/kit-dependency.md).

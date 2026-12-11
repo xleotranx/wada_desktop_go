@@ -6,7 +6,7 @@ Dependencies retain their upstream licenses and copyright notices.
 - [inventory.json](inventory.json) records the pinned runtime modules, versions
   and SHA-256 hashes of the copied notices.
 - [DEPENDENCIES.txt](DEPENDENCIES.txt) contains the complete collected license
-  and notice texts, including the Go standard library, MyGo, Onevra, Lucide,
+  and notice texts, including the Go standard library, MyGo, Lucide,
   wada-kit, PiG and transitive runtime dependencies.
 - `pig/` retains PiG's upstream license, provenance notice and third-party notices.
   The aggregate also contains the canonical texts referenced by those notices.

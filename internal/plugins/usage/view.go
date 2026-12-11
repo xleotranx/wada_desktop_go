@@ -7,7 +7,6 @@ import (
 	"strconv"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"github.com/xleotranx/wada-kit/native"
 )
 
@@ -71,7 +70,7 @@ func (p *Plugin) view(c *ui.Context) {
 			ring(c, fraction, level(pal, fraction), pal.Hairline)
 		}
 	})
-	components.Popover(c, b, &p.open, func(panel ui.Element) {
+	native.Popover(c, b, &p.open, func(panel ui.Element) {
 		panel.Label("Usage details").Width(300).Gap(12).Children(func() { p.panel(c, pal, used, window) })
 	})
 }

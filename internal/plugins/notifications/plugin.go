@@ -13,7 +13,6 @@ import (
 	"wada-desktop-go/internal/contract/workspace"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"github.com/xleotranx/wada-kit/contract/settings"
 	"github.com/xleotranx/wada-kit/contract/shell"
 	"github.com/xleotranx/wada-kit/kernel"
@@ -224,7 +223,7 @@ func (p *Plugin) section(c *ui.Context) {
 				ui.Text(c, s.description).FontSize(12).TextColor(pal.Muted)
 			})
 			on := s.setting.Get()
-			components.Switch(c, &on, "Notify: "+s.label, components.SwitchOptions{HideLabel: true})
+			native.Switch(c, &on, "Notify: "+s.label, native.SwitchOptions{HideLabel: true})
 			if on != s.setting.Get() {
 				p.ctx.Post(func() { s.setting.Set(on) })
 			}

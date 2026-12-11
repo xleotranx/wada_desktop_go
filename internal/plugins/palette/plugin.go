@@ -16,11 +16,9 @@ import (
 	"wada-desktop-go/internal/contract/chat"
 	"wada-desktop-go/internal/contract/tabs"
 	"wada-desktop-go/internal/contract/workspace"
+	lucide "wada-desktop-go/internal/icons"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
-	"github.com/oneo-me/onevra/source/components/command"
-	"github.com/oneo-me/onevra/source/icons/lucide"
 	"github.com/xleotranx/wada-kit/contract/shell"
 	"github.com/xleotranx/wada-kit/kernel"
 	"github.com/xleotranx/wada-kit/native"
@@ -47,7 +45,7 @@ type Plugin struct {
 	ctx *kernel.Context
 
 	open  bool
-	state command.State
+	state commandState
 }
 
 // New makes the plugin; the kernel makes one for each activation.
@@ -126,22 +124,22 @@ func (p *Plugin) run(id string) {
 
 // view draws the dialog; it is called every frame, as the dialog requires.
 func (p *Plugin) view(c *ui.Context) {
-	var items []command.Item
+	var items []commandItem
 	if p.open {
 		items = p.items()
 	}
-	command.CommandDialog(c, &p.open, &p.state, items, command.Options{
+	commandDialog(c, &p.open, &p.state, items, commandOptions{
 		Filter:      filter,
 		SearchLabel: "Search commands and conversations", Placeholder: "Search chats, projects and commands",
 		ResultsLabel: "Results", EmptyText: "No matching chats, projects or commands",
 		OnActivate: p.activate,
-	}, components.DialogOptions{Label: "All chats"})
+	}, native.DialogOptions{Label: "All chats"})
 }
 
 // items lists the conversations open in tabs, the other conversations, the
 // folders, then the commands.
-func (p *Plugin) items() []command.Item {
-	var items []command.Item
+func (p *Plugin) items() []commandItem {
+	var items []commandItem
 	if ws, ok := kernel.Use(p.ctx, workspace.ServiceKey); ok {
 		inTabs := map[agent.SessionID]bool{}
 		if t, ok := kernel.Use(p.ctx, tabs.ServiceKey); ok {
@@ -153,11 +151,11 @@ func (p *Plugin) items() []command.Item {
 		}
 		convs := ws.Conversations()
 		counts, latest := map[string]int{}, map[string]int64{}
-		var earlier []command.Item
+		var earlier []commandItem
 		for _, conv := range convs {
 			counts[conv.Directory]++
 			latest[conv.Directory] = max(latest[conv.Directory], conv.Updated)
-			item := command.Item{ID: sessionID + string(conv.ID), Title: cmp.Or(conv.Title, "Untitled chat"),
+			item := commandItem{ID: sessionID + string(conv.ID), Title: cmp.Or(conv.Title, "Untitled chat"),
 				Description: ws.Name(conv.Directory), Group: groupEarlier, Icon: lucide.MessageSquare()}
 			if inTabs[conv.ID] {
 				item.Group = groupOpen
@@ -182,11 +180,11 @@ func (p *Plugin) items() []command.Item {
 				desc = "Workspace of " + pr.Name + " · " + desc
 				icon = lucide.GitBranch()
 			}
-			items = append(items, command.Item{ID: folderID + w.Directory, Title: ws.Name(w.Directory),
+			items = append(items, commandItem{ID: folderID + w.Directory, Title: ws.Name(w.Directory),
 				Description: desc, Group: groupFolders, Icon: icon, Keywords: []string{"New chat in"}})
 		}
 	}
-	var cmds []command.Item
+	var cmds []commandItem
 	for _, e := range kernel.Items(p.ctx, kernel.Commands) {
 		if e.ID == openID || e.Value.Run == nil {
 			continue
@@ -195,7 +193,7 @@ func (p *Plugin) items() []command.Item {
 		if e.Value.Enabled != nil {
 			kernel.Invoke(p.ctx, e, func(cmd kernel.Command) { disabled = !cmd.Enabled() })
 		}
-		item := command.Item{ID: e.ID, Title: e.Value.Title, Group: groupCmds, Disabled: disabled}
+		item := commandItem{ID: e.ID, Title: e.Value.Title, Group: groupCmds, Disabled: disabled}
 		if e.Value.Menu != "" {
 			item.Keywords = []string{e.Value.Menu}
 		}
@@ -217,11 +215,11 @@ func chatsLabel(n int) string {
 // filter matches typed words against titles and menus. With nothing typed it
 // lists only the latest few of the conversations not open in tabs, and of
 // the folders.
-func filter(items []command.Item, query string) []command.Item {
+func filter(items []commandItem, query string) []commandItem {
 	if strings.TrimSpace(query) != "" {
-		return command.Filter(items, query)
+		return filterCommands(items, query)
 	}
-	out := make([]command.Item, 0, len(items))
+	out := make([]commandItem, 0, len(items))
 	earlier, folders := 0, 0
 	for _, it := range items {
 		switch {

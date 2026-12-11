@@ -12,12 +12,11 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
-	"github.com/oneo-me/onevra/source/icons/lucide"
 	"github.com/xleotranx/wada-kit/contract/shell"
 	"github.com/xleotranx/wada-kit/kernel"
 	"github.com/xleotranx/wada-kit/native"
 	"wada-desktop-go/internal/contract/chat"
+	lucide "wada-desktop-go/internal/icons"
 )
 
 // Plugin owns the dictation page and what is being dictated.
@@ -186,7 +185,7 @@ func (p *Plugin) stop() {
 }
 
 func (p *Plugin) fail(err error) {
-	p.host.Toast(ui.Toast{Title: "Dictation stopped", Description: err.Error(), Type: components.ToastError})
+	p.host.Toast(ui.Toast{Title: "Dictation stopped", Description: err.Error(), Type: native.ToastError})
 	p.ctx.Invalidate()
 }
 

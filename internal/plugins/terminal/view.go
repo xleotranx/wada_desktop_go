@@ -6,10 +6,10 @@ import (
 	"strconv"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/icons/lucide"
 	"github.com/xleotranx/wada-kit/native"
 	"wada-desktop-go/internal/contract/tabs"
 	contractterm "wada-desktop-go/internal/contract/terminal"
+	lucide "wada-desktop-go/internal/icons"
 )
 
 const (
@@ -127,7 +127,7 @@ func (p *Plugin) paneViewport(c *ui.Context, pal native.Palette, active contract
 									ui.Text(r.Context, run.text).Font("monospace").FontSize(lineFontSize).LineHeight(1.4).TextColor(pal.Bg).SingleLine()
 								})
 							case runCursorOutline:
-								ui.Box(r.Context).MinWidth(float32(run.cells) * cw).Height(lineHeight - 1).Border(1, pal.Muted).Children(func() {
+								ui.Box(r.Context).MinWidth(float32(run.cells)*cw).Height(lineHeight-1).Border(1, pal.Muted).Children(func() {
 									ui.Text(r.Context, run.text).Font("monospace").FontSize(lineFontSize).LineHeight(1.4).TextColor(pal.Text).SingleLine()
 								})
 							}

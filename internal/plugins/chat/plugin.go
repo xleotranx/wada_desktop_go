@@ -18,10 +18,10 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
-	"github.com/oneo-me/onevra/source/components"
 	"github.com/xleotranx/wada-kit/contract/settings"
 	"github.com/xleotranx/wada-kit/contract/shell"
 	"github.com/xleotranx/wada-kit/kernel"
+	"github.com/xleotranx/wada-kit/native"
 )
 
 // Plugin is the chat page.
@@ -376,7 +376,7 @@ func (p *Plugin) send() {
 				p.sending, p.conv.Starting = false, false
 				p.t.note("The chat did not start: " + errText(err))
 			} else {
-				p.host.Toast(ui.Toast{Title: "The chat did not start", Description: errText(err), Type: components.ToastError})
+				p.host.Toast(ui.Toast{Title: "The chat did not start", Description: errText(err), Type: native.ToastError})
 			}
 			return
 		}
@@ -497,10 +497,10 @@ func (p *Plugin) sendAway(id agent.SessionID, d chat.Draft) {
 		switch {
 		case err == nil:
 		case errors.Is(err, agent.ErrNotSent):
-			p.host.Toast(ui.Toast{Title: "The message was not sent", Description: err.Error(), Type: components.ToastError})
+			p.host.Toast(ui.Toast{Title: "The message was not sent", Description: err.Error(), Type: native.ToastError})
 		default:
 			p.host.Toast(ui.Toast{Title: "The message may not have reached the agent", Description: err.Error() +
-				". Check the conversation before sending it again.", Type: components.ToastError})
+				". Check the conversation before sending it again.", Type: native.ToastError})
 		}
 	})
 }

@@ -90,12 +90,12 @@ linters:
             - "$gostd"
             - "github.com/egoist/mygo"
             - "github.com/google/uuid"
-            - "github.com/oneo-me/onevra/source"
             - "github.com/xleotranx/wada-kit/kernel"
             - "github.com/xleotranx/wada-kit/contract"
             - "github.com/xleotranx/wada-kit/native"
             - "wada-desktop-go/internal/client"
             - "wada-desktop-go/internal/contract"
+            - "wada-desktop-go/internal/icons"
             - "wada-desktop-go/internal/protocol"
         plugins:
           files: ["**/internal/plugins/**/*.go", "!**/internal/plugins/daemon/*.go", "!$test"]
@@ -103,12 +103,28 @@ linters:
           allow:
             - "$gostd"
             - "github.com/egoist/mygo"
-            - "github.com/oneo-me/onevra/source"
+            - "github.com/google/uuid"
             - "github.com/xleotranx/wada-kit/kernel"
             - "github.com/xleotranx/wada-kit/contract"
             - "github.com/xleotranx/wada-kit/native"
+            - "wada-desktop-go/internal/chatui"
             - "wada-desktop-go/internal/contract"
+            - "wada-desktop-go/internal/icons"
             - "wada-desktop-go/internal/store"
+        icons:
+          files: ["**/internal/icons/*.go", "!$test"]
+          list-mode: strict
+          allow:
+            - "$gostd"
+            - "github.com/egoist/mygo/ui"
+        chatui:
+          files: ["**/internal/chatui/*.go", "!$test"]
+          list-mode: strict
+          allow:
+            - "$gostd"
+            - "github.com/egoist/mygo"
+            - "github.com/xleotranx/wada-kit/native"
+            - "wada-desktop-go/internal/icons"
         plugintest:
           files: ["**/internal/plugintest/*.go", "!$test"]
           list-mode: strict

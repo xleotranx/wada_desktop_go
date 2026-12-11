@@ -9,9 +9,9 @@ import (
 	"wada-desktop-go/internal/contract/tabs"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/icons/lucide"
 	"github.com/xleotranx/wada-kit/kernel"
 	"github.com/xleotranx/wada-kit/native"
+	lucide "wada-desktop-go/internal/icons"
 )
 
 const patchShown = 400 // lines of one file's diff

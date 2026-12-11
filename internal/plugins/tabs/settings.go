@@ -4,7 +4,6 @@ import (
 	"strconv"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"github.com/xleotranx/wada-kit/native"
 )
 
@@ -59,7 +58,7 @@ func toggle(c *ui.Context, pal native.Palette, on bool, label, detail string, se
 			ui.Text(c, detail).FontSize(12).TextColor(pal.Muted)
 		})
 		value := on
-		components.Switch(c, &value, label, components.SwitchOptions{HideLabel: true})
+		native.Switch(c, &value, label, native.SwitchOptions{HideLabel: true})
 		if value != on {
 			set(value)
 		}

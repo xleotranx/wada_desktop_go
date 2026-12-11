@@ -6,13 +6,12 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
-	"github.com/oneo-me/onevra/source/icons/lucide"
 	"github.com/xleotranx/wada-kit/kernel"
 	"github.com/xleotranx/wada-kit/native"
 	"wada-desktop-go/internal/contract/agent"
 	"wada-desktop-go/internal/contract/tabs"
 	"wada-desktop-go/internal/contract/workspace"
+	lucide "wada-desktop-go/internal/icons"
 )
 
 const pane = "editor.files"
@@ -140,11 +139,11 @@ func (p *Plugin) view(c *ui.Context, t tabs.Tab) {
 	// A row centers its children; the finder and the document take its height.
 	ui.Row(c).Fill().AlignItems(ui.Stretch).Gap(12).Padding(14).Children(func() {
 		ui.Column(c.Key("find")).Width(230).Gap(6).Children(func() {
-			components.TextBox(c.Key("query"), &d.query, components.TextBoxOptions{}).FillWidth().
+			native.TextBox(c.Key("query"), &d.query, native.TextBoxOptions{}).FillWidth().
 				Placeholder("Find files").OnSubmit(func() { p.find(d) })
 			ui.Row(c).Gap(5).Children(func() {
-				components.Button(c, "Search", components.ButtonSecondary).OnClick(func() { p.find(d) })
-				components.Button(c, "Open path", components.ButtonSecondary).
+				native.Button(c, "Search", native.ButtonSecondary).OnClick(func() { p.find(d) })
+				native.Button(c, "Open path", native.ButtonSecondary).
 					Disabled(d.dirty() || d.transfer.Running() || strings.TrimSpace(d.query) == "").
 					OnClick(func() { p.open(d, strings.TrimSpace(d.query)) })
 			})
@@ -154,7 +153,7 @@ func (p *Plugin) view(c *ui.Context, t tabs.Tab) {
 			ui.Scroll(c.Key("results")).Grow(1).MinHeight(0).FillWidth().Children(func() {
 				ui.Column(c).FillWidth().Gap(2).Children(func() {
 					for _, path := range d.paths {
-						components.Button(c.Key(path), path, components.ButtonGhost).FillWidth().Justify(ui.Start).Tooltip(path).
+						native.Button(c.Key(path), path, native.ButtonGhost).FillWidth().Justify(ui.Start).Tooltip(path).
 							Disabled(d.dirty() || d.transfer.Running()).OnClick(func() { p.open(d, path) })
 					}
 				})
@@ -170,13 +169,13 @@ func (p *Plugin) view(c *ui.Context, t tabs.Tab) {
 			}
 			ui.Text(c, d.path).TextColor(pal.Text).SingleLine().Ellipsis("…").Tooltip(d.path)
 			ui.Row(c).Gap(6).Children(func() {
-				components.Button(c, "Save", components.ButtonPrimary).Disabled(!d.dirty() || d.transfer.Running()).
+				native.Button(c, "Save", native.ButtonPrimary).Disabled(!d.dirty() || d.transfer.Running()).
 					OnClick(func() { p.save(d) })
 				if d.dirty() {
-					components.Button(c, "Discard draft", components.ButtonSecondary).Disabled(d.transfer.Running()).
+					native.Button(c, "Discard draft", native.ButtonSecondary).Disabled(d.transfer.Running()).
 						OnClick(func() { d.text, d.problem = d.file.Text, "" })
 				}
-				components.Button(c, "Reload", components.ButtonSecondary).Disabled(d.dirty() || d.transfer.Running()).
+				native.Button(c, "Reload", native.ButtonSecondary).Disabled(d.dirty() || d.transfer.Running()).
 					OnClick(func() { p.open(d, d.path) })
 			})
 			ui.TextArea(c.Key(d.path), &d.text).Grow(1).MinHeight(0).FillWidth().

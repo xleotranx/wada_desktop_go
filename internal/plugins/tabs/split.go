@@ -2,7 +2,6 @@ package tabs
 
 import (
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"github.com/xleotranx/wada-kit/contract/shell"
 	"github.com/xleotranx/wada-kit/kernel"
 	"github.com/xleotranx/wada-kit/native"
@@ -92,7 +91,7 @@ func (p *Plugin) renderSplit(c *ui.Context, t tabs.Tab) {
 			BorderWidth(0, 0, 0, 1).BorderColor(pal.Hairline).Children(func() {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Padding(4, 8).Children(func() {
 				ui.Text(c, p.titled(t).Title).SingleLine().Ellipsis("…").TextColor(pal.Text)
-				components.Button(c, "Close split", components.ButtonGhost).OnClick(func() { p.closeSplit(t.Folder) })
+				native.Button(c, "Close split", native.ButtonGhost).OnClick(func() { p.closeSplit(t.Folder) })
 			})
 			ui.Column(c.Key("companion")).Grow(1).MinHeight(0).FillWidth().Children(func() {
 				p.invokePane(t.Pane, func(k tabs.PaneKind) { k.Render(c, t) })

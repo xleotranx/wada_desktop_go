@@ -8,8 +8,8 @@ import (
 	"wada-desktop-go/internal/contract/chat"
 	"wada-desktop-go/internal/contract/workspace"
 
-	onechat "github.com/oneo-me/onevra/source/components/chat"
 	"github.com/xleotranx/wada-kit/kernel"
+	onechat "wada-desktop-go/internal/chatui"
 )
 
 // Plugin is the folder picker.

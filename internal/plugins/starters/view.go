@@ -2,9 +2,9 @@ package starters
 
 import (
 	"github.com/egoist/mygo/ui"
-	onechat "github.com/oneo-me/onevra/source/components/chat"
-	"github.com/oneo-me/onevra/source/icons/lucide"
 	"github.com/xleotranx/wada-kit/native"
+	onechat "wada-desktop-go/internal/chatui"
+	lucide "wada-desktop-go/internal/icons"
 )
 
 // starter is one way to begin a new chat. Choosing it fills the draft.

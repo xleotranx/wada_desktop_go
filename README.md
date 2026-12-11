@@ -1,6 +1,6 @@
 # Wada
 
-A native desktop coding-agent workspace: explore codebases, edit files, run commands, and inspect diffs beside the conversation. Built with Go, MyGo and Onevra; the headless `wadad` daemon embeds PiG so coding turns keep running even when the desktop window closes.
+A native desktop coding-agent workspace: explore codebases, edit files, run commands, and inspect diffs beside the conversation. Built with Go and MyGo; the headless `wadad` daemon embeds PiG so coding turns keep running even when the desktop window closes.
 Chat and controls are native.
 
 ![Wada's native desktop chat interface](docs/images/new_dekstop.png)

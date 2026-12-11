@@ -10,11 +10,10 @@ import (
 	"wada-desktop-go/internal/contract/tabs"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
-	"github.com/oneo-me/onevra/source/icons/lucide"
 	"github.com/xleotranx/wada-kit/contract/settings"
 	"github.com/xleotranx/wada-kit/kernel"
 	"github.com/xleotranx/wada-kit/native"
+	lucide "wada-desktop-go/internal/icons"
 )
 
 const (
@@ -112,7 +111,7 @@ func (p *Plugin) switcher(c *ui.Context, pal native.Palette) {
 		}
 		ui.Icon(c, lucide.ChevronsUpDown()).FontSize(12).TextColor(pal.Faint).Shrink(0)
 	})
-	components.Popover(c, b, &p.switching, func(panel ui.Element) {
+	native.Popover(c, b, &p.switching, func(panel ui.Element) {
 		panel.Label("Spaces").Width(280).Gap(2).Children(func() { p.spaces(c, pal) })
 	})
 }

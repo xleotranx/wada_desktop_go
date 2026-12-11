@@ -8,7 +8,6 @@ import (
 	"wada-desktop-go/internal/contract/agent"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"github.com/xleotranx/wada-kit/kernel"
 	"github.com/xleotranx/wada-kit/native"
 )
@@ -57,14 +56,14 @@ func (p *Plugin) interactionView(c *ui.Context, pal native.Palette, state *inter
 		if q.Kind == agent.Input || q.Kind == agent.Editor {
 			c.Key("answer")
 			ui.Box(c).FillWidth().Children(func() {
-				components.TextBox(c, &state.value, components.TextBoxOptions{Multiline: q.Kind == agent.Editor}).
+				native.TextBox(c, &state.value, native.TextBoxOptions{Multiline: q.Kind == agent.Editor}).
 					FillWidth().Label("Answer to " + q.Title).Placeholder(q.Placeholder).Disabled(state.submitting)
 			})
 		}
 		ui.Row(c).FillWidth().Wrap().Gap(8).Children(func() {
 			button := func(key, label string, answer func() agent.InteractionAnswer) {
 				c.Key(key)
-				components.Button(c, label, components.ButtonSecondary).Disabled(state.submitting).
+				native.Button(c, label, native.ButtonSecondary).Disabled(state.submitting).
 					OnClick(func() { p.answer(state, answer()) })
 			}
 			switch q.Kind {
@@ -98,7 +97,7 @@ func (p *Plugin) questionsView(c *ui.Context, pal native.Palette, state *interac
 					label = "✓ " + label
 				}
 				c.Key(strconv.Itoa(n))
-				components.Button(c, label, components.ButtonSecondary).Disabled(state.submitting).OnClick(func() {
+				native.Button(c, label, native.ButtonSecondary).Disabled(state.submitting).OnClick(func() {
 					if state.answers == nil {
 						state.answers = map[string][]string{}
 					}
@@ -123,12 +122,12 @@ func (p *Plugin) questionsView(c *ui.Context, pal native.Palette, state *interac
 				// Bind to persistent per-field storage rather than a frame-local value.
 				field := state.custom[question.Key]
 				c.Key("custom")
-				components.TextBox(c, field, components.TextBoxOptions{}).FillWidth().Label("Answer to " + question.Title).Disabled(state.submitting)
+				native.TextBox(c, field, native.TextBoxOptions{}).FillWidth().Label("Answer to " + question.Title).Disabled(state.submitting)
 			}
 		})
 	}
 	c.Key("submit")
-	components.Button(c, "Submit answer", components.ButtonSecondary).Disabled(state.submitting).OnClick(func() {
+	native.Button(c, "Submit answer", native.ButtonSecondary).Disabled(state.submitting).OnClick(func() {
 		answers := map[string][]string{}
 		for _, q := range state.request.Questions {
 			values := slices.Clone(state.answers[q.Key])
@@ -147,5 +146,5 @@ func (p *Plugin) questionsView(c *ui.Context, pal native.Palette, state *interac
 		p.answer(state, agent.InteractionAnswer{Answers: answers})
 	})
 	c.Key("cancel")
-	components.Button(c, "Cancel question", components.ButtonSecondary).Disabled(state.submitting).OnClick(func() { p.answer(state, agent.InteractionAnswer{Cancelled: true}) })
+	native.Button(c, "Cancel question", native.ButtonSecondary).Disabled(state.submitting).OnClick(func() { p.answer(state, agent.InteractionAnswer{Cancelled: true}) })
 }

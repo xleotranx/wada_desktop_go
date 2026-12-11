@@ -5,10 +5,9 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
-	"github.com/oneo-me/onevra/source/icons/lucide"
 	"github.com/xleotranx/wada-kit/native"
 	"wada-desktop-go/internal/contract/agent"
+	lucide "wada-desktop-go/internal/icons"
 	"wada-desktop-go/internal/protocol"
 )
 
@@ -49,10 +48,10 @@ func (p *Plugin) providerSetup(c *ui.Context) {
 			if len(p.providers.list) == 0 {
 				ui.Text(c, "No providers are available. Try again after wadad connects.").
 					FontSize(12).TextColor(pal.Muted).TextAlign(ui.Center)
-				components.Button(c, "Try again", components.ButtonSecondary).OnClick(p.loadProviders)
+				native.Button(c, "Try again", native.ButtonSecondary).OnClick(p.loadProviders)
 				return
 			}
-			components.TextBox(c, &p.providers.query, components.TextBoxOptions{}).
+			native.TextBox(c, &p.providers.query, native.TextBoxOptions{}).
 				Placeholder("Search providers").FillWidth()
 			query := strings.ToLower(strings.TrimSpace(p.providers.query))
 			ui.Scroll(c).FillWidth().Height(280).Children(func() {
@@ -69,10 +68,10 @@ func (p *Plugin) providerSetup(c *ui.Context) {
 							ui.Text(c, cmp.Or(pr.Name, pr.ID)).Grow(1).MinWidth(0).FontSize(13.5).FontWeight(500).
 								TextColor(pal.Text).SingleLine().Ellipsis("…")
 							if pr.SupportsAPIKey {
-								components.Button(c, "API key", components.ButtonSecondary).OnClick(func() { p.login(pr.ID, protocol.ProviderAuthAPIKey) })
+								native.Button(c, "API key", native.ButtonSecondary).OnClick(func() { p.login(pr.ID, protocol.ProviderAuthAPIKey) })
 							}
 							if pr.SupportsOAuth {
-								components.Button(c, "Sign in", components.ButtonSecondary).OnClick(func() { p.login(pr.ID, protocol.ProviderAuthOAuth) })
+								native.Button(c, "Sign in", native.ButtonSecondary).OnClick(func() { p.login(pr.ID, protocol.ProviderAuthOAuth) })
 							}
 							if !pr.SupportsAPIKey && !pr.SupportsOAuth {
 								ui.Text(c, "Unavailable").FontSize(12).TextColor(pal.Muted)
@@ -106,18 +105,18 @@ func (p *Plugin) providerLogin(c *ui.Context, pal native.Palette) {
 			if len(p.providers.options) > 0 {
 				for _, option := range p.providers.options {
 					c.Key(option.ID)
-					components.Button(c, option.Label, components.ButtonSecondary).OnClick(func() { p.answerLogin(option.ID) })
+					native.Button(c, option.Label, native.ButtonSecondary).OnClick(func() { p.answerLogin(option.ID) })
 				}
 			} else {
 				c.Key("provider-answer")
-				input := components.TextBox(c, &p.providers.answer, components.TextBoxOptions{}).FillWidth()
+				input := native.TextBox(c, &p.providers.answer, native.TextBoxOptions{}).FillWidth()
 				if p.providers.secret {
 					input.Password()
 				}
-				components.Button(c, "Continue", components.ButtonPrimary).OnClick(func() { p.answerLogin(p.providers.answer) })
+				native.Button(c, "Continue", native.ButtonPrimary).OnClick(func() { p.answerLogin(p.providers.answer) })
 			}
 		}
-		components.Button(c, "Cancel", components.ButtonGhost).OnClick(p.cancelLogin)
+		native.Button(c, "Cancel", native.ButtonGhost).OnClick(p.cancelLogin)
 	})
 }
 

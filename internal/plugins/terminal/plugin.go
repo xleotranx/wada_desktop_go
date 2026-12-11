@@ -6,14 +6,14 @@ import (
 	"slices"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
-	"github.com/oneo-me/onevra/source/icons/lucide"
 	"github.com/xleotranx/wada-kit/contract/shell"
 	"github.com/xleotranx/wada-kit/kernel"
+	"github.com/xleotranx/wada-kit/native"
 	"wada-desktop-go/internal/contract/agent"
 	"wada-desktop-go/internal/contract/tabs"
 	contractterm "wada-desktop-go/internal/contract/terminal"
 	"wada-desktop-go/internal/contract/workspace"
+	lucide "wada-desktop-go/internal/icons"
 )
 
 const (
@@ -270,7 +270,7 @@ func (p *Plugin) directoryOf(folder string) string {
 }
 
 func (p *Plugin) unavailable() {
-	p.host.Toast(ui.Toast{Title: "Terminals are unavailable", Description: "The agent's backend has no terminals.", Type: components.ToastError})
+	p.host.Toast(ui.Toast{Title: "Terminals are unavailable", Description: "The agent's backend has no terminals.", Type: native.ToastError})
 }
 
 // reload reads the terminals again and closes the tabs of those gone.
@@ -338,7 +338,7 @@ func (p *Plugin) createTerminal(folder string) {
 		return svc.Create(ctx, req)
 	}, func(info contractterm.Info, err error) {
 		if err != nil {
-			p.host.Toast(ui.Toast{Title: "The terminal didn’t start", Description: err.Error(), Type: components.ToastError})
+			p.host.Toast(ui.Toast{Title: "The terminal didn’t start", Description: err.Error(), Type: native.ToastError})
 			return
 		}
 		p.epoch++

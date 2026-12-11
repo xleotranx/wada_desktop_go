@@ -9,7 +9,6 @@ import (
 	"wada-desktop-go/internal/contract/tabs"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"github.com/xleotranx/wada-kit/kernel"
 	"github.com/xleotranx/wada-kit/native"
 )
@@ -66,7 +65,7 @@ func (p *Plugin) saveRename() {
 		return struct{}{}, p.agent.Rename(ctx, t.Session, title)
 	}, func(_ struct{}, err error) {
 		if err != nil {
-			p.host.Toast(ui.Toast{Title: "The conversation was not renamed", Description: err.Error(), Type: components.ToastError})
+			p.host.Toast(ui.Toast{Title: "The conversation was not renamed", Description: err.Error(), Type: native.ToastError})
 			return
 		}
 		p.ws.Retitle(t.Session, title)
@@ -81,7 +80,7 @@ func (p *Plugin) confirmDelete() {
 		return struct{}{}, p.agent.Delete(ctx, t.Session)
 	}, func(_ struct{}, err error) {
 		if err != nil {
-			p.host.Toast(ui.Toast{Title: "The conversation was not deleted", Description: err.Error(), Type: components.ToastError})
+			p.host.Toast(ui.Toast{Title: "The conversation was not deleted", Description: err.Error(), Type: native.ToastError})
 			return
 		}
 		p.forget(t)
@@ -127,11 +126,11 @@ func (p *Plugin) dialogs(c *ui.Context) {
 	if p.renaming.ID != "" {
 		native.Dialog(c, &p.renameOn, 360, "Rename conversation", func() {
 			ui.Text(c, "Rename conversation").FontSize(14).FontWeight(600)
-			field := components.TextBox(c, &p.title, components.TextBoxOptions{}).FillWidth().Label("Title").FontSize(13)
+			field := native.TextBox(c, &p.title, native.TextBoxOptions{}).FillWidth().Label("Title").FontSize(13)
 			field.OnSubmit(p.saveRename)
 			ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-				components.Button(c, "Cancel", components.ButtonSecondary).OnClick(func() { p.renaming, p.renameOn = tabs.Tab{}, false })
-				components.Button(c, "Save", components.ButtonPrimary).OnClick(p.saveRename)
+				native.Button(c, "Cancel", native.ButtonSecondary).OnClick(func() { p.renaming, p.renameOn = tabs.Tab{}, false })
+				native.Button(c, "Save", native.ButtonPrimary).OnClick(p.saveRename)
 			})
 		})
 		if !p.renameOn {
@@ -143,8 +142,8 @@ func (p *Plugin) dialogs(c *ui.Context) {
 			ui.Text(c, "Delete “"+p.deleting.Title+"”?").FontSize(14).FontWeight(600).SingleLine().Ellipsis("…")
 			ui.Text(c, "The conversation is removed from the agent for good.").FontSize(12.5).TextColor(pal.Muted)
 			ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-				components.Button(c, "Cancel", components.ButtonSecondary).OnClick(func() { p.deleting, p.deleteOn = tabs.Tab{}, false })
-				components.Button(c, "Delete", components.ButtonPrimary).OnClick(p.confirmDelete)
+				native.Button(c, "Cancel", native.ButtonSecondary).OnClick(func() { p.deleting, p.deleteOn = tabs.Tab{}, false })
+				native.Button(c, "Delete", native.ButtonPrimary).OnClick(p.confirmDelete)
 			})
 		})
 		if !p.deleteOn {
@@ -157,8 +156,8 @@ func (p *Plugin) dialogs(c *ui.Context) {
 			ui.Text(c, "Remove “"+name+"” from Wada?").FontSize(14).FontWeight(600).SingleLine().Ellipsis("…")
 			ui.Text(c, p.removeDetail()).FontSize(12.5).TextColor(pal.Muted)
 			ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-				components.Button(c, "Cancel", components.ButtonSecondary).OnClick(func() { p.removing, p.removeOn = "", false })
-				components.Button(c, "Remove", components.ButtonPrimary).OnClick(p.confirmRemove)
+				native.Button(c, "Cancel", native.ButtonSecondary).OnClick(func() { p.removing, p.removeOn = "", false })
+				native.Button(c, "Remove", native.ButtonPrimary).OnClick(p.confirmRemove)
 			})
 		})
 		if !p.removeOn {

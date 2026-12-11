@@ -7,7 +7,7 @@ plugins, PiG backend, storage, branding and packaging. The kit never imports Wad
 
 ## Runtime ownership
 
-[go.mod](../../go.mod) records the selected kit, MyGo and Onevra versions.
+[go.mod](../../go.mod) records the selected kit and MyGo versions.
 The shell leaves automatic plugin restart disabled. The `daemon` plugin also
 keeps it disabled if a host configures a default. Backend recovery stays explicit; failed
 create/send/reply/rename/delete operations are not automatically retried.
@@ -16,7 +16,7 @@ Shutdown cancels plugin lifetimes before UI disposal. The `daemon` plugin drops 
 WebSocket connection in `OnDispose` while `wadad` keeps running independently; UI
 resources close in `OnDispose`, and navigation work stays in child scopes. Cleanup
 does not depend on events or pipelines from disposed scopes. See the kit's
-[changelog](https://github.com/xleotranx/wada-kit/blob/v0.4.1/CHANGELOG.md).
+[changelog](https://github.com/xleotranx/wada-kit/blob/v0.5.0/CHANGELOG.md).
 
 ## Reproducible builds
 
@@ -42,7 +42,7 @@ than copied source or edits under the module cache.
 
 ## Upgrades
 
-1. Read the kit's changelog and check compatibility with Wada's MyGo/Onevra
+1. Read the kit's changelog and check compatibility with Wada's MyGo
    requirements and settings format.
 2. Update with `GOWORK=off go get github.com/xleotranx/wada-kit@<version>`,
    then run `GOWORK=off go mod tidy`.

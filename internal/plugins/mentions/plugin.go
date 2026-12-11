@@ -22,10 +22,10 @@ import (
 	"wada-desktop-go/internal/contract/chat"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
-	"github.com/oneo-me/onevra/source/icons/lucide"
 	"github.com/xleotranx/wada-kit/contract/shell"
 	"github.com/xleotranx/wada-kit/kernel"
+	"github.com/xleotranx/wada-kit/native"
+	lucide "wada-desktop-go/internal/icons"
 )
 
 // Limits for one message. A mentioned file goes into the model's context, so
@@ -116,7 +116,7 @@ func (p *Plugin) search(typed string, active bool) {
 			p.found = nil
 			if !p.failed { // one notice per word, not one per keystroke
 				p.failed = true
-				p.host.Toast(ui.Toast{Title: "Files could not be listed", Description: err.Error(), Type: components.ToastError})
+				p.host.Toast(ui.Toast{Title: "Files could not be listed", Description: err.Error(), Type: native.ToastError})
 			}
 			return
 		}
@@ -202,7 +202,7 @@ func (p *Plugin) check(file string, data []byte) error {
 }
 
 func (p *Plugin) refuse(file, why string) {
-	p.host.Toast(ui.Toast{Title: path.Base(file) + " was not attached", Description: why, Type: components.ToastError})
+	p.host.Toast(ui.Toast{Title: path.Base(file) + " was not attached", Description: why, Type: native.ToastError})
 }
 
 // mimeOf types file contents: text, or an image by its first bytes. Anything

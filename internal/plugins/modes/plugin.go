@@ -13,9 +13,9 @@ import (
 	"wada-desktop-go/internal/contract/chat"
 
 	"github.com/egoist/mygo/ui"
-	onechat "github.com/oneo-me/onevra/source/components/chat"
 	"github.com/xleotranx/wada-kit/contract/shell"
 	"github.com/xleotranx/wada-kit/kernel"
+	onechat "wada-desktop-go/internal/chatui"
 )
 
 // Plugin is the mode picker.
@@ -195,11 +195,11 @@ func (p *Plugin) view(c *ui.Context) {
 		return
 	}
 	label := shortModeLabel(selected, fullLabel)
-	picked := onechat.Picker(c, &p.picker, onechat.PickerOptions{
+	chosen, trigger := onechat.Picker(c, &p.picker, onechat.PickerOptions{
 		Label: label, Options: options, Selected: selected, Width: 280,
 	})
-	picked.Trigger.Tooltip("Mode: " + fullLabel)
-	if chosen := picked.Chosen; chosen != "" {
+	trigger.Tooltip("Mode: " + fullLabel)
+	if chosen != "" {
 		// Choosing is not rendering's job: act once the frame is done.
 		p.ctx.Post(func() { p.pick(chosen) })
 	}

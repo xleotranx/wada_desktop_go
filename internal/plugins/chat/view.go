@@ -10,12 +10,11 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
-	"github.com/oneo-me/onevra/source/components"
-	onechat "github.com/oneo-me/onevra/source/components/chat"
-	"github.com/oneo-me/onevra/source/icons/lucide"
 	"github.com/xleotranx/wada-kit/contract/shell"
 	"github.com/xleotranx/wada-kit/kernel"
 	"github.com/xleotranx/wada-kit/native"
+	onechat "wada-desktop-go/internal/chatui"
+	lucide "wada-desktop-go/internal/icons"
 )
 
 // view draws the page: the transcript over the composer or, for a chat with
@@ -155,7 +154,7 @@ func (p *Plugin) transcriptView(c *ui.Context, pal native.Palette) {
 	p.selectionPopover(c, pal, list)
 	if !p.list.AtEnd() {
 		ui.Row(c).Absolute().Left(0).Right(0).Bottom(12).Justify(ui.Center).Children(func() {
-			components.Button(c, "Latest", components.ButtonSecondary).Label("Jump to latest").Height(28).Radius(14).OnClick(func() { p.list.ScrollToEnd() })
+			native.Button(c, "Latest", native.ButtonSecondary).Label("Jump to latest").Height(28).Radius(14).OnClick(func() { p.list.ScrollToEnd() })
 		})
 	}
 }
@@ -287,10 +286,10 @@ func action(c *ui.Context, pal native.Palette, label, text string, icon *ui.SVG,
 
 func (p *Plugin) copy(text string) {
 	if err := p.host.Copy(text); err != nil {
-		p.host.Toast(ui.Toast{Title: "Could not copy the message", Description: err.Error(), Type: components.ToastError})
+		p.host.Toast(ui.Toast{Title: "Could not copy the message", Description: err.Error(), Type: native.ToastError})
 		return
 	}
-	p.host.Toast(ui.Toast{Title: "Message copied", Type: components.ToastSuccess})
+	p.host.Toast(ui.Toast{Title: "Message copied", Type: native.ToastSuccess})
 }
 
 // workView folds a finished turn's steps under one quiet header; opened, it
@@ -381,11 +380,11 @@ func (p *Plugin) approvalView(c *ui.Context, pal native.Palette, a agent.Approva
 				})
 			}
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-				components.Button(c, "Allow once", components.ButtonPrimary).OnClick(func() { p.reply(a, agent.Once) })
+				native.Button(c, "Allow once", native.ButtonPrimary).OnClick(func() { p.reply(a, agent.Once) })
 				if !a.NoAlways {
-					components.Button(c, "Always", components.ButtonSecondary).OnClick(func() { p.reply(a, agent.Always) })
+					native.Button(c, "Always", native.ButtonSecondary).OnClick(func() { p.reply(a, agent.Always) })
 				}
-				components.Button(c, "Deny", components.ButtonGhost).OnClick(func() { p.reply(a, agent.Reject) })
+				native.Button(c, "Deny", native.ButtonGhost).OnClick(func() { p.reply(a, agent.Reject) })
 			})
 			if !a.NoAlways && len(a.Save) > 0 {
 				ui.Text(c, "Always would remember "+strings.Join(a.Save, ", ")+".").FontSize(12).TextColor(pal.Muted).SingleLine()
@@ -499,18 +498,18 @@ func (p *Plugin) composer(c *ui.Context, pal native.Palette) {
 					return took
 				}
 			}
-			result := onechat.Composer(c, &p.draft, options)
+			result, input, card := onechat.Composer(c, &p.draft, options)
 			p.composerFooter(c, pal, accessories, chatOpts, trailing)
-			result.Card.Radius(16).Shadow(0, 6, 22, -6, pal.Text.Alpha(.12))
+			card.Radius(16).Shadow(0, 6, 22, -6, pal.Text.Alpha(.12))
 			if p.focus {
-				result.Input.Focus()
+				input.Focus()
 				p.focus = false
 			}
-			p.complete(c, result.Input, completions)
+			p.complete(c, input, completions)
 			if result.Send {
 				// Enter while the list is up chooses from it, as Tab does; the Send
 				// button, which has the focus when it is pressed, always sends.
-				if p.comp.shown() && result.Input.Focused() {
+				if p.comp.shown() && input.Focused() {
 					p.chooseSoon(p.comp.choices[p.comp.active])
 				} else {
 					p.send()
@@ -596,7 +595,7 @@ func (p *Plugin) composerFooter(c *ui.Context, pal native.Palette, accessories [
 					trigger = onechat.IconAction(c.Key("chat-options"), "Chat options", lucide.SlidersHorizontal)
 				}
 				trigger.OnClick(func() { p.chatOptions = !p.chatOptions })
-				components.Popover(c, trigger, &p.chatOptions, func(panel ui.Element) {
+				native.Popover(c, trigger, &p.chatOptions, func(panel ui.Element) {
 					panel.Label("Chat options").Width(300).Children(func() {
 						renderOptions(c)
 					})
@@ -608,7 +607,7 @@ func (p *Plugin) composerFooter(c *ui.Context, pal native.Palette, accessories [
 		if compact && len(accessories)+len(shownOpts)+len(trailing) > 0 {
 			trigger := onechat.IconAction(c.Key("overflow"), "More composer options", lucide.Ellipsis)
 			trigger.OnClick(func() { p.composerOptions = !p.composerOptions })
-			components.Popover(c, trigger, &p.composerOptions, func(panel ui.Element) {
+			native.Popover(c, trigger, &p.composerOptions, func(panel ui.Element) {
 				panel.Label("Composer options").Width(300).Children(func() {
 					if len(accessories)+len(trailing) > 0 {
 						ui.Row(c).FillWidth().Wrap().Gap(8).Children(func() {
@@ -639,7 +638,7 @@ func (p *Plugin) editBanner(c *ui.Context, pal native.Palette) {
 			detail += " Its files are not sent again."
 		}
 		ui.Text(c, detail).FontSize(12).TextColor(pal.Muted).Grow(1).MinWidth(0)
-		components.Button(c, "Cancel", components.ButtonGhost).Label("Cancel edit").Height(24).OnClick(p.cancelEdit)
+		native.Button(c, "Cancel", native.ButtonGhost).Label("Cancel edit").Height(24).OnClick(p.cancelEdit)
 	})
 }
 

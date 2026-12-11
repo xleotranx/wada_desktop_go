@@ -9,7 +9,7 @@ and `internal/contract/terminal`, beside the kit's `contract/shell` and
 
 The window, its settings store, the settings page and plugin diagnostics come from
 the independently versioned kit (`github.com/xleotranx/wada-kit`, pinned in
-`go.mod`); see its [shell note](https://github.com/xleotranx/wada-kit/blob/v0.4.1/docs/shell.md)
+`go.mod`); see its [shell note](https://github.com/xleotranx/wada-kit/blob/v0.5.0/docs/shell.md)
 and [dependency maintenance](kit-dependency.md). Wada's `main.go` runs it as:
 
 - Name `Wada`, data folder `wada-desktop-go` (`wada-desktop-go-dev` for a
@@ -200,7 +200,7 @@ to edit or send.
 
 `internal/plugins/palette` adds "All Chats…" (⌘K, View menu) and a search button to
 `tabs.EndActions`, which opens it from the tab strip. It toggles
-Onevra's command dialog from a `shell.Overlays` entry. It needs no other plugin: the
+its command dialog from a `shell.Overlays` entry. It needs no other plugin: the
 commands are every `kernel.Commands` entry that has a `Run`, shown with their
 shortcut spelled as in a macOS menu, and one that is not `Enabled` is listed greyed
 out and does nothing. Conversations and workspaces come from the workspace record

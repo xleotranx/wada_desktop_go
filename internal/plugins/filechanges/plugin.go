@@ -18,8 +18,8 @@ import (
 	"wada-desktop-go/internal/contract/workspace"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/icons/lucide"
 	"github.com/xleotranx/wada-kit/kernel"
+	lucide "wada-desktop-go/internal/icons"
 )
 
 type changeSource uint8

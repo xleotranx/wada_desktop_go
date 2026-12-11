@@ -8,10 +8,9 @@ import (
 	"wada-desktop-go/internal/contract/agent"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
-	onechat "github.com/oneo-me/onevra/source/components/chat"
-	"github.com/oneo-me/onevra/source/icons/lucide"
 	"github.com/xleotranx/wada-kit/native"
+	onechat "wada-desktop-go/internal/chatui"
+	lucide "wada-desktop-go/internal/icons"
 )
 
 func (p *Plugin) dialogs(c *ui.Context) {
@@ -76,7 +75,7 @@ func (p *Plugin) restoreView(c *ui.Context, pal native.Palette) {
 		ui.Text(c, p.restoreErr).FontSize(12).TextColor(pal.Danger)
 	}
 	ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-		components.Button(c, "Close", components.ButtonSecondary).OnClick(func() { p.restoreOn = false })
+		native.Button(c, "Close", native.ButtonSecondary).OnClick(func() { p.restoreOn = false })
 	})
 }
 
@@ -95,7 +94,7 @@ func (p *Plugin) goneRow(c *ui.Context, pal native.Palette, w agent.Workspace) {
 		if p.restoring == w.ID {
 			title = "Restoring…"
 		}
-		components.Button(c, title, components.ButtonSecondary).Label("Restore " + p.goneName(w)).
+		native.Button(c, title, native.ButtonSecondary).Label("Restore " + p.goneName(w)).
 			Disabled(p.restoring != "").OnClick(func() { p.restore(w.ID) })
 	})
 }
@@ -119,14 +118,14 @@ func (p *Plugin) newView(c *ui.Context, pal native.Palette) {
 	}
 	if len(options) == 0 {
 		ui.Text(c, "Add a project first: New Workspace makes worktrees of a project's repository.").FontSize(12.5).TextColor(pal.Muted)
-		components.Button(c, "Close", components.ButtonSecondary).OnClick(func() { p.newOn = false })
+		native.Button(c, "Close", native.ButtonSecondary).OnClick(func() { p.newOn = false })
 		return
 	}
 	row(c, pal, "Project", func() {
 		c.Key("project")
-		picked := onechat.Picker(c, &p.pickers[0], onechat.PickerOptions{Label: label, SearchLabel: "Search projects",
+		id, _ := onechat.Picker(c, &p.pickers[0], onechat.PickerOptions{Label: label, SearchLabel: "Search projects",
 			EmptyText: "No projects match", Icon: lucide.Folder, Options: options, Selected: string(p.project), Width: 320})
-		if id := picked.Chosen; id != "" {
+		if id != "" {
 			p.ctx.Post(func() {
 				p.project, p.start, p.path, p.problem = agent.ProjectID(id), "", "", ""
 				p.loadRefs()
@@ -152,7 +151,7 @@ func (p *Plugin) newView(c *ui.Context, pal native.Palette) {
 
 	if !p.existing {
 		row(c, pal, "Name", func() {
-			components.TextBox(c, &p.name, components.TextBoxOptions{}).Grow(1).Label("Name").FontSize(13)
+			native.TextBox(c, &p.name, native.TextBoxOptions{}).Grow(1).Label("Name").FontSize(13)
 		})
 		ui.Text(c, "Optional: names the workspace, its folder and a new branch.").FontSize(11.5).TextColor(pal.Faint)
 	}
@@ -160,13 +159,13 @@ func (p *Plugin) newView(c *ui.Context, pal native.Palette) {
 		ui.Text(c, p.problem).FontSize(12).TextColor(pal.Danger)
 	}
 	ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-		components.Button(c, "Cancel", components.ButtonSecondary).OnClick(func() { p.newOn = false })
+		native.Button(c, "Cancel", native.ButtonSecondary).OnClick(func() { p.newOn = false })
 		title := "Create"
 		if p.creating {
 			title = "Creating…"
 		}
 		_, err := p.request()
-		components.Button(c, title, components.ButtonPrimary).Disabled(err != nil || p.creating || p.refsState != "").OnClick(p.create)
+		native.Button(c, title, native.ButtonPrimary).Disabled(err != nil || p.creating || p.refsState != "").OnClick(p.create)
 	})
 }
 
@@ -203,9 +202,9 @@ func (p *Plugin) startView(c *ui.Context, pal native.Palette) {
 	}
 	row(c, pal, "Start from", func() {
 		c.Key("start")
-		picked := onechat.Picker(c, &p.pickers[1], onechat.PickerOptions{Label: label, SearchLabel: "Search branches and pull requests",
+		id, _ := onechat.Picker(c, &p.pickers[1], onechat.PickerOptions{Label: label, SearchLabel: "Search branches and pull requests",
 			EmptyText: "Nothing matches", Icon: lucide.GitBranch, Options: options, Selected: p.start, Width: 340, Searchable: 1})
-		if id := picked.Chosen; id != "" {
+		if id != "" {
 			p.ctx.Post(func() { p.start = id })
 		}
 	})
@@ -246,9 +245,9 @@ func (p *Plugin) existingView(c *ui.Context, pal native.Palette) {
 	}
 	row(c, pal, "Worktree", func() {
 		c.Key("worktree")
-		picked := onechat.Picker(c, &p.pickers[2], onechat.PickerOptions{Label: label, SearchLabel: "Search worktrees",
+		id, _ := onechat.Picker(c, &p.pickers[2], onechat.PickerOptions{Label: label, SearchLabel: "Search worktrees",
 			EmptyText: "No worktrees match", Icon: lucide.FolderGit2, Options: options, Selected: p.path, Width: 340})
-		if id := picked.Chosen; id != "" {
+		if id != "" {
 			p.ctx.Post(func() { p.path = id })
 		}
 	})
@@ -268,12 +267,12 @@ func (p *Plugin) archiveView(c *ui.Context, pal native.Palette) {
 		ui.Text(c, detail).FontSize(12.5).TextColor(pal.Muted)
 	}
 	ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-		components.Button(c, "Cancel", components.ButtonSecondary).OnClick(func() { p.archiveOn = false })
+		native.Button(c, "Cancel", native.ButtonSecondary).OnClick(func() { p.archiveOn = false })
 		if p.unsaved != "" {
-			components.Button(c, "Discard and archive", components.ButtonPrimary).Disabled(p.archiveBusy).OnClick(func() { p.archive(true) })
+			native.Button(c, "Discard and archive", native.ButtonPrimary).Disabled(p.archiveBusy).OnClick(func() { p.archive(true) })
 			return
 		}
-		components.Button(c, "Archive", components.ButtonPrimary).Disabled(p.archiveBusy).OnClick(func() { p.archive(false) })
+		native.Button(c, "Archive", native.ButtonPrimary).Disabled(p.archiveBusy).OnClick(func() { p.archive(false) })
 	})
 }
 
@@ -307,14 +306,14 @@ func (p *Plugin) section(c *ui.Context) {
 		if w.Isolation != agent.IsolateProject {
 			ui.Row(c).FillWidth().Gap(6).Children(func() {
 				c.Key("commit")
-				components.Button(c, "Commit…", components.ButtonSecondary).OnClick(func() { p.openCommit(w) })
+				native.Button(c, "Commit…", native.ButtonSecondary).OnClick(func() { p.openCommit(w) })
 				if p.pr == nil && w.BaseRef != "" {
 					c.Key("pr")
-					components.Button(c, "Create PR…", components.ButtonSecondary).OnClick(func() { p.openPR(w) })
+					native.Button(c, "Create PR…", native.ButtonSecondary).OnClick(func() { p.openPR(w) })
 				}
 			})
 			c.Key("archive")
-			components.Button(c, "Archive workspace…", components.ButtonSecondary).OnClick(func() { p.askArchive(w) })
+			native.Button(c, "Archive workspace…", native.ButtonSecondary).OnClick(func() { p.askArchive(w) })
 		}
 	})
 }
@@ -432,12 +431,12 @@ func (p *Plugin) trustView(c *ui.Context, pal native.Palette) {
 	})
 	ui.Text(c, "Trust lasts until the file changes.").FontSize(11.5).TextColor(pal.Faint)
 	ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-		components.Button(c, "Not now", components.ButtonSecondary).OnClick(func() { p.trustOn = false })
+		native.Button(c, "Not now", native.ButtonSecondary).OnClick(func() { p.trustOn = false })
 		label := "Trust"
 		if p.trustThen != "" {
 			label = "Trust and run"
 		}
-		components.Button(c, label, components.ButtonPrimary).OnClick(p.trust)
+		native.Button(c, label, native.ButtonPrimary).OnClick(p.trust)
 	})
 }
 
@@ -445,7 +444,7 @@ func (p *Plugin) commitView(c *ui.Context, pal native.Palette) {
 	ui.Text(c, "Commit “"+p.ws.Name(p.commitWs.Directory)+"”").FontSize(14).FontWeight(600).SingleLine().Ellipsis("…")
 	ui.Text(c, "Commits every change in the workspace, new files included.").FontSize(12.5).TextColor(pal.Muted)
 	c.Key("message")
-	box := components.TextBox(c, &p.commitMsg, components.TextBoxOptions{Multiline: true}).FillWidth().Height(160).FontSize(13)
+	box := native.TextBox(c, &p.commitMsg, native.TextBoxOptions{Multiline: true}).FillWidth().Height(160).FontSize(13)
 	if p.drafting && p.commitMsg == "" {
 		box.Placeholder("Writing a message…")
 	} else {
@@ -464,9 +463,9 @@ func (p *Plugin) prView(c *ui.Context, pal native.Palette) {
 		placeholder = "Writing a title…"
 	}
 	c.Key("title")
-	components.TextBox(c, &p.prTitle, components.TextBoxOptions{}).FillWidth().Placeholder(placeholder).FontSize(13)
+	native.TextBox(c, &p.prTitle, native.TextBoxOptions{}).FillWidth().Placeholder(placeholder).FontSize(13)
 	c.Key("body")
-	components.TextBox(c, &p.prBody, components.TextBoxOptions{Multiline: true}).FillWidth().Height(200).
+	native.TextBox(c, &p.prBody, native.TextBoxOptions{Multiline: true}).FillWidth().Height(200).
 		Placeholder("Description").FontSize(13)
 	row(c, pal, "", func() {
 		toggle(c, pal, "Ready for review", !p.prDraft, func() { p.prDraft = false })
@@ -481,12 +480,12 @@ func (p *Plugin) writeFooter(c *ui.Context, pal native.Palette, action string, r
 		ui.Text(c, p.writeProblem).FontSize(12).TextColor(pal.Danger)
 	}
 	ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-		components.Button(c, "Cancel", components.ButtonSecondary).OnClick(p.closeWriting)
+		native.Button(c, "Cancel", native.ButtonSecondary).OnClick(p.closeWriting)
 		label := action
 		if p.submitting {
 			label += "…"
 		}
-		components.Button(c, label, components.ButtonPrimary).Disabled(!ready || p.submitting).OnClick(run)
+		native.Button(c, label, native.ButtonPrimary).Disabled(!ready || p.submitting).OnClick(run)
 	})
 }
 

@@ -8,13 +8,12 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/google/uuid"
-	"github.com/oneo-me/onevra/source/components"
-	"github.com/oneo-me/onevra/source/icons/lucide"
 	"github.com/xleotranx/wada-kit/contract/settings"
 	"github.com/xleotranx/wada-kit/kernel"
 	"github.com/xleotranx/wada-kit/native"
 	"wada-desktop-go/internal/client"
 	"wada-desktop-go/internal/contract/agent"
+	lucide "wada-desktop-go/internal/icons"
 	"wada-desktop-go/internal/protocol"
 )
 
@@ -128,9 +127,9 @@ func (p *Plugin) statusBlock(c *ui.Context, pal native.Palette, activeHost strin
 			// A refused host waits for its password: Connect is the way back,
 			// and redialing without it only refuses again.
 			if !authPrompt && (p.status.State == agent.Down || p.status.State == agent.Stopped) {
-				components.Button(c, "Reconnect", components.ButtonSecondary).OnClick(p.Reconnect)
+				native.Button(c, "Reconnect", native.ButtonSecondary).OnClick(p.Reconnect)
 				if activeHost == "" {
-					components.Button(c, "Restart Daemon", components.ButtonGhost).OnClick(p.Restart)
+					native.Button(c, "Restart Daemon", native.ButtonGhost).OnClick(p.Restart)
 				}
 			}
 		})
@@ -143,10 +142,10 @@ func (p *Plugin) statusBlock(c *ui.Context, pal native.Palette, activeHost strin
 					problem(c, pal, activeHost+" needs its password")
 					ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 						ui.Box(c.Key("host-auth-input")).Grow(1).MinWidth(0).Children(func() {
-							components.TextBox(c, &p.remote.authPassword, components.TextBoxOptions{}).
+							native.TextBox(c, &p.remote.authPassword, native.TextBoxOptions{}).
 								FillWidth().Placeholder("Password").Password().Label("Password").OnSubmit(p.retryWithPassword)
 						})
-						components.Button(c, "Connect", components.ButtonPrimary).OnClick(p.retryWithPassword)
+						native.Button(c, "Connect", native.ButtonPrimary).OnClick(p.retryWithPassword)
 					})
 				}
 			})
@@ -160,8 +159,8 @@ func (p *Plugin) shareGroup(c *ui.Context, pal native.Palette) {
 	ui.Column(c.Key("daemon-share")).FillWidth().MinWidth(0).Gap(10).Children(func() {
 		groupTitle(c, pal, "Share this daemon", "Copy a link that connects another device to this daemon.")
 		ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-			components.Button(c, "Copy Pairing Link", components.ButtonSecondary).OnClick(p.copyPairingLink)
-			components.Button(c, "Password…", components.ButtonGhost).OnClick(p.openPassword)
+			native.Button(c, "Copy Pairing Link", native.ButtonSecondary).OnClick(p.copyPairingLink)
+			native.Button(c, "Password…", native.ButtonGhost).OnClick(p.openPassword)
 		})
 		problem(c, pal, p.remote.pairErr)
 	})
@@ -179,7 +178,7 @@ func (p *Plugin) hostsGroup(c *ui.Context, pal native.Palette, activeHost string
 			}
 		})
 		ui.Row(c).Children(func() {
-			components.Button(c, "Add a host…", components.ButtonSecondary).OnClick(p.openAddHost)
+			native.Button(c, "Add a host…", native.ButtonSecondary).OnClick(p.openAddHost)
 		})
 		problem(c, pal, p.remote.hostsErr)
 	})
@@ -215,7 +214,7 @@ func (p *Plugin) hostChoice(c *ui.Context, pal native.Palette, label, detail, ho
 			})
 		})
 		if saved {
-			components.Button(c, "Remove", components.ButtonGhost).Label("Remove " + label).
+			native.Button(c, "Remove", native.ButtonGhost).Label("Remove " + label).
 				OnClick(func() { p.removeHost(id) })
 		}
 	})
@@ -230,25 +229,25 @@ func (p *Plugin) hostDialog(c *ui.Context, pal native.Palette) {
 			FontSize(12.5).LineHeight(1.5).TextColor(pal.Muted)
 		ui.Row(c).FillWidth().Gap(12).Children(func() {
 			labeledField(c, pal, "host-name", "Name", 1, func() {
-				components.TextBox(c, &p.remote.newName, components.TextBoxOptions{}).
+				native.TextBox(c, &p.remote.newName, native.TextBoxOptions{}).
 					FillWidth().Placeholder("Work Mac").Label("Host name")
 			})
 			labeledField(c, pal, "host-target", "Address", 2, func() {
-				components.TextBox(c, &p.remote.newTarget, components.TextBoxOptions{}).
+				native.TextBox(c, &p.remote.newTarget, native.TextBoxOptions{}).
 					FillWidth().Placeholder("host:port, ssh://user@host or #offer= link").Label("Host address")
 			})
 		})
 		ui.Row(c).FillWidth().Gap(12).Children(func() {
 			labeledField(c, pal, "host-credential", "Credential (optional)", 1, func() {
-				components.TextBox(c, &p.remote.newCredential, components.TextBoxOptions{}).
+				native.TextBox(c, &p.remote.newCredential, native.TextBoxOptions{}).
 					FillWidth().Placeholder("Token").Password().Label("Host credential")
 			})
 			labeledField(c, pal, "host-relay-token", "Relay token (optional)", 1, func() {
-				components.TextBox(c, &p.remote.newRelayToken, components.TextBoxOptions{}).
+				native.TextBox(c, &p.remote.newRelayToken, native.TextBoxOptions{}).
 					FillWidth().Placeholder("Token").Password().Label("Relay token")
 			})
 			labeledField(c, pal, "host-pass", "Password (optional)", 1, func() {
-				components.TextBox(c, &p.remote.newPassword, components.TextBoxOptions{}).
+				native.TextBox(c, &p.remote.newPassword, native.TextBoxOptions{}).
 					FillWidth().Placeholder("Password").Password().Label("Remote password")
 			})
 		})
@@ -256,8 +255,8 @@ func (p *Plugin) hostDialog(c *ui.Context, pal native.Palette) {
 			FontSize(11.5).TextColor(pal.Muted)
 		problem(c, pal, p.remote.addErr)
 		ui.Row(c).FillWidth().Gap(8).Justify(ui.End).Children(func() {
-			components.Button(c, "Cancel", components.ButtonSecondary).OnClick(p.closeAddHost)
-			components.Button(c, "Add & Connect", components.ButtonPrimary).OnClick(p.addAndConnectHost)
+			native.Button(c, "Cancel", native.ButtonSecondary).OnClick(p.closeAddHost)
+			native.Button(c, "Add & Connect", native.ButtonPrimary).OnClick(p.addAndConnectHost)
 		})
 	})
 }
@@ -268,14 +267,14 @@ func (p *Plugin) passwordDialog(c *ui.Context, pal native.Palette) {
 		ui.Text(c, "Remote password").FontSize(14).FontWeight(600).TextColor(pal.Text)
 		ui.Text(c, "Other devices must enter this password to connect.").
 			FontSize(12.5).LineHeight(1.5).TextColor(pal.Muted)
-		components.TextBox(c, &p.remote.daemonPassword, components.TextBoxOptions{}).
+		native.TextBox(c, &p.remote.daemonPassword, native.TextBoxOptions{}).
 			FillWidth().Placeholder("New password").Password().Label("Remote daemon password").OnSubmit(p.savePassword)
 		problem(c, pal, p.remote.passwordErr)
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-			components.Button(c, "Remove Password", components.ButtonGhost).OnClick(p.removePassword)
+			native.Button(c, "Remove Password", native.ButtonGhost).OnClick(p.removePassword)
 			ui.Box(c).Grow(1)
-			components.Button(c, "Cancel", components.ButtonSecondary).OnClick(p.closePassword)
-			components.Button(c, "Save", components.ButtonPrimary).OnClick(p.savePassword)
+			native.Button(c, "Cancel", native.ButtonSecondary).OnClick(p.closePassword)
+			native.Button(c, "Save", native.ButtonPrimary).OnClick(p.savePassword)
 		})
 	})
 }
@@ -532,7 +531,7 @@ func (p *Plugin) loadProviders() {
 
 func (p *Plugin) providersSection(c *ui.Context) {
 	pal := native.PaletteFor(c)
-	components.TextBox(c, &p.providers.query, components.TextBoxOptions{}).Placeholder("Search providers").FillWidth()
+	native.TextBox(c, &p.providers.query, native.TextBoxOptions{}).Placeholder("Search providers").FillWidth()
 	if p.providers.err != "" {
 		ui.Text(c, p.providers.err).TextColor(pal.Danger)
 	}
@@ -547,18 +546,18 @@ func (p *Plugin) providersSection(c *ui.Context) {
 				if len(p.providers.options) > 0 {
 					for _, option := range p.providers.options {
 						c.Key(option.ID)
-						components.Button(c, option.Label, components.ButtonSecondary).OnClick(func() { p.answerLogin(option.ID) })
+						native.Button(c, option.Label, native.ButtonSecondary).OnClick(func() { p.answerLogin(option.ID) })
 					}
 				} else {
 					c.Key("provider-answer")
-					input := components.TextBox(c, &p.providers.answer, components.TextBoxOptions{}).FillWidth()
+					input := native.TextBox(c, &p.providers.answer, native.TextBoxOptions{}).FillWidth()
 					if p.providers.secret {
 						input.Password()
 					}
-					components.Button(c, "Continue", components.ButtonPrimary).OnClick(func() { p.answerLogin(p.providers.answer) })
+					native.Button(c, "Continue", native.ButtonPrimary).OnClick(func() { p.answerLogin(p.providers.answer) })
 				}
 			}
-			components.Button(c, "Cancel", components.ButtonSecondary).OnClick(p.cancelLogin)
+			native.Button(c, "Cancel", native.ButtonSecondary).OnClick(p.cancelLogin)
 		})
 		return
 	}
@@ -571,13 +570,13 @@ func (p *Plugin) providersSection(c *ui.Context) {
 			ui.Text(c, pr.Name).Grow(1).TextColor(pal.Text)
 			if pr.Connected {
 				ui.Text(c, "Connected · "+pr.Source).TextColor(pal.Muted)
-				components.Button(c, "Disconnect", components.ButtonSecondary).OnClick(func() { p.disconnect(pr.ID) })
+				native.Button(c, "Disconnect", native.ButtonSecondary).OnClick(func() { p.disconnect(pr.ID) })
 			} else {
 				if pr.SupportsAPIKey {
-					components.Button(c, "API key", components.ButtonSecondary).OnClick(func() { p.login(pr.ID, protocol.ProviderAuthAPIKey) })
+					native.Button(c, "API key", native.ButtonSecondary).OnClick(func() { p.login(pr.ID, protocol.ProviderAuthAPIKey) })
 				}
 				if pr.SupportsOAuth {
-					components.Button(c, "Sign in", components.ButtonSecondary).OnClick(func() { p.login(pr.ID, protocol.ProviderAuthOAuth) })
+					native.Button(c, "Sign in", native.ButtonSecondary).OnClick(func() { p.login(pr.ID, protocol.ProviderAuthOAuth) })
 				}
 			}
 		})

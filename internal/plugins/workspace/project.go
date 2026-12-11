@@ -8,7 +8,6 @@ import (
 	"wada-desktop-go/internal/contract/agent"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"github.com/xleotranx/wada-kit/kernel"
 	"github.com/xleotranx/wada-kit/native"
 )
@@ -33,11 +32,11 @@ func (p *Plugin) projectDialog(c *ui.Context) {
 		busy := p.picking.Running()
 		ui.Text(c, "Enter the full folder path on "+f.host+".").TextColor(pal.Muted).FontSize(13)
 		c.Key("project-path")
-		components.TextBox(c, &f.path, components.TextBoxOptions{}).FillWidth().Focus().
+		native.TextBox(c, &f.path, native.TextBoxOptions{}).FillWidth().Focus().
 			Placeholder("Folder path").Disabled(busy).OnChange(p.findProjectFolders).OnSubmit(p.submitProject)
 		for _, folder := range f.folders {
 			c.Key(folder)
-			components.Button(c, folder, components.ButtonGhost).FillWidth().Disabled(busy).OnClick(func() {
+			native.Button(c, folder, native.ButtonGhost).FillWidth().Disabled(busy).OnClick(func() {
 				p.projectFolders.Cancel()
 				f.path, f.err, f.folders = folder, "", nil
 			})
@@ -46,12 +45,12 @@ func (p *Plugin) projectDialog(c *ui.Context) {
 			ui.Text(c, f.err).TextColor(pal.Danger).FontSize(12)
 		}
 		ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-			components.Button(c, "Cancel", components.ButtonSecondary).Disabled(busy).
+			native.Button(c, "Cancel", native.ButtonSecondary).Disabled(busy).
 				OnClick(func() {
 					p.projectFolders.Cancel()
 					p.remoteProject = projectForm{}
 				})
-			components.Button(c, "Add project", components.ButtonPrimary).
+			native.Button(c, "Add project", native.ButtonPrimary).
 				Disabled(busy || strings.TrimSpace(f.path) == "").OnClick(p.submitProject)
 		})
 	})

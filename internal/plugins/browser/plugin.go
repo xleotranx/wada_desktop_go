@@ -8,12 +8,12 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
-	"github.com/oneo-me/onevra/source/icons/lucide"
 	"github.com/xleotranx/wada-kit/contract/shell"
 	"github.com/xleotranx/wada-kit/kernel"
+	"github.com/xleotranx/wada-kit/native"
 	"wada-desktop-go/internal/contract/browser"
 	"wada-desktop-go/internal/contract/tabs"
+	lucide "wada-desktop-go/internal/icons"
 )
 
 // Plugin owns a web page for each browser tab.
@@ -194,14 +194,14 @@ func (p *Plugin) dialog(c *ui.Context) {
 	c.Key("open-address")
 	nativeDialog(c, &p.openOn, "Open address", func() {
 		c.Key("address")
-		components.TextBox(c, &p.openText, components.TextBoxOptions{}).FillWidth().Focus().
+		native.TextBox(c, &p.openText, native.TextBoxOptions{}).FillWidth().Focus().
 			Placeholder("localhost:3000 or https://…").FontSize(13).OnSubmit(func() {
 			p.open(p.openText)
 			p.openOn = false
 		})
 		ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-			components.Button(c, "Cancel", components.ButtonSecondary).OnClick(func() { p.openOn = false })
-			components.Button(c, "Open", components.ButtonPrimary).Disabled(strings.TrimSpace(p.openText) == "").
+			native.Button(c, "Cancel", native.ButtonSecondary).OnClick(func() { p.openOn = false })
+			native.Button(c, "Open", native.ButtonPrimary).Disabled(strings.TrimSpace(p.openText) == "").
 				OnClick(func() {
 					p.open(p.openText)
 					p.openOn = false

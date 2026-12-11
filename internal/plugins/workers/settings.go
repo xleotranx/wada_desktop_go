@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"github.com/xleotranx/wada-kit/kernel"
 	"github.com/xleotranx/wada-kit/native"
 	"wada-desktop-go/internal/contract/agent"
@@ -32,7 +31,7 @@ func (p *Plugin) profilesSection(c *ui.Context) {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
 			ui.Text(c, "Agent profiles").FontSize(13.5).FontWeight(500).TextColor(pal.Text).Grow(1).MinWidth(0)
 			if hasProfiles && !p.profEdit.open {
-				components.Button(c.Key("new-profile"), "New Profile", components.ButtonSecondary).OnClick(func() {
+				native.Button(c.Key("new-profile"), "New Profile", native.ButtonSecondary).OnClick(func() {
 					p.profEdit = profileEditorState{open: true, provider: "pig", mode: "ask"}
 					p.ctx.Invalidate()
 				})
@@ -76,7 +75,7 @@ func (p *Plugin) profilesSection(c *ui.Context) {
 					}
 				})
 				if prof.Source == agent.ProfileUser && hasProfiles {
-					components.Button(c.Key("edit-"+prof.Name), "Edit", components.ButtonGhost).OnClick(func() {
+					native.Button(c.Key("edit-"+prof.Name), "Edit", native.ButtonGhost).OnClick(func() {
 						modelStr := ""
 						if !prof.Model.IsZero() {
 							modelStr = prof.Model.Provider + "/" + prof.Model.ID
@@ -93,7 +92,7 @@ func (p *Plugin) profilesSection(c *ui.Context) {
 						}
 						p.ctx.Invalidate()
 					})
-					components.Button(c.Key("delete-"+prof.Name), "Delete", components.ButtonGhost).OnClick(func() {
+					native.Button(c.Key("delete-"+prof.Name), "Delete", native.ButtonGhost).OnClick(func() {
 						p.deleteUserProfile(svc, prof.Name)
 					})
 				}
@@ -106,35 +105,35 @@ func (p *Plugin) profileEditorForm(c *ui.Context, pal native.Palette, svc agent.
 	ui.Column(c.Key("profile-editor")).FillWidth().MinWidth(0).Gap(8).
 		Padding(12, 12, 12, 12).Radius(8).Background(pal.Raised).Children(func() {
 		ui.Box(c.Key("prof-name")).FillWidth().Children(func() {
-			components.TextBox(c, &p.profEdit.name, components.TextBoxOptions{}).
+			native.TextBox(c, &p.profEdit.name, native.TextBoxOptions{}).
 				FillWidth().Placeholder("Profile name (e.g. reviewer)").Label("Name")
 		})
 		ui.Box(c.Key("prof-desc")).FillWidth().Children(func() {
-			components.TextBox(c, &p.profEdit.description, components.TextBoxOptions{}).
+			native.TextBox(c, &p.profEdit.description, native.TextBoxOptions{}).
 				FillWidth().Placeholder("Short description").Label("Description")
 		})
 		ui.Row(c).FillWidth().Gap(8).Children(func() {
 			ui.Box(c.Key("prof-provider")).Grow(1).MinWidth(0).Children(func() {
-				components.TextBox(c, &p.profEdit.provider, components.TextBoxOptions{}).
+				native.TextBox(c, &p.profEdit.provider, native.TextBoxOptions{}).
 					FillWidth().Placeholder("pig, claude, codex, opencode, gemini").Label("Harness")
 			})
 			ui.Box(c.Key("prof-mode")).Grow(1).MinWidth(0).Children(func() {
-				components.TextBox(c, &p.profEdit.mode, components.TextBoxOptions{}).
+				native.TextBox(c, &p.profEdit.mode, native.TextBoxOptions{}).
 					FillWidth().Placeholder("ask or full").Label("Mode")
 			})
 		})
 		ui.Row(c).FillWidth().Gap(8).Children(func() {
 			ui.Box(c.Key("prof-model")).Grow(1).MinWidth(0).Children(func() {
-				components.TextBox(c, &p.profEdit.model, components.TextBoxOptions{}).
+				native.TextBox(c, &p.profEdit.model, native.TextBoxOptions{}).
 					FillWidth().Placeholder("provider/model-id (optional)").Label("Model")
 			})
 			ui.Box(c.Key("prof-effort")).Grow(1).MinWidth(0).Children(func() {
-				components.TextBox(c, &p.profEdit.effort, components.TextBoxOptions{}).
+				native.TextBox(c, &p.profEdit.effort, native.TextBoxOptions{}).
 					FillWidth().Placeholder("low, medium, high (optional)").Label("Effort")
 			})
 		})
 		ui.Box(c.Key("prof-instructions")).FillWidth().Children(func() {
-			components.TextBox(c, &p.profEdit.instructions, components.TextBoxOptions{}).
+			native.TextBox(c, &p.profEdit.instructions, native.TextBoxOptions{}).
 				FillWidth().Placeholder("Opening instructions for this agent").Label("Instructions")
 		})
 		ui.Row(c).FillWidth().Gap(8).Children(func() {
@@ -142,10 +141,10 @@ func (p *Plugin) profileEditorForm(c *ui.Context, pal native.Palette, svc agent.
 			if p.profEdit.busy {
 				saveLabel = "Saving…"
 			}
-			components.Button(c.Key("prof-save"), saveLabel, components.ButtonPrimary).OnClick(func() {
+			native.Button(c.Key("prof-save"), saveLabel, native.ButtonPrimary).OnClick(func() {
 				p.saveUserProfile(svc)
 			})
-			components.Button(c.Key("prof-cancel"), "Cancel", components.ButtonGhost).OnClick(func() {
+			native.Button(c.Key("prof-cancel"), "Cancel", native.ButtonGhost).OnClick(func() {
 				p.profEdit = profileEditorState{}
 				p.ctx.Invalidate()
 			})

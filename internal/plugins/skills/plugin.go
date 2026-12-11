@@ -18,10 +18,10 @@ import (
 	"wada-desktop-go/internal/contract/chat"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
-	"github.com/oneo-me/onevra/source/icons/lucide"
 	"github.com/xleotranx/wada-kit/contract/shell"
 	"github.com/xleotranx/wada-kit/kernel"
+	"github.com/xleotranx/wada-kit/native"
+	lucide "wada-desktop-go/internal/icons"
 )
 
 // Plugin is the composer's skill list.
@@ -119,7 +119,7 @@ func (p *Plugin) read() {
 			p.found = nil
 			if !p.failed { // one notice per word, not one per keystroke
 				p.failed = true
-				p.host.Toast(ui.Toast{Title: "Skills could not be listed", Description: err.Error(), Type: components.ToastError})
+				p.host.Toast(ui.Toast{Title: "Skills could not be listed", Description: err.Error(), Type: native.ToastError})
 			}
 			return
 		}

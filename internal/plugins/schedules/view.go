@@ -6,12 +6,11 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
-	"github.com/oneo-me/onevra/source/icons/lucide"
 	"github.com/xleotranx/wada-kit/kernel"
 	"github.com/xleotranx/wada-kit/native"
 	"wada-desktop-go/internal/contract/agent"
 	"wada-desktop-go/internal/contract/workspace"
+	lucide "wada-desktop-go/internal/icons"
 )
 
 // heartbeatView is the work panel's section: the open conversation's
@@ -44,7 +43,7 @@ func (p *Plugin) paneView(c *ui.Context) {
 					FontSize(12).TextColor(pal.Muted)
 			})
 			c.Key("new")
-			components.Button(c, "New Schedule…", components.ButtonPrimary).
+			native.Button(c, "New Schedule…", native.ButtonPrimary).
 				Disabled(p.agent.Status().State != agent.Ready).OnClick(func() { p.openNew(false) })
 		})
 		if !p.sourced {
@@ -197,9 +196,9 @@ func (p *Plugin) formView(c *ui.Context, pal native.Palette, title string) {
 			" each time, and skips a run while the last one is still working.").FontSize(12.5).TextColor(pal.Muted)
 	}
 	c.Key("name")
-	components.TextBox(c, &f.name, components.TextBoxOptions{}).FillWidth().Placeholder("Name (default: the prompt's first line)").FontSize(13)
+	native.TextBox(c, &f.name, native.TextBoxOptions{}).FillWidth().Placeholder("Name (default: the prompt's first line)").FontSize(13)
 	c.Key("prompt")
-	components.TextBox(c, &f.prompt, components.TextBoxOptions{Multiline: true}).FillWidth().Height(110).
+	native.TextBox(c, &f.prompt, native.TextBoxOptions{Multiline: true}).FillWidth().Height(110).
 		Placeholder("Prompt").FontSize(13)
 	field(c, pal, "Runs", func() {
 		toggle(c, pal, "Every", !f.cron, func() { f.cron, f.when = false, "30m" })
@@ -209,7 +208,7 @@ func (p *Plugin) formView(c *ui.Context, pal native.Palette, title string) {
 		if f.cron {
 			placeholder = "minute hour day month weekday"
 		}
-		components.TextBox(c, &f.when, components.TextBoxOptions{}).Grow(1).Placeholder(placeholder).FontSize(13)
+		native.TextBox(c, &f.when, native.TextBoxOptions{}).Grow(1).Placeholder(placeholder).FontSize(13)
 	})
 	if !f.heartbeat {
 		field(c, pal, "Access", func() {
@@ -218,14 +217,14 @@ func (p *Plugin) formView(c *ui.Context, pal native.Palette, title string) {
 		})
 		field(c, pal, "Profile", func() {
 			c.Key("profile")
-			components.TextBox(c, &f.profile, components.TextBoxOptions{}).Grow(1).Placeholder("Optional agent profile").FontSize(13)
+			native.TextBox(c, &f.profile, native.TextBoxOptions{}).Grow(1).Placeholder("Optional agent profile").FontSize(13)
 		})
 	}
 	if f.problem != "" {
 		ui.Text(c, f.problem).FontSize(12).TextColor(pal.Danger)
 	}
 	ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-		components.Button(c, "Cancel", components.ButtonSecondary).OnClick(func() { f.on = false })
+		native.Button(c, "Cancel", native.ButtonSecondary).OnClick(func() { f.on = false })
 		label := "Save"
 		if f.id == "" {
 			label = "Add"
@@ -234,7 +233,7 @@ func (p *Plugin) formView(c *ui.Context, pal native.Palette, title string) {
 			label += "…"
 		}
 		ready := strings.TrimSpace(f.prompt) != "" && strings.TrimSpace(f.when) != ""
-		components.Button(c, label, components.ButtonPrimary).Disabled(!ready || f.busy).OnClick(p.submit)
+		native.Button(c, label, native.ButtonPrimary).Disabled(!ready || f.busy).OnClick(p.submit)
 	})
 }
 

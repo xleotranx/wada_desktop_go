@@ -10,13 +10,13 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
-	"github.com/oneo-me/onevra/source/icons/lucide"
 	"github.com/xleotranx/wada-kit/contract/shell"
 	"github.com/xleotranx/wada-kit/kernel"
+	"github.com/xleotranx/wada-kit/native"
 	"wada-desktop-go/internal/contract/agent"
 	"wada-desktop-go/internal/contract/chat"
 	"wada-desktop-go/internal/contract/tabs"
+	lucide "wada-desktop-go/internal/icons"
 )
 
 // PaneKind is the Schedules tab's kind in tabs.Panes.
@@ -260,7 +260,7 @@ func (p *Plugin) act(id, what string, fn func(context.Context, agent.Schedules) 
 		func(sc agent.Schedule, err error) {
 			delete(p.acts, id)
 			if err != nil {
-				p.host.Toast(ui.Toast{Title: "Could not " + what, Description: err.Error(), Type: components.ToastError})
+				p.host.Toast(ui.Toast{Title: "Could not " + what, Description: err.Error(), Type: native.ToastError})
 				return
 			}
 			if sc.ID != "" {

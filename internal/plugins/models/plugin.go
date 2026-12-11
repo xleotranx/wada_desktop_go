@@ -16,13 +16,12 @@ import (
 	"wada-desktop-go/internal/contract/chat"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
-	onechat "github.com/oneo-me/onevra/source/components/chat"
-	"github.com/oneo-me/onevra/source/icons/lucide"
 	"github.com/xleotranx/wada-kit/contract/settings"
 	"github.com/xleotranx/wada-kit/contract/shell"
 	"github.com/xleotranx/wada-kit/kernel"
 	"github.com/xleotranx/wada-kit/native"
+	onechat "wada-desktop-go/internal/chatui"
+	lucide "wada-desktop-go/internal/icons"
 )
 
 // Plugin is the model picker.
@@ -128,7 +127,7 @@ func (p *Plugin) reload() {
 		return out, nil
 	}, func(cat catalog, err error) {
 		if err != nil {
-			p.host.Toast(ui.Toast{Title: "The model list did not load", Description: err.Error(), Type: components.ToastError})
+			p.host.Toast(ui.Toast{Title: "The model list did not load", Description: err.Error(), Type: native.ToastError})
 			return
 		}
 		p.catalog, p.fallback, p.loaded = cat.models, cat.fallback, true
@@ -205,7 +204,7 @@ func (p *Plugin) choose(ref agent.ModelRef) {
 	}, func(_ struct{}, err error) {
 		if err != nil {
 			p.pending = agent.ModelRef{}
-			p.host.Toast(ui.Toast{Title: "The model did not change", Description: err.Error(), Type: components.ToastError})
+			p.host.Toast(ui.Toast{Title: "The model did not change", Description: err.Error(), Type: native.ToastError})
 		}
 	})
 }
@@ -270,13 +269,13 @@ func (p *Plugin) view(c *ui.Context) {
 	ui.Row(c).AlignItems(ui.Center).Gap(6).MinWidth(0).Children(func() {
 		{
 			c.Key("model")
-			picked := onechat.Picker(c, &p.modelPicker, onechat.PickerOptions{
+			picked, trigger := onechat.Picker(c, &p.modelPicker, onechat.PickerOptions{
 				Label: p.label(ref), SearchLabel: "Search models", EmptyText: empty,
 				Icon: lucide.Cpu, Options: options, Selected: modelKey(ref), Width: 300,
 			})
-			picked.Trigger.MinWidth(70).MaxWidth(240).Background(pal.Selected).Tooltip("Model: " + p.label(ref))
-			if picked.Chosen != "" {
-				i := slices.IndexFunc(p.catalog, func(m agent.Model) bool { return modelKey(m.Ref) == picked.Chosen })
+			trigger.MinWidth(70).MaxWidth(240).Background(pal.Selected).Tooltip("Model: " + p.label(ref))
+			if picked != "" {
+				i := slices.IndexFunc(p.catalog, func(m agent.Model) bool { return modelKey(m.Ref) == picked })
 				if i >= 0 {
 					p.choose(p.catalog[i].Ref)
 				}
@@ -292,13 +291,13 @@ func (p *Plugin) view(c *ui.Context) {
 				if selected == "" {
 					selected = defaultEffort
 				}
-				chosen := onechat.Picker(c, &p.effortPicker, onechat.PickerOptions{
+				chosen, trigger := onechat.Picker(c, &p.effortPicker, onechat.PickerOptions{
 					Label: effortLabel, Options: efforts, Selected: selected, Width: 200,
 				})
-				chosen.Trigger.Shrink(0).MaxWidth(100).Tooltip("Reasoning effort: " + effortLabel)
-				if chosen.Chosen != "" {
+				trigger.Shrink(0).MaxWidth(100).Tooltip("Reasoning effort: " + effortLabel)
+				if chosen != "" {
 					next := ref
-					next.Variant = chosen.Chosen
+					next.Variant = chosen
 					if next.Variant == defaultEffort {
 						next.Variant = ""
 					}
@@ -360,7 +359,7 @@ func (p *Plugin) section(c *ui.Context) {
 
 func (p *Plugin) modelChecklist(c *ui.Context, pal native.Palette) {
 	c.Key("models-search")
-	components.TextBox(c, &p.query, components.TextBoxOptions{}).Placeholder("Search models").FillWidth()
+	native.TextBox(c, &p.query, native.TextBoxOptions{}).Placeholder("Search models").FillWidth()
 	query := strings.ToLower(strings.TrimSpace(p.query))
 	hidden := p.hiddenSet()
 	var providers []string
@@ -408,9 +407,9 @@ func (p *Plugin) modelChecklist(c *ui.Context, pal native.Palette) {
 					ui.Text(c, provider).FontSize(13).FontWeight(600).TextColor(pal.Text).MinWidth(0).SingleLine().Ellipsis("…")
 					ui.Text(c, strconv.Itoa(shown)+" of "+strconv.Itoa(len(models))+" enabled").FontSize(12).TextColor(pal.Muted).Shrink(0)
 				})
-				components.Button(c.Key("all"), "Enable all", components.ButtonGhost).Padding(4, 8).
+				native.Button(c.Key("all"), "Enable all", native.ButtonGhost).Padding(4, 8).
 					OnClick(func() { p.show(true, all...) })
-				components.Button(c.Key("none"), "Disable all", components.ButtonGhost).Padding(4, 8).
+				native.Button(c.Key("none"), "Disable all", native.ButtonGhost).Padding(4, 8).
 					OnClick(func() { p.show(false, all...) })
 			})
 			if !expanded {
@@ -420,7 +419,7 @@ func (p *Plugin) modelChecklist(c *ui.Context, pal native.Palette) {
 				name := cmp.Or(m.Name, m.Ref.ID)
 				ui.Column(c.Key(modelKey(m.Ref))).FillWidth().Children(func() {
 					on := !hidden[modelKey(m.Ref)]
-					checkbox := components.Checkbox(c, &on, name).FillWidth().MinWidth(0).Height(32).Padding(0, 8).
+					checkbox := native.Checkbox(c, &on, name).FillWidth().MinWidth(0).Height(32).Padding(0, 8).
 						Tooltip(m.Ref.ID).OnClick(func() { p.show(on, m.Ref) })
 					if checkbox.Hovered() {
 						checkbox.Background(pal.Hover)

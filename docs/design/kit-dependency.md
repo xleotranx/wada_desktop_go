@@ -16,7 +16,7 @@ Shutdown cancels plugin lifetimes before UI disposal. The `daemon` plugin drops 
 WebSocket connection in `OnDispose` while `wadad` keeps running independently; UI
 resources close in `OnDispose`, and navigation work stays in child scopes. Cleanup
 does not depend on events or pipelines from disposed scopes. See the kit's
-[changelog](https://github.com/xleotranx/wada-kit/blob/v0.5.0/CHANGELOG.md).
+[changelog](https://github.com/xleotranx/wada-kit/blob/v0.5.2/CHANGELOG.md).
 
 ## Reproducible builds
 

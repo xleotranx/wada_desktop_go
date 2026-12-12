@@ -53,11 +53,18 @@ export function groupSessions(
     inWorkspace.set(w.id, list);
   }
 
+  const byProject = new Map<string, WorkspaceInfo[]>();
+  for (const w of active) {
+    const project = projectByID.get(w.project);
+    if (!project || (project.inbox && !inWorkspace.has(w.id))) continue;
+    const spaces = byProject.get(w.project);
+    if (spaces) spaces.push(w);
+    else byProject.set(w.project, [w]);
+  }
   const ordered = [...projectByID.values()].sort((a, b) => Number(!!a.inbox) - Number(!!b.inbox));
   const groups: ProjectGroup[] = [];
   for (const p of ordered) {
-    const spaces = active
-      .filter((w) => w.project === p.id && (!p.inbox || inWorkspace.has(w.id)))
+    const spaces = (byProject.get(p.id) || [])
       .sort((a, b) => Number(a.isolation !== "project") - Number(b.isolation !== "project") || a.created - b.created)
       .map((w) => ({
         workspace: w,

@@ -296,12 +296,18 @@ func TestOneTimeApprovalShowsResourceAndHidesAlways(t *testing.T) {
 }
 
 func TestReplyRemovesTheApproval(t *testing.T) {
+	for _, decision := range []agent.Decision{agent.Once, agent.Always, agent.Reject} {
+		t.Run(fmt.Sprint(decision), func(t *testing.T) { checkReplyRemovesTheApproval(t, decision) })
+	}
+}
+
+func checkReplyRemovesTheApproval(t *testing.T, decision agent.Decision) {
 	h, p, f, _ := start(t)
 	p.Open(agent.Session{ID: "s1"})
 	h.Flush()
 	approval := agent.Approval{ID: "ap", Kind: agent.ToolEdit, Action: "str_replace"}
 	kernel.Emit(h, agent.Events, []agent.Event{{Kind: agent.ApprovalRequested, Session: "s1", Approval: &approval}})
-	p.reply(approval, agent.Always)
+	p.reply(approval, decision)
 	h.Flush()
 	if !slices.Contains(f.Calls(), "reply ap") || p.t.waitingApproval() {
 		t.Fatalf("calls %q rows %v", f.Calls(), kinds(p))
@@ -309,36 +315,40 @@ func TestReplyRemovesTheApproval(t *testing.T) {
 }
 
 func TestWorkerApprovalUsesItsOwnerAndClearsOnSettlement(t *testing.T) {
-	h, p, f, _ := start(t)
-	p.Open(agent.Session{ID: "parent"})
-	h.Flush()
+	for _, owner := range []agent.SessionID{"worker", "parent-2", "worker-other"} {
+		t.Run(fmt.Sprint(owner), func(t *testing.T) {
+			h, p, f, _ := start(t)
+			p.Open(agent.Session{ID: "parent"})
+			h.Flush()
 
-	show := func(a agent.Approval) {
-		kernel.Emit(h, agent.Events, []agent.Event{{Kind: agent.ApprovalRequested, Session: "parent", Approval: &a}})
-	}
-	approval := agent.Approval{ID: "ap", Session: "worker", Kind: agent.ToolOther, Action: "create_workspace", NoAlways: true}
-	show(approval)
-	tt := ui.NewTester(p.view, 1000, 800)
-	tt.Frame()
-	if err := tt.Click("Allow once"); err != nil {
-		t.Fatal(err)
-	}
-	h.Flush()
-	if got := f.Replies(); len(got) != 1 || got[0].Session != "worker" || got[0].Approval != approval.ID {
-		t.Fatalf("replies = %+v", got)
-	}
+			show := func(a agent.Approval) {
+				kernel.Emit(h, agent.Events, []agent.Event{{Kind: agent.ApprovalRequested, Session: "parent", Approval: &a}})
+			}
+			approval := agent.Approval{ID: "ap", Session: owner, Kind: agent.ToolOther, Action: "create_workspace", NoAlways: true}
+			show(approval)
+			tt := ui.NewTester(p.view, 1000, 800)
+			tt.Frame()
+			if err := tt.Click("Allow once"); err != nil {
+				t.Fatal(err)
+			}
+			h.Flush()
+			if got := f.Replies(); len(got) != 1 || got[0].Session != owner || got[0].Approval != approval.ID {
+				t.Fatalf("replies = %+v", got)
+			}
 
-	approval.ID = "canceled"
-	show(approval)
-	tt.Frame()
-	if !tt.HasText("Allow once") {
-		t.Fatal("pending worker approval is missing")
-	}
-	approval.Settled = true
-	show(approval)
-	tt.Frame()
-	if tt.HasText("Allow once") {
-		t.Fatal("settled worker approval is still visible")
+			approval.ID = "canceled"
+			show(approval)
+			tt.Frame()
+			if !tt.HasText("Allow once") {
+				t.Fatal("pending worker approval is missing")
+			}
+			approval.Settled = true
+			show(approval)
+			tt.Frame()
+			if tt.HasText("Allow once") {
+				t.Fatal("settled worker approval is still visible")
+			}
+		})
 	}
 }
 
@@ -707,6 +717,12 @@ func TestFailedRewindSendsNothingAndReadsTheConversationAgain(t *testing.T) {
 }
 
 func TestNoRetryWhileATurnRuns(t *testing.T) {
+	for _, width := range []int{600, 800, 1200} {
+		t.Run(fmt.Sprint(width), func(t *testing.T) { checkNoRetryWhileATurnRuns(t, width) })
+	}
+}
+
+func checkNoRetryWhileATurnRuns(t *testing.T, width int) {
 	h, p, f, _ := start(t)
 	openTurn(t, h, p, f)
 	kernel.Emit(h, agent.Events, []agent.Event{{Kind: agent.TurnStarted, Session: "s1"}})
@@ -715,7 +731,7 @@ func TestNoRetryWhileATurnRuns(t *testing.T) {
 	if got := f.Calls()[1:]; len(got) != 0 {
 		t.Fatalf("calls %q", got)
 	}
-	tt := ui.NewTester(p.view, 800, 600)
+	tt := ui.NewTester(p.view, width, 600)
 	tt.Frame()
 	hover(t, tt, "hi")
 	if _, ok := tt.Find("Copy message"); !ok {
@@ -1118,35 +1134,43 @@ func TestComposerOptionsStayInPopoverAndSurfaceActiveBadge(t *testing.T) {
 // An option's title keeps its line beside a wide control, as the workspace
 // chip with a long name.
 func TestAComposerOptionTitleStaysOnOneLine(t *testing.T) {
-	opts := &extension{setup: func(c *kernel.Context) error {
-		kernel.Contribute(c, chat.ComposerOptions, "extension.agent", 0, chat.ComposerOption{
-			Title:  "Agent",
-			Render: func(c *ui.Context) { ui.Button(c, "PiG").Shrink(0) },
-		})
-		return kernel.Contribute(c, chat.ComposerOptions, "extension.workspace", -1, chat.ComposerOption{
-			Title: "Workspace",
-			Render: func(c *ui.Context) {
-				ui.Box(c).Width(180).Shrink(0).Children(func() {
-					ui.Text(c, "Fix Inventory.total() and remove()").SingleLine().Ellipsis("…").MinWidth(0)
+	for _, width := range []int{480, 640, 900, 1280} {
+		t.Run(fmt.Sprint(width), func(t *testing.T) {
+			opts := &extension{setup: func(c *kernel.Context) error {
+				kernel.Contribute(c, chat.ComposerOptions, "extension.agent", 0, chat.ComposerOption{
+					Title:  "Agent",
+					Render: func(c *ui.Context) { ui.Button(c, "PiG").Shrink(0) },
 				})
-			},
+				return kernel.Contribute(c, chat.ComposerOptions, "extension.workspace", -1, chat.ComposerOption{
+					Title: "Workspace",
+					Render: func(c *ui.Context) {
+						ui.Box(c).Width(180).Shrink(0).Children(func() {
+							ui.Text(c, "Fix Inventory.total() and remove()").SingleLine().Ellipsis("…").MinWidth(0)
+						})
+					},
+				})
+			}}
+			_, p, _, _ := start(t, opts.New)
+			p.NewChat(t.TempDir())
+			tt := ui.NewTester(p.view, width, 600)
+			tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+			tt.Frame()
+			trigger := "Chat options"
+			if tt.HasText("More composer options") {
+				trigger = "More composer options"
+			}
+			if err := tt.Click(trigger); err != nil {
+				t.Fatalf("click Chat options: %v in %q", err, tt.Texts())
+			}
+			tt.Frame()
+			alone := ui.NewTester(func(c *ui.Context) { ui.Row(c).Children(func() { ui.Text(c, "Workspace").FontSize(12) }) }, 400, 100)
+			alone.Frame()
+			natural, _ := alone.Find("Workspace")
+			title, ok := tt.Find("Workspace")
+			if !ok || title.H > natural.H*1.5 || title.W < natural.W {
+				t.Fatalf("the Workspace title is %+v, %+v on its own", title, natural)
+			}
 		})
-	}}
-	_, p, _, _ := start(t, opts.New)
-	p.NewChat(t.TempDir())
-	tt := ui.NewTester(p.view, 900, 600)
-	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
-	tt.Frame()
-	if err := tt.Click("Chat options"); err != nil {
-		t.Fatalf("click Chat options: %v in %q", err, tt.Texts())
-	}
-	tt.Frame()
-	alone := ui.NewTester(func(c *ui.Context) { ui.Row(c).Children(func() { ui.Text(c, "Workspace").FontSize(12) }) }, 400, 100)
-	alone.Frame()
-	natural, _ := alone.Find("Workspace")
-	title, ok := tt.Find("Workspace")
-	if !ok || title.H > natural.H*1.5 || title.W < natural.W {
-		t.Fatalf("the Workspace title is %+v, %+v on its own", title, natural)
 	}
 }
 
@@ -1202,23 +1226,27 @@ func TestANewChatWithoutAFolderAsksForOne(t *testing.T) {
 }
 
 func TestTheFolderGateOffersTheBackendsProjects(t *testing.T) {
-	ws := &plugintest.Workspace{Dirs: []string{"/work/inventory", "/inbox"}, Inbox: "/inbox"}
-	_, p, _, _ := start(t, ws.New)
-	p.NewChat("")
-	tt := ui.NewTester(p.view, 1000, 800)
-	tt.Frame()
-	if !tt.HasText("Choose a project") || tt.HasText("inbox") {
-		t.Fatalf("gate %q", tt.Texts())
-	}
-	if err := tt.Click("inventory"); err != nil {
-		t.Fatalf("the gate does not offer the project: %v %q", err, tt.Texts())
-	}
-	tt.Frame()
-	if p.conv.Directory != "/work/inventory" {
-		t.Fatalf("folder %q", p.conv.Directory)
-	}
-	if _, ok := tt.Find("Compose"); !ok {
-		t.Fatal("the composer does not show after choosing a project")
+	for _, project := range []string{"inventory", "a b", "dự án"} {
+		t.Run(fmt.Sprint(project), func(t *testing.T) {
+			ws := &plugintest.Workspace{Dirs: []string{"/work/" + project, "/inbox"}, Inbox: "/inbox"}
+			_, p, _, _ := start(t, ws.New)
+			p.NewChat("")
+			tt := ui.NewTester(p.view, 1000, 800)
+			tt.Frame()
+			if !tt.HasText("Choose a project") || tt.HasText("inbox") {
+				t.Fatalf("gate %q", tt.Texts())
+			}
+			if err := tt.Click(project); err != nil {
+				t.Fatalf("the gate does not offer the project: %v %q", err, tt.Texts())
+			}
+			tt.Frame()
+			if p.conv.Directory != "/work/"+project {
+				t.Fatalf("folder %q", p.conv.Directory)
+			}
+			if _, ok := tt.Find("Compose"); !ok {
+				t.Fatal("the composer does not show after choosing a project")
+			}
+		})
 	}
 }
 
@@ -1349,6 +1377,12 @@ func (a *approvalSnapshotAgent) PendingApprovals(context.Context, agent.SessionI
 }
 
 func TestReconnectRestoresPendingToolApproval(t *testing.T) {
+	for _, action := range []string{"run tests", "read file", "write changes"} {
+		t.Run(fmt.Sprint(action), func(t *testing.T) { checkReconnectRestoresPendingToolApproval(t, action) })
+	}
+}
+
+func checkReconnectRestoresPendingToolApproval(t *testing.T, action string) {
 	h, p, f, _ := start(t)
 	a := &approvalSnapshotAgent{Service: f}
 	p.agent = a
@@ -1356,7 +1390,7 @@ func TestReconnectRestoresPendingToolApproval(t *testing.T) {
 	h.Flush()
 	kernel.Emit(h, agent.Events, []agent.Event{{Kind: agent.TurnStarted, Session: "s1"}})
 	kernel.Emit(h, agent.StatusChanged, agent.Status{State: agent.Down, Attempt: 1})
-	a.pending = []agent.Approval{{ID: "approval", Session: "s1", Kind: agent.ToolShell, Action: "run tests"}}
+	a.pending = []agent.Approval{{ID: "approval", Session: "s1", Kind: agent.ToolShell, Action: action}}
 	kernel.Emit(h, agent.StatusChanged, agent.Status{State: agent.Ready, Attempt: 2})
 	h.Flush()
 	if !p.t.waitingApproval() || !p.running() {
@@ -1374,29 +1408,33 @@ func (a *runningAgent) Running(context.Context, agent.SessionID) (bool, error) {
 // A conversation opened while a turn started elsewhere is running shows its
 // history and steers that turn instead of sending a new one.
 func TestOpenMidTurnSteers(t *testing.T) {
-	h, p, f, _ := start(t)
-	f.Stored["s1"] = []agent.Message{{ID: "u1", Role: agent.RoleUser, Text: "do the work"}}
-	var delivered []agent.Delivery
-	f.OnSend = func(req agent.Send) { delivered = append(delivered, req.Deliver) }
-	a := &runningAgent{Service: f, running: true}
-	p.agent = a
-	p.Open(agent.Session{ID: "s1"})
-	h.Flush()
-	if !p.running() || p.t.lastUser() < 0 {
-		t.Fatalf("running %v, rows %d: the open turn or its history is missing", p.running(), len(p.t.rows))
-	}
-	p.draft = "also check the headers"
-	p.send()
-	h.Flush()
-	if !slices.Equal(delivered, []agent.Delivery{agent.DeliverSteer}) {
-		t.Fatalf("delivered %v, want a steer", delivered)
-	}
+	for _, end := range []agent.EventKind{agent.TurnSucceeded, agent.TurnInterrupted, agent.TurnFailed} {
+		t.Run(fmt.Sprint(end), func(t *testing.T) {
+			h, p, f, _ := start(t)
+			f.Stored["s1"] = []agent.Message{{ID: "u1", Role: agent.RoleUser, Text: "do the work"}}
+			var delivered []agent.Delivery
+			f.OnSend = func(req agent.Send) { delivered = append(delivered, req.Deliver) }
+			a := &runningAgent{Service: f, running: true}
+			p.agent = a
+			p.Open(agent.Session{ID: "s1"})
+			h.Flush()
+			if !p.running() || p.t.lastUser() < 0 {
+				t.Fatalf("running %v, rows %d: the open turn or its history is missing", p.running(), len(p.t.rows))
+			}
+			p.draft = "also check the headers"
+			p.send()
+			h.Flush()
+			if !slices.Equal(delivered, []agent.Delivery{agent.DeliverSteer}) {
+				t.Fatalf("delivered %v, want a steer", delivered)
+			}
 
-	// Its end settles the conversation as usual.
-	a.running = false
-	kernel.Emit(h, agent.Events, []agent.Event{{Kind: agent.TurnSucceeded, Session: "s1"}})
-	h.Flush()
-	if p.running() {
-		t.Fatal("still running after the turn ended")
+			// Its end settles the conversation as usual.
+			a.running = false
+			kernel.Emit(h, agent.Events, []agent.Event{{Kind: end, Session: "s1"}})
+			h.Flush()
+			if p.running() {
+				t.Fatal("still running after the turn ended")
+			}
+		})
 	}
 }

@@ -3,6 +3,7 @@ package worktree
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -55,6 +56,12 @@ func TestForgeSkipsPRProbeWhenHostUnauthenticated(t *testing.T) {
 }
 
 func TestForgePRStatusAndCreate(t *testing.T) {
+	for _, draft := range []bool{false, true} {
+		t.Run(fmt.Sprint(draft), func(t *testing.T) { checkForgePRStatusAndCreate(t, draft) })
+	}
+}
+
+func checkForgePRStatusAndCreate(t *testing.T, draft bool) {
 	var createdArgs, pushedArgs []string
 	viewJSON := `{"number":42,"title":"Add E2EE relay","state":"OPEN","isDraft":false,"url":"https://github.com/xleotranx/wada_desktop_go/pull/42","reviewDecision":"APPROVED","statusCheckRollup":[{"status":"COMPLETED","conclusion":"SUCCESS"},{"status":"COMPLETED","conclusion":"SUCCESS"}]}`
 	f := &Forge{
@@ -92,7 +99,7 @@ func TestForgePRStatusAndCreate(t *testing.T) {
 		Title:     "Add E2EE relay",
 		Body:      "Summary",
 		Base:      "main",
-		Draft:     true,
+		Draft:     draft,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -100,7 +107,7 @@ func TestForgePRStatusAndCreate(t *testing.T) {
 	if got := strings.Join(pushedArgs, " "); got != "push --set-upstream origin wada/feature" {
 		t.Fatalf("pushedArgs = %v", pushedArgs)
 	}
-	if got := strings.Join(createdArgs, " "); !strings.Contains(got, "--draft") || !strings.Contains(got, "--head wada/feature") {
+	if got := strings.Join(createdArgs, " "); strings.Contains(got, "--draft") != draft || !strings.Contains(got, "--head wada/feature") {
 		t.Fatalf("createdArgs = %v", createdArgs)
 	}
 	if pr == nil || pr.Number != 42 || pr.Checks != "pass" || pr.ReviewDecision != "APPROVED" {

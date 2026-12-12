@@ -3,6 +3,7 @@ package workers
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -229,10 +230,16 @@ func TestWorkerDrawerInspectsTranscriptAndDiffAndStops(t *testing.T) {
 }
 
 func TestHarnessChatsTakeTextOnly(t *testing.T) {
+	for _, filename := range []string{"a.png", "a b.jpg", "doc.txt"} {
+		t.Run(fmt.Sprint(filename), func(t *testing.T) { checkHarnessChatsTakeTextOnly(t, filename) })
+	}
+}
+
+func checkHarnessChatsTakeTextOnly(t *testing.T, filename string) {
 	h, p, _, _ := startTestPlugin(t)
 
 	// A new chat on Claude Code refuses files and skills.
-	if _, _, err := p.textOnly(chatcontract.Draft{Provider: "claude", Text: "hi", Files: []agent.File{{Name: "a.png"}}}); err == nil || !strings.Contains(err.Error(), "Claude Code takes text only") {
+	if _, _, err := p.textOnly(chatcontract.Draft{Provider: "claude", Text: "hi", Files: []agent.File{{Name: filename}}}); err == nil || !strings.Contains(err.Error(), "Claude Code takes text only") {
 		t.Fatalf("new harness chat with a file = %v", err)
 	}
 	if _, _, err := p.textOnly(chatcontract.Draft{Provider: "claude", Text: "hi"}); err != nil {
@@ -241,7 +248,7 @@ func TestHarnessChatsTakeTextOnly(t *testing.T) {
 
 	// A stored one refuses files but allows skills (expanded to text by the orchestrator).
 	kernel.Emit(h, chatcontract.Changed, chatcontract.Conversation{Session: "w1", Directory: "/repo", Provider: "claude"})
-	if _, _, err := p.textOnly(chatcontract.Draft{Session: "w1", Text: "hi", Files: []agent.File{{Name: "a.png"}}}); err == nil {
+	if _, _, err := p.textOnly(chatcontract.Draft{Session: "w1", Text: "hi", Files: []agent.File{{Name: filename}}}); err == nil {
 		t.Fatal("stored harness chat with a file was accepted")
 	}
 	if _, _, err := p.textOnly(chatcontract.Draft{Session: "w1", Text: "hi", Skills: []agent.SkillRef{{ID: "wada-builtin:advisor"}}}); err != nil {
@@ -250,7 +257,7 @@ func TestHarnessChatsTakeTextOnly(t *testing.T) {
 
 	// PiG conversations take everything.
 	kernel.Emit(h, chatcontract.Changed, chatcontract.Conversation{Session: "s1", Directory: "/repo", Provider: "pig"})
-	if _, _, err := p.textOnly(chatcontract.Draft{Session: "s1", Text: "hi", Files: []agent.File{{Name: "a.png"}}}); err != nil {
+	if _, _, err := p.textOnly(chatcontract.Draft{Session: "s1", Text: "hi", Files: []agent.File{{Name: filename}}}); err != nil {
 		t.Fatalf("PiG draft refused: %v", err)
 	}
 }
@@ -259,12 +266,21 @@ func TestStoppingWorkersIsIndependentAndReported(t *testing.T) {
 	h, p, fa, _ := startTestPlugin(t)
 	kernel.Emit(h, chatcontract.Changed, chatcontract.Conversation{Session: "chief1", Directory: "/repo"})
 
-	p.stopWorker("wrk_1")
-	p.stopWorker("wrk_2")
-	waitCond(t, h, "both aborts sent", func() bool {
-		return fa.Called("abort wrk_1") == 1 && fa.Called("abort wrk_2") == 1
-	})
-
+	for _, count := range []int{1, 2, 8} {
+		ids := make([]string, count)
+		for i := range ids {
+			ids[i] = fmt.Sprintf("worker-%d-%d", count, i)
+			p.stopWorker(agent.SessionID(ids[i]))
+		}
+		waitCond(t, h, "all aborts sent", func() bool {
+			for _, id := range ids {
+				if fa.Called("abort "+id) != 1 {
+					return false
+				}
+			}
+			return true
+		})
+	}
 	fa.Fail["Abort"] = errors.New("worker is not responding")
 	p.stopWorker("wrk_3")
 	host := p.host.(*kittest.Host)
@@ -274,11 +290,17 @@ func TestStoppingWorkersIsIndependentAndReported(t *testing.T) {
 }
 
 func TestProfilesStartNewChats(t *testing.T) {
+	for _, effort := range []string{"high", "low", "medium"} {
+		t.Run(fmt.Sprint(effort), func(t *testing.T) { checkProfilesStartNewChats(t, effort) })
+	}
+}
+
+func checkProfilesStartNewChats(t *testing.T, effort string) {
 	h, p, fa, _ := startTestPlugin(t)
 	fa.profiles = map[string][]agent.Profile{"/repo": {
 		{Name: "reviewer", Provider: "claude", Description: "Reviews the diff", Source: agent.ProfileProject},
 		{Name: "planner", Instructions: "Plan first.", Source: agent.ProfileUser,
-			Model: agent.ModelRef{Provider: "acme", ID: "fast"}, Effort: "high", Mode: "full"},
+			Model: agent.ModelRef{Provider: "acme", ID: "fast"}, Effort: effort, Mode: "full"},
 	}}
 	kernel.Emit(h, chatcontract.Changed, chatcontract.Conversation{Directory: "/repo"})
 	waitCond(t, h, "the folder's profiles load", func() bool { return len(p.profiles) == 2 })
@@ -294,7 +316,7 @@ func TestProfilesStartNewChats(t *testing.T) {
 		t.Fatalf("outgoing = %+v, err=%v", out, err)
 	}
 	p.choose(profilePrefix + "planner")
-	fast := agent.ModelRef{Provider: "acme", ID: "fast", Variant: "high"}
+	fast := agent.ModelRef{Provider: "acme", ID: "fast", Variant: effort}
 	if st := p.Starting(); st != (chatcontract.Start{Profile: "planner", Model: fast, Mode: "full"}) {
 		t.Fatalf("starting %+v", st)
 	}

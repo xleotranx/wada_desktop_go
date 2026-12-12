@@ -33,13 +33,15 @@ type Plugin struct {
 	agent agent.Service
 	host  shell.Host
 
-	loaded     bool
-	origin     string // the backend's, as last seen
-	synced     uint64 // the connection attempt last read in full
-	projects   []agent.Project
-	workspaces []agent.Workspace // active, in the order of their projects
-	sessions   map[agent.SessionID]agent.Session
-	missed     map[agent.SessionID]bool // seen in events, not in a listing since
+	loaded      bool
+	origin      string // the backend's, as last seen
+	synced      uint64 // the connection attempt last read in full
+	projects    []agent.Project
+	workspaces  []agent.Workspace // active, in the order of their projects
+	byDir       map[string]int    // directory to position in the ordered active workspaces
+	projectRank map[agent.ProjectID]int
+	sessions    map[agent.SessionID]agent.Session
+	missed      map[agent.SessionID]bool // seen in events, not in a listing since
 	// since holds the updates applied while a full sync runs, to apply again
 	// over the record it read.
 	since     []agent.WorkspaceUpdate
@@ -120,9 +122,8 @@ func (p *Plugin) At(dir string) (agent.Workspace, bool) {
 	if dir == "" {
 		return p.inbox()
 	}
-	dir = filepath.Clean(dir)
-	i := slices.IndexFunc(p.workspaces, func(w agent.Workspace) bool { return w.Directory == dir })
-	if i < 0 {
+	i, ok := p.byDir[filepath.Clean(dir)]
+	if !ok {
 		return agent.Workspace{}, false
 	}
 	return p.workspaces[i], true
@@ -141,8 +142,8 @@ func (p *Plugin) inbox() (agent.Workspace, bool) {
 }
 
 func (p *Plugin) Project(id agent.ProjectID) (agent.Project, bool) {
-	i := slices.IndexFunc(p.projects, func(pr agent.Project) bool { return pr.ID == id })
-	if i < 0 {
+	i, ok := p.projectRank[id]
+	if !ok {
 		return agent.Project{}, false
 	}
 	return p.projects[i], true
@@ -156,8 +157,8 @@ func (p *Plugin) Name(dir string) string {
 		if w.Isolation != agent.IsolateProject && w.Branch != "" {
 			return w.Branch
 		}
-		if i := slices.IndexFunc(p.projects, func(pr agent.Project) bool { return pr.ID == w.Project }); i >= 0 {
-			return p.projects[i].Name
+		if pr, ok := p.Project(w.Project); ok {
+			return pr.Name
 		}
 	}
 	if dir == "" {
@@ -427,15 +428,20 @@ func (p *Plugin) order() {
 		return cmp.Or(compareBool(a.Inbox, b.Inbox), strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)),
 			strings.Compare(a.Root, b.Root), strings.Compare(string(a.ID), string(b.ID)))
 	})
-	rank := map[agent.ProjectID]int{}
+	rank := make(map[agent.ProjectID]int, len(p.projects))
 	for i, pr := range p.projects {
 		rank[pr.ID] = i
 	}
+	p.projectRank = rank
 	p.workspaces = slices.DeleteFunc(p.workspaces, func(w agent.Workspace) bool { _, ok := rank[w.Project]; return !ok })
 	slices.SortFunc(p.workspaces, func(a, b agent.Workspace) int {
 		return cmp.Or(cmp.Compare(rank[a.Project], rank[b.Project]), cmp.Compare(a.Created, b.Created),
 			strings.Compare(string(a.ID), string(b.ID)))
 	})
+	p.byDir = make(map[string]int, len(p.workspaces))
+	for i := len(p.workspaces) - 1; i >= 0; i-- {
+		p.byDir[p.workspaces[i].Directory] = i
+	}
 }
 
 // started takes in a conversation the chat page just created.
@@ -518,6 +524,7 @@ func (p *Plugin) statusChanged(st agent.Status) {
 		p.synced = 0
 		p.loaded = false
 		p.projects, p.workspaces = nil, nil
+		p.byDir, p.projectRank = nil, nil
 		p.sessions = map[agent.SessionID]agent.Session{}
 		p.missed = map[agent.SessionID]bool{}
 		p.since = nil

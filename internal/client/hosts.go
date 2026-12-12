@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"wada-desktop-go/internal/privatefile"
 	"wada-desktop-go/internal/relay"
 )
 
@@ -104,7 +105,7 @@ func SaveHost(dataDir string, rec HostRecord) error {
 	if err != nil {
 		return err
 	}
-	return writeFileAtomic(filepath.Join(dir, hostsFileName), data, 0o600)
+	return privatefile.Write(filepath.Join(dir, hostsFileName), data)
 }
 
 // RemoveHost removes a named host profile from <dataDir>/hosts.json.
@@ -125,7 +126,7 @@ func RemoveHost(dataDir, name string) error {
 	if err != nil {
 		return err
 	}
-	return writeFileAtomic(filepath.Join(dir, hostsFileName), data, 0o600)
+	return privatefile.Write(filepath.Join(dir, hostsFileName), data)
 }
 
 // DefaultPort is wadad's default listening port.
@@ -183,26 +184,4 @@ func DialHost(ctx context.Context, dataDir, name string, opts Options) (*Client,
 		}
 	}
 	return nil, fmt.Errorf("client: saved host %q not found", name)
-}
-
-func writeFileAtomic(path string, data []byte, mode os.FileMode) error {
-	f, err := os.CreateTemp(filepath.Dir(path), ".tmp-*")
-	if err != nil {
-		return err
-	}
-	tmp := f.Name()
-	defer os.Remove(tmp)
-	if err = f.Chmod(mode); err == nil {
-		if _, err = f.Write(data); err == nil {
-			err = f.Sync()
-		}
-	}
-	closeErr := f.Close()
-	if err != nil {
-		return err
-	}
-	if closeErr != nil {
-		return closeErr
-	}
-	return os.Rename(tmp, path)
 }

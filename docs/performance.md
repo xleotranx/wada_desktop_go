@@ -41,6 +41,43 @@ The chat UI keeps the eight conversations left most recently, including their
 scroll positions. A background read rebuilds a cached transcript only when it
 changed. This cache is separate from backend SDK resources.
 
+## Focused measurements
+
+Run the package benchmarks serially to limit interference. The web benchmark
+uses Node with TypeScript stripping and reports the median of 15 runs.
+
+```
+WADA_DATA_DIR="$(mktemp -d)" go test -p 1 -run '^$' -bench . -benchmem -count 3 ./internal/...
+node web/bench-workspaces.mjs
+```
+
+| Benchmark | Workload |
+|---|---|
+| TranscriptItems | Read an unchanged fold of 5,000 chat rows |
+| ToolPreview | Build the six-line preview of 20,000 output lines |
+| WorkspaceAt | Find the last of 2,500 desktop workspaces by directory |
+| Overflow | Fit 500 tabs in 800 pixels with the last tab active |
+| ResumeTimeline | Fetch the final event in a 20,000-event session using its predecessor as the cursor |
+| DuplicateDelivery | Reserve a message whose delivery is already pending |
+| CaptureText | Read 1, 10 or 200 lines from a 120 × 40 worker screen with full history |
+| UntrackedBinary | Preview a 32 MiB sparse file beginning with a zero byte |
+| Web grouping | Group three workspaces per project and one conversation per workspace |
+
+The capture benchmark excludes snapshot encoding and transport. The other
+package benchmarks likewise isolate individual operations. Use the whole
+desktop benchmarks above for the cost of a frame.
+
+## Checking invariants
+
+`go test ./...` runs the Go property tests with their seed cases.
+To explore generated event sequences, run
+`go test ./internal/plugins/chat -run '^$' -fuzz '^FuzzTranscriptFold$' -fuzztime 30s`.
+`make web-test` checks archive combinations and terminal chunk boundaries.
+`z3 scripts/invariants.smt2` checks seven mathematical models. Each query
+negates its property and should return `unsat`. The models assume the stated
+input domains and atomic database operations. They do not verify the Go or
+TypeScript implementations.
+
 ## Backend retention
 
 `wadad`'s embedded PiG runtime keeps at most eight idle SDK session owners in

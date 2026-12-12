@@ -2,6 +2,7 @@ package relay
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -43,10 +44,12 @@ func TestDaemonProofVerifiesOnlyTheKeyHolder(t *testing.T) {
 	if verifyDaemonProof(eph, challenge, hash, claimed) == nil {
 		t.Fatal("proof claiming the real public key without its private key accepted")
 	}
-	tampered := append([]byte(nil), proof...)
-	tampered[len(tampered)-1] ^= 1
-	if verifyDaemonProof(eph, challenge, hash, tampered) == nil {
-		t.Fatal("tampered proof accepted")
+	for i := range proof {
+		tampered := append([]byte(nil), proof...)
+		tampered[i] ^= 1
+		if verifyDaemonProof(eph, challenge, hash, tampered) == nil {
+			t.Fatalf("accepted modification at byte %d", i)
+		}
 	}
 	_, otherChallenge, _ := newDaemonChallenge()
 	if verifyDaemonProof(eph, otherChallenge, hash, proof) == nil {
@@ -55,6 +58,12 @@ func TestDaemonProofVerifiesOnlyTheKeyHolder(t *testing.T) {
 }
 
 func TestImpostorCannotEvictRegisteredDaemon(t *testing.T) {
+	for _, attempts := range []int{1, 2, 3} {
+		t.Run(fmt.Sprint(attempts), func(t *testing.T) { checkImpostorCannotEvictRegisteredDaemon(t, attempts) })
+	}
+}
+
+func checkImpostorCannotEvictRegisteredDaemon(t *testing.T, attempts int) {
 	kp, err := GenerateKeypair()
 	if err != nil {
 		t.Fatal(err)
@@ -99,31 +108,33 @@ func TestImpostorCannotEvictRegisteredDaemon(t *testing.T) {
 
 	// The impostor knows the real hash and answers the challenge with its own key.
 	wsURL, _ := RelayWSURL(srv.URL, "daemon", ServerPubHash(kp.Public))
-	imp, _, err := websocket.DefaultDialer.Dial(wsURL, http.Header{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer imp.Close()
-	_, raw, err := imp.ReadMessage()
-	if err != nil {
-		t.Fatal(err)
-	}
-	op, sid, challenge, err := DecodeMuxFrame(raw)
-	if err != nil || op != RelayOpChallenge {
-		t.Fatalf("first relay frame op=%#x err=%v, want challenge", op, err)
-	}
-	proof, err := answerDaemonChallenge(impostorKey, challenge)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := imp.WriteMessage(websocket.BinaryMessage, EncodeMuxFrame(RelayOpProof, sid, proof)); err != nil {
-		t.Fatal(err)
-	}
-	_ = imp.SetReadDeadline(time.Now().Add(5 * time.Second))
-	if _, _, err := imp.ReadMessage(); err == nil || !strings.Contains(err.Error(), "proof failed") {
-		t.Fatalf("impostor connection not refused: %v", err)
-	}
+	for range attempts {
+		imp, _, err := websocket.DefaultDialer.Dial(wsURL, http.Header{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer imp.Close()
+		_, raw, err := imp.ReadMessage()
+		if err != nil {
+			t.Fatal(err)
+		}
+		op, sid, challenge, err := DecodeMuxFrame(raw)
+		if err != nil || op != RelayOpChallenge {
+			t.Fatalf("first relay frame op=%#x err=%v, want challenge", op, err)
+		}
+		proof, err := answerDaemonChallenge(impostorKey, challenge)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := imp.WriteMessage(websocket.BinaryMessage, EncodeMuxFrame(RelayOpProof, sid, proof)); err != nil {
+			t.Fatal(err)
+		}
+		_ = imp.SetReadDeadline(time.Now().Add(5 * time.Second))
+		if _, _, err := imp.ReadMessage(); err == nil || !strings.Contains(err.Error(), "proof failed") {
+			t.Fatalf("impostor connection not refused: %v", err)
+		}
 
+	}
 	// The real daemon's existing tunnel and new dials keep working.
 	if err := c.WriteMessage(websocket.TextMessage, []byte("still-here")); err != nil {
 		t.Fatal(err)
@@ -140,6 +151,12 @@ func TestImpostorCannotEvictRegisteredDaemon(t *testing.T) {
 }
 
 func TestClientFarBehindIsDisconnectedNotDropped(t *testing.T) {
+	for _, size := range []int{1 << 20, 1 << 18, 700001} {
+		t.Run(fmt.Sprint(size), func(t *testing.T) { checkClientFarBehindIsDisconnectedNotDropped(t, size) })
+	}
+}
+
+func checkClientFarBehindIsDisconnectedNotDropped(t *testing.T, size int) {
 	upgrader := websocket.Upgrader{}
 	accepted := make(chan *websocket.Conn, 1)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -157,7 +174,7 @@ func TestClientFarBehindIsDisconnectedNotDropped(t *testing.T) {
 	ws := <-accepted
 
 	cs := &clientSlot{ws: ws, wake: make(chan struct{}, 1), done: make(chan struct{})}
-	frame := make([]byte, 1<<20)
+	frame := make([]byte, size)
 	for range maxClientQueueBytes/len(frame) + 1 {
 		cs.enqueue(frame)
 	}

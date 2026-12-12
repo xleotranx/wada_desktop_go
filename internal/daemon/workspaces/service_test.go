@@ -1,12 +1,16 @@
 package workspaces
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
+	"wada-desktop-go/internal/daemon/store"
 	"wada-desktop-go/internal/daemon/worktree"
 	"wada-desktop-go/internal/protocol"
 )
@@ -48,6 +52,12 @@ func service(t *testing.T) *Service {
 }
 
 func TestWorktreeWorkspacesOfASubproject(t *testing.T) {
+	for _, filename := range []string{"new.go", "some file.go", "đổi.go"} {
+		t.Run(fmt.Sprint(filename), func(t *testing.T) { checkWorktreeWorkspacesOfASubproject(t, filename) })
+	}
+}
+
+func checkWorktreeWorkspacesOfASubproject(t *testing.T, filename string) {
 	s, root := service(t), repo(t)
 	p, _, err := s.AddProject(t.Context(), filepath.Join(root, "app"))
 	if err != nil {
@@ -65,11 +75,11 @@ func TestWorktreeWorkspacesOfASubproject(t *testing.T) {
 	}
 	// Uncommitted files are work archiving would lose; a commit stays on the
 	// branch, so the workspace archives and restores with it.
-	if err := os.WriteFile(filepath.Join(w.Directory, "new.go"), []byte("package main\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(w.Directory, filename), []byte("package main\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	changes, err := s.Changes(t.Context(), w.ID)
-	if err != nil || len(changes) != 1 || changes[0].Path != "new.go" {
+	if err != nil || len(changes) != 1 || changes[0].Path != filename {
 		t.Fatalf("changes %+v %v", changes, err)
 	}
 	var pending *PendingError
@@ -88,7 +98,7 @@ func TestWorktreeWorkspacesOfASubproject(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(filepath.Join(back.Directory, "new.go")); err != nil {
+	if _, err := os.Stat(filepath.Join(back.Directory, filename)); err != nil {
 		t.Fatalf("the restored worktree lost its branch's commit: %v", err)
 	}
 }
@@ -177,5 +187,53 @@ func TestCheckoutBranchAndExistingWorktrees(t *testing.T) {
 	refs, err := s.Refs(t.Context(), p.ID)
 	if err != nil || refs.Default != "main" || len(refs.Branches) < 3 || len(refs.Worktrees) != 3 {
 		t.Fatalf("refs %+v %v", refs, err)
+	}
+}
+
+type unavailableWorkspaceStore struct{ Store }
+
+func (unavailableWorkspaceStore) PutProject(context.Context, []store.ProjectRow, []store.WorkspaceRow) error {
+	return errors.New("store offline")
+}
+
+func TestArchiveAndRestoreFailureBoundaries(t *testing.T) {
+	for _, n := range []int{1, 3} {
+		s, root := service(t), repo(t)
+		p, _, err := s.AddProject(t.Context(), root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w, err := s.Create(t.Context(), protocol.WorkspaceCreateRequest{Project: p.ID, Isolation: protocol.IsolationWorktree, Slug: "fix"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.SetStopWork(func(context.Context, protocol.WorkspaceInfo) error {
+			for i := range n {
+				if err := os.WriteFile(filepath.Join(w.Directory, fmt.Sprint(i)), []byte("unsaved"), 0600); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+		var pending *PendingError
+		if err := s.Archive(t.Context(), w.ID, false); !errors.As(err, &pending) || !pending.Stopped || pending.Files != n || !strings.Contains(err.Error(), "already stopped") {
+			t.Fatalf("archive after stopping: %v", err)
+		}
+		s.SetStopWork(nil)
+		if err := s.Archive(t.Context(), w.ID, true); err != nil {
+			t.Fatal(err)
+		}
+		original := s.st
+		s.st = unavailableWorkspaceStore{original}
+		if _, err := s.Restore(t.Context(), w.ID); err == nil || !strings.Contains(err.Error(), "store offline") {
+			t.Fatalf("restore: %v", err)
+		}
+		if _, err := os.Stat(w.WorktreeRoot); !os.IsNotExist(err) {
+			t.Fatalf("left a worktree: %v", err)
+		}
+		s.st = original
+		if _, err := s.Restore(t.Context(), w.ID); err != nil {
+			t.Fatalf("retry restore: %v", err)
+		}
 	}
 }

@@ -3,10 +3,12 @@ package relay
 import (
 	"encoding/base64"
 	"encoding/json"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 func TestKeypairPersistenceAndHash(t *testing.T) {
@@ -95,4 +97,41 @@ func TestOfferDirectEndpointValidation(t *testing.T) {
 	if err != nil || got != "wss://workstation.example/daemon/ws?route=local" {
 		t.Fatalf("TLS endpoint = %q, %v", got, err)
 	}
+}
+
+// Direct endpoints keep the original query and gain exactly one RPC suffix.
+func FuzzDirectOffer(f *testing.F) {
+	f.Add(uint8(1), "nested path", "agent 🐺")
+	f.Add(uint8(3), "ws", "x&y")
+	f.Fuzz(func(t *testing.T, scheme uint8, path, token string) {
+		if !utf8.ValidString(token) {
+			return
+		}
+		base := []string{"http", "https", "ws", "wss"}[scheme%4]
+		o := Offer{Version: OfferVersion, ServerID: "demo", ServerPubKey: EncodeKey([32]byte{1}), Token: token, DirectURL: base + "://example.test/" + url.PathEscape(path) + "?a=1"}
+		link, err := OfferURL("https://example.test", o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.HasPrefix(link, "https://example.test/#offer=") {
+			t.Fatal("offer outside fragment")
+		}
+		got, err := DecodeOffer(link)
+		if err != nil || got != o {
+			t.Fatalf("round trip failed %v", err)
+		}
+		first, err := got.DirectWebSocketURL()
+		if err != nil {
+			t.Fatal(err)
+		}
+		got.DirectURL = first
+		second, err := got.DirectWebSocketURL()
+		if err != nil || first != second {
+			t.Fatalf("unstable URL %q -> %q", first, second)
+		}
+		u, err := url.Parse(first)
+		if err != nil || !strings.HasSuffix(u.Path, "/ws") || u.RawQuery != "a=1" || u.Scheme != []string{"ws", "wss"}[scheme%2] {
+			t.Fatalf("bad endpoint %q", first)
+		}
+	})
 }

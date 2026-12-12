@@ -310,6 +310,7 @@ func TestSetupAndServicesRunOnceTrusted(t *testing.T) {
 }
 
 type archiveBackend struct {
+	fail string
 	Backend
 	stopped []string
 }
@@ -327,21 +328,23 @@ func (*archiveBackend) WorkspaceChildSessions(context.Context, string) ([]string
 
 func (a *archiveBackend) Abort(_ context.Context, id string) error {
 	a.stopped = append(a.stopped, id)
-	if id == "child" {
-		return errors.New("child still running")
+	if id == a.fail {
+		return errors.New("still running")
 	}
 	return nil
 }
 
 func TestArchiveDrainChecksAllPagesAndReportsStopFailures(t *testing.T) {
-	a := &archiveBackend{}
-	s := &Server{cfg: Config{Backend: a}}
-	if err := s.stopWorkIn(t.Context(), protocol.WorkspaceInfo{Directory: t.TempDir()}); err == nil {
-		t.Fatal("workspace drain hid a failed stop")
-	}
-	slices.Sort(a.stopped)
-	if !slices.Equal(a.stopped, []string{"child", "older", "recent"}) {
-		t.Fatalf("stopped %v, want both pages and the child", a.stopped)
+	for _, fail := range []string{"", "recent", "older", "child"} {
+		a := &archiveBackend{fail: fail}
+		s := &Server{cfg: Config{Backend: a}}
+		if err := s.stopWorkIn(t.Context(), protocol.WorkspaceInfo{Directory: t.TempDir()}); (err != nil) != (fail != "") {
+			t.Fatalf("failure at %q: %v", fail, err)
+		}
+		slices.Sort(a.stopped)
+		if !slices.Equal(a.stopped, []string{"child", "older", "recent"}) {
+			t.Fatalf("stopped %v, want both pages and the child", a.stopped)
+		}
 	}
 }
 
@@ -356,17 +359,21 @@ func (f *forgettingTerminals) KillTerminal(_ context.Context, id string) error {
 }
 
 func TestAnArchivedWorkspaceLeavesNoTerminals(t *testing.T) {
-	dir, other := t.TempDir(), t.TempDir()
-	terms := &forgettingTerminals{fakeTerminals{list: []protocol.TerminalInfo{
-		{ID: "setup", Directory: dir, Role: "setup"},
-		{ID: "teardown", Directory: dir, Role: "teardown"},
-		{ID: "elsewhere", Directory: other, Running: true},
-	}}}
-	s := &Server{cfg: Config{Backend: terms}}
-	s.forgetWorkIn(t.Context(), protocol.WorkspaceInfo{Directory: dir})
-	list, _ := terms.ListTerminals(t.Context())
-	if len(list) != 1 || list[0].ID != "elsewhere" {
-		t.Fatalf("terminals after archive %+v", list)
+	for _, role := range []string{"setup", "service", "", "shell"} {
+		t.Run(fmt.Sprint(role), func(t *testing.T) {
+			dir, other := t.TempDir(), t.TempDir()
+			terms := &forgettingTerminals{fakeTerminals{list: []protocol.TerminalInfo{
+				{ID: "setup", Directory: dir, Role: role},
+				{ID: "teardown", Directory: dir, Role: "teardown"},
+				{ID: "elsewhere", Directory: other, Running: true},
+			}}}
+			s := &Server{cfg: Config{Backend: terms}}
+			s.forgetWorkIn(t.Context(), protocol.WorkspaceInfo{Directory: dir})
+			list, _ := terms.ListTerminals(t.Context())
+			if len(list) != 1 || list[0].ID != "elsewhere" {
+				t.Fatalf("terminals after archive %+v", list)
+			}
+		})
 	}
 }
 
@@ -387,58 +394,67 @@ func (a *delayedTerminalStart) CreateTerminal(ctx context.Context, req protocol.
 }
 
 func TestConcurrentServiceStartsShareOneTerminal(t *testing.T) {
-	terms := &delayedTerminalStart{started: make(chan struct{}, 2), release: make(chan struct{})}
-	dataDir := t.TempDir()
-	startTestServer(t, dataDir, func(cfg *Config) {
-		terms.Runtime = cfg.Backend.(*pig.Runtime)
-		cfg.Backend = terms
-	})
-	c, err := client.DialLocal(t.Context(), dataDir, client.Options{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer c.Close()
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "wada.json"), []byte(`{"services":{"web":"echo ready"}}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	added, err := c.AddProject(t.Context(), dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	id := added.Workspace.ID
-	cfg, err := c.WorkspaceConfig(t.Context(), id)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := c.TrustWorkspaceConfig(t.Context(), id, cfg.Hash); err != nil {
-		t.Fatal(err)
-	}
+	for _, count := range []int{2, 5, 12} {
+		t.Run(fmt.Sprint(count), func(t *testing.T) {
+			terms := &delayedTerminalStart{started: make(chan struct{}, count), release: make(chan struct{})}
+			dataDir := t.TempDir()
+			startTestServer(t, dataDir, func(cfg *Config) {
+				terms.Runtime = cfg.Backend.(*pig.Runtime)
+				cfg.Backend = terms
+			})
+			c, err := client.DialLocal(t.Context(), dataDir, client.Options{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer c.Close()
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, "wada.json"), []byte(`{"services":{"web":"echo ready"}}`), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			added, err := c.AddProject(t.Context(), dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			id := added.Workspace.ID
+			cfg, err := c.WorkspaceConfig(t.Context(), id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := c.TrustWorkspaceConfig(t.Context(), id, cfg.Hash); err != nil {
+				t.Fatal(err)
+			}
 
-	type result struct {
-		id  string
-		err error
-	}
-	results := make(chan result, 2)
-	start := func() {
-		term, err := c.StartService(t.Context(), id, "web")
-		results <- result{term.ID, err}
-	}
-	go start()
-	select {
-	case <-terms.started:
-	case <-time.After(3 * time.Second):
-		t.Fatal("first start did not reach terminal backend")
-	}
-	go start()
-	select {
-	case <-terms.started:
-	case <-time.After(200 * time.Millisecond):
-	}
-	close(terms.release)
-	first, second := <-results, <-results
-	if first.err != nil || second.err != nil || first.id == "" || first.id != second.id {
-		t.Fatalf("concurrent starts returned %+v and %+v", first, second)
+			type result struct {
+				id  string
+				err error
+			}
+			results := make(chan result, count)
+			start := func() {
+				term, err := c.StartService(t.Context(), id, "web")
+				results <- result{term.ID, err}
+			}
+			go start()
+			select {
+			case <-terms.started:
+			case <-time.After(3 * time.Second):
+				t.Fatal("first start did not reach terminal backend")
+			}
+			for range count - 1 {
+				go start()
+			}
+			select {
+			case <-terms.started:
+			case <-time.After(200 * time.Millisecond):
+			}
+			close(terms.release)
+			first := <-results
+			for range count - 1 {
+				second := <-results
+				if first.err != nil || second.err != nil || first.id == "" || first.id != second.id {
+					t.Fatalf("concurrent starts returned %+v and %+v", first, second)
+				}
+			}
+		})
 	}
 }
 
@@ -456,10 +472,16 @@ func (g *genBackend) Generate(_ context.Context, ref protocol.ModelRef, _, _ str
 // Drafts ask the model the workspace's conversations use, not whichever
 // model the catalog lists first.
 func TestWorkspaceDraftsAskTheWorkspacesModel(t *testing.T) {
+	for _, provider := range []string{"wada-other", "wada-third"} {
+		t.Run(fmt.Sprint(provider), func(t *testing.T) { checkWorkspaceDraftsAskTheWorkspacesModel(t, provider) })
+	}
+}
+
+func checkWorkspaceDraftsAskTheWorkspacesModel(t *testing.T, provider string) {
 	dataDir := t.TempDir()
 	gen := &genBackend{}
 	srv, rt, _, _ := startTestServer(t, dataDir, func(cfg *Config) { gen.Backend = cfg.Backend; cfg.Backend = gen })
-	other := ai.NewFauxProvider(ai.FauxConfig{ProviderID: "wada-other", Model: "test-model"})
+	other := ai.NewFauxProvider(ai.FauxConfig{ProviderID: provider, Model: "test-model"})
 	if err := rt.ModelRuntime().RegisterNativeProvider(other.Provider()); err != nil {
 		t.Fatal(err)
 	}
@@ -491,7 +513,7 @@ func TestWorkspaceDraftsAskTheWorkspacesModel(t *testing.T) {
 		t.Fatal(err)
 	}
 	draft()
-	inside := protocol.ModelRef{Provider: "wada-other", ID: "test-model"}
+	inside := protocol.ModelRef{Provider: provider, ID: "test-model"}
 	if _, err := c.Create(t.Context(), protocol.CreateSessionRequest{Workspace: id, Model: inside}); err != nil {
 		t.Fatal(err)
 	}

@@ -1,8 +1,11 @@
 package client
 
 import (
+	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 
 	"wada-desktop-go/internal/relay"
@@ -87,4 +90,24 @@ func TestSSHHosts(t *testing.T) {
 	if _, err := DialSSH(t.Context(), "ssh://", "", Options{}); err == nil {
 		t.Fatal("dialed an ssh endpoint without a host")
 	}
+}
+
+// aff565b, c6097f5: bare addresses get one default port, explicit ports survive.
+func FuzzHostTarget(f *testing.F) {
+	f.Add([]byte{127, 0, 0, 1}, uint16(6767))
+	f.Add(make([]byte, 16), uint16(8080))
+	f.Fuzz(func(t *testing.T, raw []byte, port uint16) {
+		addr, ok := netip.AddrFromSlice(raw)
+		if !ok {
+			return
+		}
+		host := addr.String()
+		explicit := net.JoinHostPort(host, strconv.Itoa(int(port)))
+		for input, want := range map[string]string{host: net.JoinHostPort(host, DefaultPort), explicit: explicit} {
+			offer, endpoint := ParseHostTarget(" " + input + "/ ")
+			if offer != "" || endpoint != want {
+				t.Fatalf("%q became %q, %q", input, offer, endpoint)
+			}
+		}
+	})
 }

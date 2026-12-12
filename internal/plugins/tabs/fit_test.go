@@ -72,3 +72,36 @@ func TestANarrowStripStillReachesEveryTab(t *testing.T) {
 		t.Fatalf("active %q", a.Title)
 	}
 }
+
+func BenchmarkOverflow(b *testing.B) {
+	list := many(500)
+	for b.Loop() {
+		fit(list, "#499", 800)
+	}
+}
+
+func FuzzTabPartition(f *testing.F) {
+	f.Add(uint8(10), uint8(9), uint16(50))
+	f.Add(uint8(1), uint8(1), uint16(2))
+	f.Fuzz(func(t *testing.T, count, selected uint8, width uint16) {
+		list := many(int(count))
+		active := fmt.Sprintf("#%d", selected)
+		shown, hidden := fit(list, active, float32(width))
+		// The reference removes the last inactive tab until the strip fits.
+		want := slices.Clone(list)
+		var overflow []tabs.Tab
+		if width > 0 && float32(len(list))*tabMinWidth > float32(width) {
+			for i := len(want) - 1; i >= 0 && float32(len(want))*tabMinWidth+overflowWidth > float32(width); i-- {
+				if want[i].ID != active {
+					overflow = append(overflow, want[i])
+					want = slices.Delete(want, i, i+1)
+				}
+			}
+		}
+		slices.Reverse(overflow)
+		same := func(a, b tabs.Tab) bool { return a.ID == b.ID }
+		if !slices.EqualFunc(shown, want, same) || !slices.EqualFunc(hidden, overflow, same) || !slices.EqualFunc(list, many(int(count)), same) {
+			t.Fatal("partition or input changed")
+		}
+	})
+}

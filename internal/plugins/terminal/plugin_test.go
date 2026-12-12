@@ -337,6 +337,12 @@ func TestLiveANSIStreamInputAndControlKeys(t *testing.T) {
 }
 
 func TestDirectTUIKeystrokesAndPaste(t *testing.T) {
+	for _, suffix := range []string{"line2", "two words", "đổi"} {
+		t.Run(fmt.Sprint(suffix), func(t *testing.T) { checkDirectTUIKeystrokesAndPaste(t, suffix) })
+	}
+}
+
+func checkDirectTUIKeystrokesAndPaste(t *testing.T, suffix string) {
 	f := startTerminalTest(t)
 	f.showTerminal(t, "term_1")
 	st := f.svc.latestStream("term_1")
@@ -370,10 +376,10 @@ func TestDirectTUIKeystrokesAndPaste(t *testing.T) {
 		return f.p.screen.appCursor && f.p.screen.bracketedPaste
 	})
 	tt.Key(0, ui.KeyUp)
-	tt.SetClipboard("line1\nline2")
+	tt.SetClipboard("line1\n" + suffix)
 	tt.Command("paste")
 
-	want = append(want, "\x1bOA", "\x1b[200~line1\rline2\x1b[201~")
+	want = append(want, "\x1bOA", "\x1b[200~line1\r"+suffix+"\x1b[201~")
 	waitCond(t, f.h, "app cursor and bracketed paste delivered", func() bool { return len(st.sentInputs()) == len(want) })
 	if got := st.sentInputs(); !slices.Equal(got, want) {
 		t.Fatalf("sentInputs = %q, want %q", got, want)
@@ -442,20 +448,24 @@ func TestReattachesAfterDaemonReconnect(t *testing.T) {
 }
 
 func TestInputKeepsItsOrder(t *testing.T) {
-	f := startTerminalTest(t)
-	f.showTerminal(t, "term_1")
-	st := f.svc.latestStream("term_1")
+	for _, burst := range []int{1, 16, 100} {
+		t.Run(fmt.Sprint(burst), func(t *testing.T) {
+			f := startTerminalTest(t)
+			f.showTerminal(t, "term_1")
+			st := f.svc.latestStream("term_1")
 
-	want := make([]string, 100)
-	for i := range want {
-		want[i] = fmt.Sprintf("cmd %d\r", i)
-		f.p.sendBytes([]byte(want[i]))
-	}
-	f.p.sendControl(0x03)
-	want = append(want, "\x03")
-	waitCond(t, f.h, "every input delivered", func() bool { return len(st.sentInputs()) == len(want) })
-	if got := st.sentInputs(); !slices.Equal(got, want) {
-		t.Fatalf("inputs arrived out of order: %q", got)
+			want := make([]string, burst)
+			for i := range want {
+				want[i] = fmt.Sprintf("cmd %d\r", i)
+				f.p.sendBytes([]byte(want[i]))
+			}
+			f.p.sendControl(0x03)
+			want = append(want, "\x03")
+			waitCond(t, f.h, "every input delivered", func() bool { return len(st.sentInputs()) == len(want) })
+			if got := st.sentInputs(); !slices.Equal(got, want) {
+				t.Fatalf("inputs arrived out of order: %q", got)
+			}
+		})
 	}
 }
 
@@ -480,49 +490,77 @@ func TestThePaneFitsThePTY(t *testing.T) {
 // A terminal starts at the size the pane last fitted, also after a restart,
 // so its shell never starts at a width it would be resized from.
 func TestANewTerminalStartsAtTheFittedSize(t *testing.T) {
+	for _, size := range [][2]int{{320, 300}, {480, 600}, {560, 720}} {
+		t.Run(fmt.Sprint(size), func(t *testing.T) {
+			f := startTerminalTest(t)
+			f.showTerminal(t, "term_1")
+			tt := ui.NewTester(func(c *ui.Context) { f.p.paneView(c, f.tabs.Current) }, size[0], size[1])
+			tt.Frame()
+			tt.Frame()
+			waitCond(t, f.h, "fitted", func() bool { return f.p.cols < defaultCols })
+			cols, rows := f.p.cols, f.p.rows
+
+			// A later run, on the same settings, starts its first terminal there.
+			again := fixture{svc: newFakeTermService(), host: &kittest.Host{Data: t.TempDir()}, tabs: &plugintest.Tabs{}}
+			again.h = kerneltest.Start(t, kerneltest.Config{Store: f.h.Store}, again.host.New, again.svc.NewPlugin, again.tabs.New,
+				kerneltest.Keep(&again.p, func() *Plugin { return &Plugin{} }))
+			again.p.createTerminal("/repo/wada")
+			waitCond(t, again.h, "a terminal", func() bool {
+				again.svc.mu.Lock()
+				defer again.svc.mu.Unlock()
+				return len(again.svc.created) == 1
+			})
+			again.svc.mu.Lock()
+			got := again.svc.created[0]
+			again.svc.mu.Unlock()
+			if got.Cols != cols || got.Rows != rows || again.p.screen.cols != cols {
+				t.Fatalf("created %dx%d (screen %d cols), want %dx%d", got.Cols, got.Rows, again.p.screen.cols, cols, rows)
+			}
+		})
+	}
+}
+
+func TestInputWhileAttachingWaitsForTheAttachment(t *testing.T) {
+	for _, input := range []string{"echo early\r", "\x03", "dữ liệu\r"} {
+		t.Run(fmt.Sprint(input), func(t *testing.T) {
+			f := startTerminalTest(t)
+			f.showTerminal(t, "term_1")
+
+			// Re-attach and type before the attachment has been posted back.
+			f.p.attach("term_1")
+			if f.p.streamID != "" {
+				t.Fatal("attachment finished synchronously; the test needs it pending")
+			}
+			f.p.sendBytes([]byte(input))
+			if f.p.errText != "" {
+				t.Fatalf("input while attaching reported %q", f.p.errText)
+			}
+			waitCond(t, f.h, "second attachment", func() bool { return f.svc.streamCount("term_1") == 2 })
+			st := f.svc.latestStream("term_1")
+			waitCond(t, f.h, "early input delivered", func() bool { return len(st.sentInputs()) == 1 })
+			if got := st.sentInputs()[0]; got != input {
+				t.Fatalf("input = %q", got)
+			}
+		})
+	}
+}
+
+func TestPromptCellWidths(t *testing.T) {
 	f := startTerminalTest(t)
 	f.showTerminal(t, "term_1")
 	tt := f.pane()
 	tt.Frame()
 	tt.Frame()
-	waitCond(t, f.h, "fitted", func() bool { return f.p.cols < defaultCols })
-	cols, rows := f.p.cols, f.p.rows
-
-	// A later run, on the same settings, starts its first terminal there.
-	again := fixture{svc: newFakeTermService(), host: &kittest.Host{Data: t.TempDir()}, tabs: &plugintest.Tabs{}}
-	again.h = kerneltest.Start(t, kerneltest.Config{Store: f.h.Store}, again.host.New, again.svc.NewPlugin, again.tabs.New,
-		kerneltest.Keep(&again.p, func() *Plugin { return &Plugin{} }))
-	again.p.createTerminal("/repo/wada")
-	waitCond(t, again.h, "a terminal", func() bool {
-		again.svc.mu.Lock()
-		defer again.svc.mu.Unlock()
-		return len(again.svc.created) == 1
-	})
-	again.svc.mu.Lock()
-	got := again.svc.created[0]
-	again.svc.mu.Unlock()
-	if got.Cols != cols || got.Rows != rows || again.p.screen.cols != cols {
-		t.Fatalf("created %dx%d (screen %d cols), want %dx%d", got.Cols, got.Rows, again.p.screen.cols, cols, rows)
-	}
-}
-
-func TestInputWhileAttachingWaitsForTheAttachment(t *testing.T) {
-	f := startTerminalTest(t)
-	f.showTerminal(t, "term_1")
-
-	// Re-attach and type before the attachment has been posted back.
-	f.p.attach("term_1")
-	if f.p.streamID != "" {
-		t.Fatal("attachment finished synchronously; the test needs it pending")
-	}
-	f.p.sendBytes([]byte("echo early\r"))
-	if f.p.errText != "" {
-		t.Fatalf("input while attaching reported %q", f.p.errText)
-	}
-	waitCond(t, f.h, "second attachment", func() bool { return f.svc.streamCount("term_1") == 2 })
-	st := f.svc.latestStream("term_1")
-	waitCond(t, f.h, "early input delivered", func() bool { return len(st.sentInputs()) == 1 })
-	if got := st.sentInputs()[0]; got != "echo early\r" {
-		t.Fatalf("input = %q", got)
+	for spaces := 1; spaces <= 8; spaces++ {
+		prompt := "notes>" + strings.Repeat(" ", spaces)
+		f.p.screen.Reset()
+		f.p.screen.Write([]byte(prompt))
+		tt.Frame()
+		tt.Frame()
+		rect, ok := tt.Find(prompt)
+		want := float32(len(prompt)) * f.p.cellWidth
+		if !ok || rect.W < want-1 || rect.W > want+1 {
+			t.Fatalf("%q bounds %+v, want %v, texts %q", prompt, rect, want, tt.Texts())
+		}
 	}
 }

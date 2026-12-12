@@ -235,10 +235,14 @@ func (r *Runtime) Reply(ctx context.Context, req protocol.ReplyRequest) error {
 	if !ok || !found || target.Session != req.Session {
 		return errors.New("this permission request is no longer pending")
 	}
-	if _, err := durableharness.Signal(ctx, e.harness, target.TaskID, approvalSignal, target.Key, approvalDecision{
+	result, err := durableharness.Signal(ctx, e.harness, target.TaskID, approvalSignal, target.Key, approvalDecision{
 		Decision: string(req.Decision),
-	}); err != nil {
+	})
+	if err != nil {
 		return err
+	}
+	if result != durable.SignalDelivered {
+		return fmt.Errorf("approval decision was not delivered: %s", result)
 	}
 	return e.updateApprovals(context.WithoutCancel(ctx), func(st *approvalsState) {
 		delete(st.Pending, req.Approval)

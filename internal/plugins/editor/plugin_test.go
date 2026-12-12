@@ -73,3 +73,23 @@ func TestSaveConflictKeepsTheEditedDraft(t *testing.T) {
 		t.Fatalf("conflict lost draft: %q", d.text)
 	}
 }
+
+func TestFilesStayAtTop(t *testing.T) {
+	ws := &plugintest.Workspace{Dirs: []string{"/w/repo"}}
+	var p *Plugin
+	h := kerneltest.New(t, ws.New, func() kernel.Plugin { return &fileBackend{} }, kerneltest.Keep(&p, func() *Plugin { return &Plugin{} }))
+	tab := tabs.Tab{Folder: "/w/repo", Pane: pane}
+	p.show(tab)
+	h.Flush()
+	for _, height := range []int{360, 550, 900} {
+		tt := ui.NewTester(func(c *ui.Context) { p.view(c, tab) }, 820, height)
+		tt.Frame()
+		tt.Frame()
+		for _, label := range []string{"Search", "notes.txt", "Choose a text file to edit."} {
+			rect, ok := tt.Find(label)
+			if !ok || rect.Y > 130 {
+				t.Fatalf("height %d %s: %+v %v %q", height, label, rect, ok, tt.Texts())
+			}
+		}
+	}
+}

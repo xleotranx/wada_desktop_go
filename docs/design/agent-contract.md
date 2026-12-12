@@ -60,6 +60,10 @@ projects, workspaces and schedules. The daemon applies numbered SQLite
 migrations through schema 7 and rejects newer schemas.
 The timeline is for catch-up only: it keeps the current and previous epochs, the
 last 20000 events of each session per epoch, and nothing for deleted sessions.
+A read with a nonzero epoch seeks past the (epoch, sequence) pair in the
+session index. A single SQLite statement reserves a new delivery or reopens
+a rejected one with the same request hash. Pending, accepted and unknown
+receipts cannot be reclaimed.
 
 A conversation on an external CLI harness (Claude Code, Codex, Pi, ACP) receives
 text. The daemon expands selected skills into the prompt and rejects attached
@@ -109,6 +113,11 @@ The decision applies to that call's exact arguments. Ending the turn or
 disconnecting the MCP request clears the approval. Stopping a worker also
 revokes its token and stops its children. The server answers each request with
 one JSON response and opens no event stream.
+
+The host registry, user profiles, daemon keypair, runtime credentials, PID record and
+terminal worker metadata use `internal/privatefile`. It sets mode 0600 on a
+temporary file in the destination directory, writes, syncs and closes it,
+then renames it over the destination.
 
 ### Agent profiles
 
@@ -176,7 +185,10 @@ bounded backpressure: at most 64 events or 256 KiB per batch, collected for at m
 `agent.session.messages.page` delivers transcript messages in pages bounded by
 encoded bytes. A message that exceeds one page is delivered as base64 JSON
 fragments, with a revision that rejects a continuation if that message changed.
-The Go and web clients assemble the pages. `agent.session.messages` supports
+The Go and web clients assemble the pages. The web client groups active
+workspaces by project in one pass, matching sessions by workspace ID and
+then directory. The CLI accepts interspersed flags up to a standalone
+`--` and treats everything following it as positional arguments. `agent.session.messages` supports
 legacy readers for transcripts that fit in one reply.
 
 ## Sending and completion
@@ -230,9 +242,8 @@ is the default: reads and searches run automatically;
 file edits, shell commands and web requests ask first. **Work independently** skips
 individual approvals for those operations while retaining session and policy boundaries.
 Pre-tool hooks write a pending approval to the durable store and sleep on its
-decision signal; a reply records the decision and signals the task, and stale,
-duplicate and invalid replies fail. Always
-grants apply only to that conversation and exact action. Stopping drops the
+decision signal. A reply removes the pending request only when PiG confirms
+delivery. Stale, duplicate and invalid replies return an error. Always grants apply only to that conversation and exact action. Stopping drops the
 conversation's pending approvals, so waiting hooks never resume.
 
 A child gets a separate history and persisted parent/policy metadata. Deny wins
@@ -458,6 +469,8 @@ each time, with the SHA-256 of its bytes.
 and runs them from the daemon in its local time. A schedule runs on `cron`
 (five fields, or `@hourly`, `@daily`, `@weekly`, `@monthly`; both day fields
 restricted match either) or `every` (a Go duration, at least a minute).
+Cron searches forward in elapsed time. Skipped local minutes never match
+and both occurrences of a repeated minute can match.
 
 - A **heartbeat** has a `session`: each run sends the prompt to that
   conversation, and is skipped while its turn is going.
@@ -516,4 +529,8 @@ files, or a failed read marks session changes unavailable, while the permitted
 tool action can still execute. Git ignores apply
 to workspace snapshots. Session diffs compare tracked baselines with the current files;
 subsequent external edits to those same files are reflected too. This is change
-tracking, not filesystem isolation.
+tracking, not filesystem isolation. Session and worktree diffs share
+`internal/daemon/patch`. It counts added and removed lines inside Git hunks,
+including content that resembles a file header. The worker reads at most
+256 KiB plus one byte of an untracked file for a preview. A NUL in the
+preview marks it as binary.

@@ -1,6 +1,10 @@
 package chat
 
 import (
+	"reflect"
+	"slices"
+	"strings"
+
 	"testing"
 
 	"wada-desktop-go/internal/contract/agent"
@@ -60,5 +64,121 @@ func TestItemsAreReusedUntilTheShapeChanges(t *testing.T) {
 			}
 		}
 		prev = got
+	}
+}
+
+func BenchmarkTranscriptItems(b *testing.B) {
+	var tr transcript
+	tr.reset()
+	for range 2500 {
+		tr.addUser("question", nil)
+		tr.add(&row{kind: rowText, text: "answer"})
+	}
+	tr.items()
+	for b.Loop() {
+		tr.items()
+	}
+}
+
+func BenchmarkToolPreview(b *testing.B) {
+	tool := agent.Tool{Output: []string{strings.Repeat("build output\n", 20000)}}
+	for b.Loop() {
+		newToolRow(tool, false)
+	}
+}
+
+// 1983ca0, 64ce05b, 97fe3e3: repeated tools keep one row and the final status.
+func FuzzToolPreview(f *testing.F) {
+	f.Add("a\nb\n\nc\nd", "e\nf\ng\n", uint8(3))
+	f.Add("", "\n", uint8(0))
+	f.Fuzz(func(t *testing.T, a, b string, repeats uint8) {
+		if len(a)+len(b) > 65536 {
+			return
+		}
+		tool := agent.Tool{ID: "call", Command: "build", Kind: agent.ToolShell, Status: "running"}
+		var tr transcript
+		tr.load([]agent.Message{{Role: agent.RoleAssistant, Parts: []agent.Part{{Kind: agent.PartTool, Tool: &tool}}}}, 1)
+		for range int(repeats%8) + 1 {
+			tr.apply(agent.Event{Kind: agent.ToolCalled, Tool: &tool})
+		}
+		tool.Status = "failed"
+		tool.Output = []string{a, b}
+		for range 2 {
+			tr.apply(agent.Event{Kind: agent.ToolFinished, Tool: &tool})
+		}
+		var lines []string
+		for _, piece := range tool.Output {
+			lines = append(lines, strings.Split(strings.TrimRight(piece, "\n"), "\n")...)
+		}
+		want := append([]string{"$ build"}, lines[max(0, len(lines)-6):]...)
+		if len(tr.rows) != 1 || tr.rows[0].tool.running || !tr.rows[0].tool.failed || !slices.Equal(tr.rows[0].tool.detail, want) {
+			t.Fatalf("unexpected tool rows %v", tr.rows)
+		}
+	})
+}
+
+func FuzzTranscriptFold(f *testing.F) {
+	f.Add([]byte{0, 1, 2, 3, 4, 5, 6, 7, 8, 9})
+	f.Add([]byte{0, 1, 3, 4, 2, 7, 0, 1, 2, 5})
+	f.Fuzz(func(t *testing.T, ops []byte) {
+		var tr transcript
+		tr.reset()
+		for i, op := range ops[:min(len(ops), 80)] {
+			switch op % 10 {
+			case 0:
+				tr.addUser("ask", nil)
+			case 1:
+				tr.apply(agent.Event{Kind: agent.TurnStarted})
+			case 2:
+				tr.apply(textEvent(agent.TextDelta, "", "word", ""))
+			case 3:
+				tr.apply(textEvent(agent.TextEnded, "", "", "answer"))
+			case 4:
+				tr.apply(agent.Event{Kind: agent.ToolCalled, Tool: &agent.Tool{ID: "t"}})
+			case 5:
+				tr.apply(agent.Event{Kind: agent.TurnInterrupted})
+			case 6:
+				tr.settle()
+			case 7:
+				tr.settle()
+				tr.dropLastTurn()
+				tr.note("replacement")
+			case 8:
+				tr.reset()
+			case 9:
+				tr.note("note")
+			}
+			if !reflect.DeepEqual(tr.items(), tr.fold()) {
+				t.Fatalf("stale cache after %v", ops[:i+1])
+			}
+		}
+	})
+}
+
+func TestToolAndStopTransitions(t *testing.T) {
+	for kind, labels := range map[agent.ToolKind][2]string{
+		agent.ToolShell: {"Running command", "Ran command"}, agent.ToolRead: {"Reading files", "Read files"}, agent.ToolSearch: {"Searching", "Searched"}, agent.ToolEdit: {"Editing files", "Edited files"}, agent.ToolFetch: {"Fetching from the web", "Fetched from the web"}, agent.ToolOther: {"Using custom", "Used custom"},
+	} {
+		for _, status := range []string{"running", "error", "failed", "declined", "completed"} {
+			var tr transcript
+			tr.reset()
+			tr.apply(agent.Event{Kind: agent.TurnStarted})
+			tool := agent.Tool{ID: "t", Name: "custom", Kind: kind}
+			tr.apply(agent.Event{Kind: agent.ToolStarted, Tool: &tool})
+			tr.apply(agent.Event{Kind: agent.ToolCalled, Tool: &agent.Tool{ID: "t"}})
+			if got := tr.rows[0].tool.label; got != labels[0] {
+				t.Fatalf("%v: %q", kind, got)
+			}
+			if status != "running" {
+				tr.apply(agent.Event{Kind: agent.ToolFinished, Tool: &agent.Tool{ID: "t", Status: status}})
+			}
+			for range 3 {
+				tr.apply(agent.Event{Kind: agent.TurnInterrupted})
+			}
+			got := tr.rows[0].tool
+			if got.label != labels[1] || got.running || got.failed != (status != "running" && status != "completed") || tr.busy || len(tr.rows) != 2 || tr.rows[1].text != "The turn was stopped." {
+				t.Fatalf("kind %v status %s: %+v", kind, status, got)
+			}
+		}
 	}
 }

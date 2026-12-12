@@ -8,12 +8,11 @@ import (
 	"syscall"
 
 	"golang.org/x/term"
-	"wada-desktop-go/internal/client"
 )
 
 // watchResize sends the local terminal's size to stream whenever the window
 // changes, until the returned stop is called.
-func watchResize(fd int, stream *client.TerminalStream) (stop func()) {
+func watchResize(fd int, resize func(int, int) error) (stop func()) {
 	if !term.IsTerminal(fd) {
 		return func() {}
 	}
@@ -27,7 +26,7 @@ func watchResize(fd int, stream *client.TerminalStream) (stop func()) {
 				return
 			case <-sig:
 				if w, h, err := term.GetSize(fd); err == nil {
-					_ = stream.Resize(w, h)
+					_ = resize(w, h)
 				}
 			}
 		}

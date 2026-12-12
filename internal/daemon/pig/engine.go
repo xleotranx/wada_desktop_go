@@ -3,6 +3,7 @@ package pig
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -582,12 +583,7 @@ func cloneRecord(r record) record {
 			out.Attachments[k] = v
 		}
 	}
-	if r.Allowed != nil {
-		out.Allowed = make(map[string]bool, len(r.Allowed))
-		for k, v := range r.Allowed {
-			out.Allowed[k] = v
-		}
-	}
+	out.Allowed = maps.Clone(r.Allowed)
 	if r.Policy != nil {
 		p := protocol.ToolPolicy{
 			Allow: append([]protocol.ToolKind(nil), r.Policy.Allow...),

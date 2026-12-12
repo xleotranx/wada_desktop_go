@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+
+	"wada-desktop-go/internal/privatefile"
 )
 
 const (
@@ -40,10 +42,10 @@ func WriteRuntimeFiles(dataDir string, rec PIDRecord, credential string) error {
 	if err != nil {
 		return err
 	}
-	if err := writeAtomic(filepath.Join(dataDir, CredentialFileName), []byte(credential), 0o600); err != nil {
+	if err := privatefile.Write(filepath.Join(dataDir, CredentialFileName), []byte(credential)); err != nil {
 		return err
 	}
-	return writeAtomic(filepath.Join(dataDir, PIDFileName), raw, 0o600)
+	return privatefile.Write(filepath.Join(dataDir, PIDFileName), raw)
 }
 
 // CleanupRuntimeFiles removes the runtime files this process published, and
@@ -78,7 +80,7 @@ func LoadOrCreateRemoteToken(dataDir string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := writeAtomic(p, []byte(tok), 0o600); err != nil {
+	if err := privatefile.Write(p, []byte(tok)); err != nil {
 		return "", err
 	}
 	return tok, nil
@@ -97,7 +99,7 @@ func RotateRemoteToken(dataDir string) (string, error) {
 	if err := os.MkdirAll(dataDir, 0o700); err != nil {
 		return "", err
 	}
-	if err := writeAtomic(filepath.Join(dataDir, RemoteTokenFileName), []byte(tok), 0o600); err != nil {
+	if err := privatefile.Write(filepath.Join(dataDir, RemoteTokenFileName), []byte(tok)); err != nil {
 		return "", err
 	}
 	return tok, nil
@@ -129,27 +131,5 @@ func SavePasswordHash(dataDir string, hash []byte) error {
 	if err := os.MkdirAll(dataDir, 0o700); err != nil {
 		return err
 	}
-	return writeAtomic(p, hash, 0o600)
-}
-
-func writeAtomic(path string, data []byte, mode os.FileMode) error {
-	f, err := os.CreateTemp(filepath.Dir(path), ".tmp-*")
-	if err != nil {
-		return err
-	}
-	tmp := f.Name()
-	defer os.Remove(tmp)
-	if err = f.Chmod(mode); err == nil {
-		if _, err = f.Write(data); err == nil {
-			err = f.Sync()
-		}
-	}
-	closeErr := f.Close()
-	if err != nil {
-		return err
-	}
-	if closeErr != nil {
-		return closeErr
-	}
-	return os.Rename(tmp, path)
+	return privatefile.Write(p, hash)
 }

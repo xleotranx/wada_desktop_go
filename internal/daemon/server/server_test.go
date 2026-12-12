@@ -212,6 +212,12 @@ func TestConcurrentIdempotentCreatesMakeOneSession(t *testing.T) {
 }
 
 func TestSetPasswordDisconnectsRemoteClientsAndRotatesToken(t *testing.T) {
+	for _, password := range []string{"n3w-pass", "mật khẩu dài"} {
+		t.Run(fmt.Sprint(password), func(t *testing.T) { checkSetPasswordDisconnectsRemoteClientsAndRotatesToken(t, password) })
+	}
+}
+
+func checkSetPasswordDisconnectsRemoteClientsAndRotatesToken(t *testing.T, password string) {
 	dataDir := t.TempDir()
 	srv, _, _, addr := startTestServer(t, dataDir)
 	local, err := client.DialLocal(t.Context(), dataDir, client.Options{Endpoint: addr})
@@ -226,7 +232,7 @@ func TestSetPasswordDisconnectsRemoteClientsAndRotatesToken(t *testing.T) {
 	}
 	defer remote.Close()
 
-	if err := local.SetPassword(t.Context(), "n3w-pass"); err != nil {
+	if err := local.SetPassword(t.Context(), password); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -244,7 +250,7 @@ func TestSetPasswordDisconnectsRemoteClientsAndRotatesToken(t *testing.T) {
 		_ = c.Close()
 		t.Fatal("old token still accepted")
 	}
-	c, err := client.Dial(t.Context(), client.Options{Endpoint: addr, Password: "n3w-pass"})
+	c, err := client.Dial(t.Context(), client.Options{Endpoint: addr, Password: password})
 	if err != nil {
 		t.Fatalf("new password refused: %v", err)
 	}
@@ -252,6 +258,12 @@ func TestSetPasswordDisconnectsRemoteClientsAndRotatesToken(t *testing.T) {
 }
 
 func TestRemoteClientRegistrationRequiresCurrentCredentials(t *testing.T) {
+	for _, rotations := range []int{1, 2, 5} {
+		t.Run(fmt.Sprint(rotations), func(t *testing.T) { checkRemoteClientRegistrationRequiresCurrentCredentials(t, rotations) })
+	}
+}
+
+func checkRemoteClientRegistrationRequiresCurrentCredentials(t *testing.T, rotations int) {
 	srv := &Server{
 		remoteToken: "initial-token",
 		authLimit:   newAuthLimiter(),
@@ -263,8 +275,10 @@ func TestRemoteClientRegistrationRequiresCurrentCredentials(t *testing.T) {
 		t.Fatalf("initial remote credentials refused: local=%t ok=%t wait=%s", local, ok, wait)
 	}
 
-	if err := srv.setPassword(nil, ""); err != nil {
-		t.Fatal(err)
+	for range rotations {
+		if err := srv.setPassword(nil, ""); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if srv.registerClient(&clientConn{}, generation) {
 		t.Fatal("registered a remote client with credentials verified before rotation")
@@ -408,28 +422,32 @@ func TestPendingDeliveryBecomesOutcomeUnknownAfterRestart(t *testing.T) {
 }
 
 func TestSubscribeHonorsClientChosenIDAndRejectsReuse(t *testing.T) {
-	dataDir := t.TempDir()
-	_, _, _, addr := startTestServer(t, dataDir)
-	c, err := client.DialLocal(t.Context(), dataDir, client.Options{Endpoint: addr})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer c.Close()
+	for _, id := range []string{"sub_mine", "sub-2", "đăng-ký"} {
+		t.Run(fmt.Sprint(id), func(t *testing.T) {
+			dataDir := t.TempDir()
+			_, _, _, addr := startTestServer(t, dataDir)
+			c, err := client.DialLocal(t.Context(), dataDir, client.Options{Endpoint: addr})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer c.Close()
 
-	var resp protocol.SubscribeResponse
-	if err := c.Call(t.Context(), protocol.MethodEventsSubscribe, protocol.SubscribeRequest{SubscriptionID: "sub_mine"}, &resp); err != nil {
-		t.Fatal(err)
-	}
-	if resp.SubscriptionID != "sub_mine" {
-		t.Fatalf("subscriptionId = %q, want sub_mine", resp.SubscriptionID)
-	}
-	err = c.Call(t.Context(), protocol.MethodEventsSubscribe, protocol.SubscribeRequest{SubscriptionID: "sub_mine"}, &resp)
-	var rpcErr *protocol.RPCError
-	if !errors.As(err, &rpcErr) || rpcErr.Code != protocol.ErrCodeConflict {
-		t.Fatalf("reused subscriptionId err = %v, want conflict", err)
-	}
-	if err := c.Call(t.Context(), protocol.MethodEventsSubscribe, protocol.SubscribeRequest{}, &resp); err != nil || !strings.HasPrefix(resp.SubscriptionID, "sub_") {
-		t.Fatalf("server-chosen subscriptionId = %q, err = %v", resp.SubscriptionID, err)
+			var resp protocol.SubscribeResponse
+			if err := c.Call(t.Context(), protocol.MethodEventsSubscribe, protocol.SubscribeRequest{SubscriptionID: id}, &resp); err != nil {
+				t.Fatal(err)
+			}
+			if resp.SubscriptionID != id {
+				t.Fatalf("subscriptionId = %q, want chosen ID", resp.SubscriptionID)
+			}
+			err = c.Call(t.Context(), protocol.MethodEventsSubscribe, protocol.SubscribeRequest{SubscriptionID: id}, &resp)
+			var rpcErr *protocol.RPCError
+			if !errors.As(err, &rpcErr) || rpcErr.Code != protocol.ErrCodeConflict {
+				t.Fatalf("reused subscriptionId err = %v, want conflict", err)
+			}
+			if err := c.Call(t.Context(), protocol.MethodEventsSubscribe, protocol.SubscribeRequest{}, &resp); err != nil || !strings.HasPrefix(resp.SubscriptionID, "sub_") {
+				t.Fatalf("server-chosen subscriptionId = %q, err = %v", resp.SubscriptionID, err)
+			}
+		})
 	}
 }
 
@@ -462,77 +480,51 @@ func (*exitingTerminals) CaptureTerminal(context.Context, string, int) (protocol
 }
 func (*exitingTerminals) KillTerminal(context.Context, string) error { return nil }
 
-func TestTerminalExitEndsClientStream(t *testing.T) {
-	dataDir := t.TempDir()
-	backend := &exitingTerminals{out: make(chan []byte, 4)}
-	startTestServer(t, dataDir, func(cfg *Config) {
-		backend.Runtime = cfg.Backend.(*pig.Runtime)
-		cfg.Backend = backend
-	})
-	c, err := client.DialLocal(t.Context(), dataDir, client.Options{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer c.Close()
-	st, err := c.AttachTerminal(t.Context(), protocol.TerminalAttachRequest{ID: "term_1"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-	backend.out <- []byte("bye")
-	close(backend.out)
+// Output may be queued before attach, after it, or on both sides.
+// In each case the client sees every byte exactly once before exit.
+func TestTerminalAttachThroughExit(t *testing.T) {
+	const output = "a🦉z"
+	for early := 0; early <= len(output); early++ {
+		t.Run(fmt.Sprint(early), func(t *testing.T) {
+			dataDir := t.TempDir()
+			backend := &exitingTerminals{out: make(chan []byte, len(output))}
+			startTestServer(t, dataDir, func(cfg *Config) {
+				backend.Runtime = cfg.Backend.(*pig.Runtime)
+				cfg.Backend = backend
+			})
+			c, err := client.DialLocal(t.Context(), dataDir, client.Options{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer c.Close()
+			for i := range early {
+				backend.out <- []byte{output[i]}
+			}
+			st, err := c.AttachTerminal(t.Context(), protocol.TerminalAttachRequest{ID: "term_1"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer st.Close()
+			for i := early; i < len(output); i++ {
+				backend.out <- []byte{output[i]}
+			}
+			close(backend.out)
 
-	var got []byte
-	timeout := time.After(5 * time.Second)
-	for open := true; open; {
-		select {
-		case chunk, ok := <-st.Output():
-			got = append(got, chunk...)
-			open = ok
-		case <-timeout:
-			t.Fatalf("stream still open after the terminal ended; got %q", got)
-		}
-	}
-	if string(got) != "bye" {
-		t.Fatalf("output = %q, want bye", got)
-	}
-}
-
-func TestTerminalOutputWaitsForTheAttachResponse(t *testing.T) {
-	dataDir := t.TempDir()
-	backend := &exitingTerminals{out: make(chan []byte, 4)}
-	startTestServer(t, dataDir, func(cfg *Config) {
-		backend.Runtime = cfg.Backend.(*pig.Runtime)
-		cfg.Backend = backend
-	})
-	c, err := client.DialLocal(t.Context(), dataDir, client.Options{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer c.Close()
-	// Output the terminal has before the attach is answered must still reach
-	// the client, which learns the channel only from that answer.
-	backend.out <- []byte("early")
-	st, err := c.AttachTerminal(t.Context(), protocol.TerminalAttachRequest{ID: "term_1"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-	close(backend.out)
-
-	var got []byte
-	timeout := time.After(5 * time.Second)
-	for open := true; open; {
-		select {
-		case chunk, ok := <-st.Output():
-			got = append(got, chunk...)
-			open = ok
-		case <-timeout:
-			t.Fatalf("stream still open; got %q", got)
-		}
-	}
-	if string(got) != "early" {
-		t.Fatalf("output = %q, want early", got)
+			var got []byte
+			timeout := time.After(5 * time.Second)
+			for open := true; open; {
+				select {
+				case chunk, ok := <-st.Output():
+					got = append(got, chunk...)
+					open = ok
+				case <-timeout:
+					t.Fatalf("stream still open after the terminal ended; got %q", got)
+				}
+			}
+			if string(got) != output {
+				t.Fatalf("output = %q, want %q", got, output)
+			}
+		})
 	}
 }
 
@@ -568,6 +560,12 @@ func (b *resyncTerminals) attachment(i int) chan []byte {
 }
 
 func TestLostTerminalOutputRedrawsFromAFreshSnapshot(t *testing.T) {
+	for _, tail := range []string{"b", "more", "dữ liệu"} {
+		t.Run(fmt.Sprint(tail), func(t *testing.T) { checkLostTerminalOutputRedrawsFromAFreshSnapshot(t, tail) })
+	}
+}
+
+func checkLostTerminalOutputRedrawsFromAFreshSnapshot(t *testing.T, tail string) {
 	dataDir := t.TempDir()
 	backend := &resyncTerminals{}
 	startTestServer(t, dataDir, func(cfg *Config) {
@@ -601,8 +599,8 @@ func TestLostTerminalOutputRedrawsFromAFreshSnapshot(t *testing.T) {
 		}
 	}
 	next := backend.attachment(1)
-	next <- []byte("b")
-	for !strings.HasSuffix(string(got), "b") {
+	next <- []byte(tail)
+	for !strings.HasSuffix(string(got), tail) {
 		select {
 		case chunk := <-st.Output():
 			got = append(got, chunk...)
@@ -610,7 +608,7 @@ func TestLostTerminalOutputRedrawsFromAFreshSnapshot(t *testing.T) {
 			t.Fatalf("output after the redraw did not arrive; got %q", got)
 		}
 	}
-	if string(got) != "a\x1bcsnap2b" {
+	if string(got) != "a\x1bcsnap2"+tail {
 		t.Fatalf("output = %q", got)
 	}
 	backend.mu.Lock()
@@ -622,6 +620,12 @@ func TestLostTerminalOutputRedrawsFromAFreshSnapshot(t *testing.T) {
 }
 
 func TestAnInterruptedCreationKeepsItsKeyUnknown(t *testing.T) {
+	for _, cause := range []error{context.Canceled, context.DeadlineExceeded} {
+		t.Run(fmt.Sprint(cause), func(t *testing.T) { checkAnInterruptedCreationKeepsItsKeyUnknown(t, cause) })
+	}
+}
+
+func checkAnInterruptedCreationKeepsItsKeyUnknown(t *testing.T, cause error) {
 	srv, _, _, _ := startTestServer(t, t.TempDir())
 	calls := 0
 	create := func(err error) func() (string, any, error) {
@@ -629,7 +633,7 @@ func TestAnInterruptedCreationKeepsItsKeyUnknown(t *testing.T) {
 	}
 	existing := func(string) any { return nil }
 
-	_, rerr := srv.withCreationReceipt(t.Context(), "k_cancel", "session", "h", existing, create(context.Canceled))
+	_, rerr := srv.withCreationReceipt(t.Context(), "k_cancel", "session", "h", existing, create(cause))
 	if rerr == nil || rerr.Code != protocol.ErrCodeOutcomeUnknown {
 		t.Fatalf("interrupted creation = %+v", rerr)
 	}
@@ -682,17 +686,21 @@ func TestLargeTranscriptIsReadWithoutDisconnecting(t *testing.T) {
 }
 
 func TestDirectSocketHelloSizeLimit(t *testing.T) {
-	_, _, _, addr := startTestServer(t, t.TempDir())
-	ws, _, err := websocket.DefaultDialer.DialContext(t.Context(), "ws://"+addr+"/ws", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer ws.Close()
-	if err := ws.WriteMessage(websocket.TextMessage, []byte(strings.Repeat(" ", maxHelloBytes+1))); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := ws.ReadMessage(); !websocket.IsCloseError(err, websocket.CloseMessageTooBig) {
-		t.Fatalf("oversized hello returned %v, want a message-size close", err)
+	for _, excess := range []int{1, 32, 1024} {
+		t.Run(fmt.Sprint(excess), func(t *testing.T) {
+			_, _, _, addr := startTestServer(t, t.TempDir())
+			ws, _, err := websocket.DefaultDialer.DialContext(t.Context(), "ws://"+addr+"/ws", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer ws.Close()
+			if err := ws.WriteMessage(websocket.TextMessage, []byte(strings.Repeat(" ", maxHelloBytes+excess))); err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := ws.ReadMessage(); !websocket.IsCloseError(err, websocket.CloseMessageTooBig) {
+				t.Fatalf("oversized hello returned %v, want a message-size close", err)
+			}
+		})
 	}
 }
 
@@ -706,11 +714,13 @@ func TestUnknownConversationIsNotFound(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer c.Close()
-	_, msgErr := c.Messages(t.Context(), "nope")
-	for name, err := range map[string]error{"messages": msgErr, "abort": c.Abort(t.Context(), "nope"), "delete": c.Delete(t.Context(), "nope")} {
-		var rpcErr *protocol.RPCError
-		if !errors.As(err, &rpcErr) || rpcErr.Code != protocol.ErrCodeNotFound {
-			t.Errorf("%s of an unknown conversation = %v, want not_found", name, err)
+	for _, missing := range []string{"nope", "removed-session", "other session", "不存在"} {
+		_, msgErr := c.Messages(t.Context(), missing)
+		for name, err := range map[string]error{"messages": msgErr, "abort": c.Abort(t.Context(), missing), "delete": c.Delete(t.Context(), missing)} {
+			var rpcErr *protocol.RPCError
+			if !errors.As(err, &rpcErr) || rpcErr.Code != protocol.ErrCodeNotFound {
+				t.Errorf("%s of an unknown conversation = %v, want not_found", name, err)
+			}
 		}
 	}
 }
@@ -737,5 +747,69 @@ func TestAConversationReportsItsMode(t *testing.T) {
 	var rpcErr *protocol.RPCError
 	if _, err := c.SessionMode(t.Context(), "nope"); !errors.As(err, &rpcErr) || rpcErr.Code != protocol.ErrCodeNotFound {
 		t.Errorf("mode of an unknown conversation = %v, want not_found", err)
+	}
+}
+
+func TestRuntimeOwnership(t *testing.T) {
+	for _, pid := range []int{-1, 0, os.Getpid(), os.Getpid() + 1} {
+		dir := t.TempDir()
+		if err := WriteRuntimeFiles(dir, PIDRecord{PID: pid}, "test"); err != nil {
+			t.Fatal(err)
+		}
+		CleanupRuntimeFiles(dir)
+		CleanupRuntimeFiles(dir)
+		for _, file := range []string{CredentialFileName, PIDFileName} {
+			_, err := os.Stat(filepath.Join(dir, file))
+			if pid == os.Getpid() && !os.IsNotExist(err) || pid != os.Getpid() && err != nil {
+				t.Fatalf("pid %d file %s: %v", pid, file, err)
+			}
+		}
+	}
+}
+
+type deadlineTerminals struct {
+	fakeTerminals
+	calls int
+}
+
+func (b *deadlineTerminals) TerminalInput(ctx context.Context, _ string, _ []byte) error {
+	if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) <= binaryFrameTimeout && ctx.Err() == nil {
+		b.calls++
+	}
+	return nil
+}
+
+func (b *deadlineTerminals) TerminalResize(ctx context.Context, id string, _, _ int) error {
+	return b.TerminalInput(ctx, id, nil)
+}
+
+func TestTerminalBindingLifecycle(t *testing.T) {
+	b := &deadlineTerminals{}
+	ctx, cancel := context.WithCancel(t.Context())
+	server := &Server{ctx: ctx, cfg: Config{Backend: b}}
+	defer func() { cancel(); server.wg.Wait() }()
+	c := &clientConn{server: server, termChannels: map[uint8]termBinding{}, termToChan: map[string]uint8{}}
+	detached := 0
+	for i := range 8 {
+		ch, start, err := c.bindTerminalChannel("term", make(chan []byte), func() {
+			if !c.mu.TryLock() {
+				t.Error("detach held the connection lock")
+				return
+			}
+			c.mu.Unlock()
+			detached++
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		start()
+		if detached != i {
+			t.Fatalf("after bind %d got %d detach calls", i, detached)
+		}
+		c.handleBinaryFrame(protocol.EncodeBinaryFrame(protocol.OpTermInput, ch, []byte("input")))
+		c.handleBinaryFrame(protocol.EncodeBinaryFrame(protocol.OpTermResize, ch, protocol.EncodeTermResize(80+i, 24)))
+		if b.calls != 2*(i+1) {
+			t.Fatal("missing deadline on terminal operation")
+		}
 	}
 }

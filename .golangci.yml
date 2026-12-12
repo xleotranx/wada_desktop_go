@@ -48,6 +48,7 @@ linters:
             - "$gostd"
             - "github.com/gorilla/websocket"
             - "github.com/google/uuid"
+            - "wada-desktop-go/internal/privatefile"
             - "wada-desktop-go/internal/protocol"
             - "wada-desktop-go/internal/relay"
         relay:
@@ -57,6 +58,7 @@ linters:
             - "$gostd"
             - "github.com/gorilla/websocket"
             - "golang.org/x/crypto"
+            - "wada-desktop-go/internal/privatefile"
             - "wada-desktop-go/internal/relay"
         # PiG's types stay in internal/daemon/pig, its only importer; the
         # rest of the daemon reaches PiG through that package's own types.
@@ -72,6 +74,7 @@ linters:
             - "golang.org/x/crypto"
             - "golang.org/x/sys"
             - "wada-desktop-go/internal/daemon"
+            - "wada-desktop-go/internal/privatefile"
             - "wada-desktop-go/internal/protocol"
             - "wada-desktop-go/internal/relay"
             - "wada-desktop-go/internal/store"
@@ -82,6 +85,7 @@ linters:
             - "$gostd"
             - "github.com/Pi-in-Go/PiG"
             - "github.com/google/uuid"
+            - "wada-desktop-go/internal/daemon/patch"
             - "wada-desktop-go/internal/protocol"
         daemon_plugin:
           files: ["**/internal/plugins/daemon/*.go", "!$test"]

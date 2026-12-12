@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"wada-desktop-go/internal/protocol"
 )
@@ -140,8 +141,14 @@ func runHelperClaudeStream() {
 	sc := bufio.NewScanner(os.Stdin)
 	for sc.Scan() {
 		fmt.Println(`{"type":"control_request","request_id":"cr_stale","request":{"subtype":"can_use_tool","tool_name":"Edit","input":{"file_path":"a.go"}}}`)
-		fmt.Println(`{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"Hel"}}}`)
-		fmt.Println(`{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"lo."}}}`)
+		var cut int
+		if _, err := fmt.Sscan(os.Getenv("WADA_TEST_SPLIT"), &cut); err != nil {
+			panic(err)
+		}
+		const answer = "Hello."
+		for _, part := range []string{answer[:cut], answer[cut:]} {
+			fmt.Printf(`{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":%q}}}`+"\n", part)
+		}
 		fmt.Println(`{"type":"assistant","message":{"content":[{"type":"text","text":"Hello."}]}}`)
 		fmt.Println(`{"type":"assistant","message":{"content":[{"type":"text","text":" Bye."}]}}`)
 		fmt.Println(`{"type":"result","is_error":false}`)
@@ -241,6 +248,12 @@ func helperOpts(t *testing.T, id, harnessKind string) SessionOptions {
 }
 
 func TestACPAdapterStreamingAndPermissionReply(t *testing.T) {
+	for _, prompt := range []string{"run bash", "two\nlines", "dữ liệu"} {
+		t.Run(fmt.Sprint(prompt), func(t *testing.T) { checkACPAdapterStreamingAndPermissionReply(t, prompt) })
+	}
+}
+
+func checkACPAdapterStreamingAndPermissionReply(t *testing.T, prompt string) {
 	p := NewACPProvider(ACPConfig{ID: "acp-test", Name: "ACP Test"})
 	sess, err := p.Start(t.Context(), helperOpts(t, "s_acp", "acp"))
 	if err != nil {
@@ -248,7 +261,7 @@ func TestACPAdapterStreamingAndPermissionReply(t *testing.T) {
 	}
 	defer sess.Close()
 
-	if err := sess.Send(t.Context(), "run bash"); err != nil {
+	if err := sess.Send(t.Context(), prompt); err != nil {
 		t.Fatal(err)
 	}
 
@@ -344,6 +357,13 @@ func TestClaudeAdapterStreamingAndControlReply(t *testing.T) {
 }
 
 func TestClaudeStreamedTextIsNotRepeatedAndApprovalsEndWithTheTurn(t *testing.T) {
+	for _, cut := range []int{1, 3, 5} {
+		t.Run(fmt.Sprint(cut), func(t *testing.T) { checkClaudeStreamedTextIsNotRepeatedAndApprovalsEndWithTheTurn(t, cut) })
+	}
+}
+
+func checkClaudeStreamedTextIsNotRepeatedAndApprovalsEndWithTheTurn(t *testing.T, cut int) {
+	t.Setenv("WADA_TEST_SPLIT", fmt.Sprint(cut))
 	sess, err := NewClaudeProvider(ClaudeConfig{ID: "c"}).Start(t.Context(), helperOpts(t, "s_stream", "claude-stream"))
 	if err != nil {
 		t.Fatal(err)
@@ -384,9 +404,18 @@ func TestClaudeStreamedTextIsNotRepeatedAndApprovalsEndWithTheTurn(t *testing.T)
 }
 
 func TestHarnessProcessKeepsTheDaemonEnvironment(t *testing.T) {
+	for _, extras := range []int{0, 1, 5} {
+		t.Run(fmt.Sprint(extras), func(t *testing.T) { checkHarnessProcessKeepsTheDaemonEnvironment(t, extras) })
+	}
+}
+
+func checkHarnessProcessKeepsTheDaemonEnvironment(t *testing.T, extras int) {
 	opts := helperOpts(t, "s_env", "claude-env")
 	// Only the extra variables, as a profile's env arrives.
 	opts.Env = []string{"WADA_TEST_HARNESS=claude-env"}
+	for i := range extras {
+		opts.Env = append(opts.Env, fmt.Sprintf("EXTRA_%d=x", i))
+	}
 	sess, err := NewClaudeProvider(ClaudeConfig{ID: "c"}).Start(t.Context(), opts)
 	if err != nil {
 		t.Fatal(err)
@@ -415,22 +444,26 @@ func TestHarnessProcessKeepsTheDaemonEnvironment(t *testing.T) {
 }
 
 func TestClaudeMCPConfigFileIsPrivate(t *testing.T) {
-	m := MCPServer{Name: "wada", URL: "http://127.0.0.1:1/mcp", Token: "tok"}
-	path, err := writeClaudeMCPConfig(m)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer os.Remove(path)
-	info, err := os.Stat(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
-		t.Fatalf("mode = %v, want 0600", info.Mode().Perm())
-	}
-	data, err := os.ReadFile(path)
-	if err != nil || string(data) != claudeMCPConfig(m) {
-		t.Fatalf("file = %q, %v", data, err)
+	for _, token := range []string{"tok", "with spaces", "unicode-é"} {
+		t.Run(fmt.Sprint(token), func(t *testing.T) {
+			m := MCPServer{Name: "wada", URL: "http://127.0.0.1:1/mcp", Token: token}
+			path, err := writeClaudeMCPConfig(m)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer os.Remove(path)
+			info, err := os.Stat(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
+				t.Fatalf("mode = %v, want 0600", info.Mode().Perm())
+			}
+			data, err := os.ReadFile(path)
+			if err != nil || string(data) != claudeMCPConfig(m) {
+				t.Fatalf("file = %q, %v", data, err)
+			}
+		})
 	}
 }
 
@@ -475,11 +508,19 @@ func TestCodexAdapterTurnAndResume(t *testing.T) {
 	}
 
 	runTurn("first", "Codex done.")
-	runTurn("--second -m o3", "Codex resumed.")
+	for _, prompt := range []string{"--second -m o3", "--", "-", "--json", "-x with spaces"} {
+		runTurn(prompt, "Codex resumed.")
+	}
 }
 
 func TestManagedProcessKillCancelsHangingProcessTree(t *testing.T) {
-	setAbortGrace(t, 100*time.Millisecond)
+	for _, grace := range []time.Duration{50 * time.Millisecond, 100 * time.Millisecond, 200 * time.Millisecond} {
+		t.Run(fmt.Sprint(grace), func(t *testing.T) { checkManagedProcessKillCancelsHangingProcessTree(t, grace) })
+	}
+}
+
+func checkManagedProcessKillCancelsHangingProcessTree(t *testing.T, grace time.Duration) {
+	setAbortGrace(t, grace)
 	p := NewClaudeProvider(ClaudeConfig{ID: "hang", Name: "Hang"})
 	sess, err := p.Start(t.Context(), helperOpts(t, "s_hang", "hang"))
 	if err != nil {
@@ -579,8 +620,14 @@ func TestSendOnClosedSessionIsNotSent(t *testing.T) {
 }
 
 func TestACPHandshakeTimesOut(t *testing.T) {
+	for _, timeout := range []time.Duration{100 * time.Millisecond, 200 * time.Millisecond} {
+		t.Run(fmt.Sprint(timeout), func(t *testing.T) { checkACPHandshakeTimesOut(t, timeout) })
+	}
+}
+
+func checkACPHandshakeTimesOut(t *testing.T, timeout time.Duration) {
 	prev := acpHandshakeTimeout
-	acpHandshakeTimeout = 200 * time.Millisecond
+	acpHandshakeTimeout = timeout
 	t.Cleanup(func() { acpHandshakeTimeout = prev })
 	start := time.Now()
 	_, err := NewACPProvider(ACPConfig{ID: "a"}).Start(t.Context(), helperOpts(t, "s_hs", "hang"))
@@ -655,5 +702,132 @@ func TestMCPServerArguments(t *testing.T) {
 	servers := acpMCPServers(json.RawMessage(`{"agentCapabilities":{"mcpCapabilities":{"http":true}}}`), &m)
 	if b, _ := json.Marshal(servers); !strings.Contains(string(b), `"type":"http"`) || !strings.Contains(string(b), `"value":"Bearer tok"`) {
 		t.Fatalf("acp mcpServers = %s", b)
+	}
+}
+
+// 6785bcd: check every subset of offered ACP option kinds.
+func TestACPOptionSubsets(t *testing.T) {
+	for mask := range 16 {
+		w := acpPermissionWait{}
+		for i, field := range []*string{&w.allowOnce, &w.allowAll, &w.rejectOnce, &w.rejectAll} {
+			if mask&(1<<i) != 0 {
+				*field = []string{"once", "always", "no", "never"}[i]
+			}
+		}
+		for decision, priority := range map[protocol.Decision][2]string{
+			protocol.DecisionOnce:   {w.allowOnce, w.allowAll},
+			protocol.DecisionAlways: {w.allowAll, w.allowOnce},
+			protocol.DecisionReject: {w.rejectOnce, w.rejectAll},
+			"unknown":               {},
+		} {
+			want := priority[0]
+			if want == "" {
+				want = priority[1]
+			}
+			if got := w.option(decision); got != want {
+				t.Fatalf("mask %04b decision %s selected %q, want %q", mask, decision, got, want)
+			}
+		}
+	}
+}
+
+// 8af3251, 1ad8438: the actual command and list content survive translation.
+func FuzzACPToolResult(f *testing.F) {
+	f.Add("ls", "first", "second", true)
+	f.Add("", "", "", false)
+	f.Fuzz(func(t *testing.T, command, a, b string, failed bool) {
+		enc := func(v any) json.RawMessage {
+			data, err := json.Marshal(v)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return data
+		}
+		if !utf8.ValidString(command) || !utf8.ValidString(a) || !utf8.ValidString(b) {
+			return
+		}
+		if got := acpToolCommand(enc(map[string]string{"command": command})); got != command {
+			t.Fatalf("command %q", got)
+		}
+		var items []any
+		var want []string
+		for _, part := range []string{a, b} {
+			items = append(items, map[string]any{"type": "content", "content": map[string]string{"type": "text", "text": part}})
+			if part != "" {
+				want = append(want, part)
+			}
+		}
+		if len(want) == 0 {
+			want = []string{"fallback"}
+		}
+		status := "completed"
+		if failed {
+			status = "failed"
+		}
+		ev := acpToolFinished("id", "name", "shell", status, enc(items), enc("fallback"))
+		if ev.Kind != protocol.EventToolFinished || ev.Tool.ID != "id" || ev.Tool.Status != status || !slices.Equal(ev.Tool.Output, want) {
+			t.Fatalf("wrong result %+v", ev.Tool)
+		}
+	})
+}
+
+type replyBuffer struct{ strings.Builder }
+
+func (*replyBuffer) Close() error { return nil }
+
+func TestClaudeDecisionMatrix(t *testing.T) {
+	for _, decision := range []protocol.Decision{"", "unexpected", protocol.DecisionOnce, protocol.DecisionAlways, protocol.DecisionReject} {
+		for _, suggested := range []bool{false, true} {
+			for _, hasInput := range []bool{false, true} {
+				var sink replyBuffer
+				var req claudePermission
+				if suggested {
+					req.suggestions = json.RawMessage(`[{"type":"addRules"}]`)
+				}
+				if hasInput {
+					req.input = map[string]any{"command": "example"}
+				}
+				s := claudeSession{proc: &ManagedProcess{Stdin: &sink}, pending: map[string]claudePermission{"id": req}}
+				err := s.Reply(t.Context(), "id", decision)
+				valid := decision == protocol.DecisionOnce || decision == protocol.DecisionAlways || decision == protocol.DecisionReject
+				_, pending := s.pending["id"]
+				if (err == nil) != valid || pending == valid {
+					t.Fatalf("%q consumed wrong request", decision)
+				}
+				if !valid {
+					if sink.Len() != 0 {
+						t.Fatal("invalid reply sent")
+					}
+					continue
+				}
+				var frame struct {
+					Response struct {
+						Response struct {
+							Behavior, Message  string
+							UpdatedInput       map[string]any
+							UpdatedPermissions json.RawMessage
+						}
+					}
+				}
+				if err := json.Unmarshal([]byte(sink.String()), &frame); err != nil {
+					t.Fatal(err)
+				}
+				result := frame.Response.Response
+				if decision == protocol.DecisionReject {
+					if result.Behavior != "deny" || result.Message == "" || result.UpdatedInput != nil {
+						t.Fatal("invalid rejection")
+					}
+				} else if result.Behavior != "allow" || result.UpdatedInput == nil || len(result.UpdatedInput) != len(req.input) || result.UpdatedInput["command"] != req.input["command"] {
+					t.Fatal("input changed")
+				}
+				if (result.UpdatedPermissions != nil) != (suggested && decision == protocol.DecisionAlways) {
+					t.Fatal("wrong permission scope")
+				}
+				before := sink.Len()
+				if s.Reply(t.Context(), "id", decision) == nil || sink.Len() != before {
+					t.Fatal("repeated reply")
+				}
+			}
+		}
 	}
 }

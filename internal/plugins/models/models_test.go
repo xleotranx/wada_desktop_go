@@ -2,6 +2,7 @@ package models
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"testing"
 
@@ -80,27 +81,31 @@ func TestNewChatUsesTheChosenModel(t *testing.T) {
 }
 
 func TestAProfilesModelStandsInForTheChoice(t *testing.T) {
-	high := beta
-	high.Variant = "high"
-	st := &plugintest.Starter{Start: chat.Start{Profile: "chief", Model: high}}
-	_, p, _, c, _ := start(t, kerneltest.NewStore(), st.New)
-	tt := ui.NewTester(p.view, 900, 600)
-	tt.Frame()
-	if !tt.HasText("Beta · High") || tt.HasText("Alpha") || tt.HasText("Default") {
-		t.Fatalf("a profile's model %q", tt.Texts())
-	}
+	for _, provider := range []string{"claude", "codex", "acp"} {
+		t.Run(fmt.Sprint(provider), func(t *testing.T) {
+			high := beta
+			high.Variant = "high"
+			st := &plugintest.Starter{Start: chat.Start{Profile: "chief", Model: high}}
+			_, p, _, c, _ := start(t, kerneltest.NewStore(), st.New)
+			tt := ui.NewTester(p.view, 900, 600)
+			tt.Frame()
+			if !tt.HasText("Beta · High") || tt.HasText("Alpha") || tt.HasText("Default") {
+				t.Fatalf("a profile's model %q", tt.Texts())
+			}
 
-	st.Start = chat.Start{Provider: "claude"}
-	tt.Frame()
-	if len(tt.Texts()) != 0 {
-		t.Fatalf("an external harness shows a model: %q", tt.Texts())
-	}
+			st.Start = chat.Start{Provider: provider}
+			tt.Frame()
+			if len(tt.Texts()) != 0 {
+				t.Fatalf("an external harness shows a model: %q", tt.Texts())
+			}
 
-	c.Conv = chat.Conversation{Session: "s1", Model: alpha}
-	st.Start = chat.Start{Profile: "chief", Model: high}
-	tt.Frame()
-	if !tt.HasText("Alpha") {
-		t.Fatalf("a stored conversation %q", tt.Texts())
+			c.Conv = chat.Conversation{Session: "s1", Model: alpha}
+			st.Start = chat.Start{Profile: "chief", Model: high}
+			tt.Frame()
+			if !tt.HasText("Alpha") {
+				t.Fatalf("a stored conversation %q", tt.Texts())
+			}
+		})
 	}
 }
 

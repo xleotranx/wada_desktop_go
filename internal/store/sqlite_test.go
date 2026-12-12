@@ -3,12 +3,19 @@ package store
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
 )
 
 func TestOpenCreatesMigratesAndChecksVersion(t *testing.T) {
+	for _, value := range []string{"one", "", "dữ liệu"} {
+		t.Run(fmt.Sprint(value), func(t *testing.T) { checkOpenCreatesMigratesAndChecksVersion(t, value) })
+	}
+}
+
+func checkOpenCreatesMigratesAndChecksVersion(t *testing.T, value string) {
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "app.db")
 
@@ -23,14 +30,8 @@ func TestOpenCreatesMigratesAndChecksVersion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var mode string
-	if err := db.QueryRowContext(ctx, "PRAGMA journal_mode").Scan(&mode); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.EqualFold(mode, "wal") {
-		t.Fatalf("journal_mode = %q, want wal", mode)
-	}
-	if err := ExecTx(ctx, db, []Statement{{SQL: "INSERT INTO items (id, val) VALUES (?, ?)", Args: []any{"k1", "one"}}}); err != nil {
+	checkWritePragmas(t, db)
+	if err := ExecTx(ctx, db, []Statement{{SQL: "INSERT INTO items (id, val) VALUES (?, ?)", Args: []any{"k1", value}}}); err != nil {
 		t.Fatal(err)
 	}
 	db.Close()
@@ -47,12 +48,13 @@ func TestOpenCreatesMigratesAndChecksVersion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	checkWritePragmas(t, db)
 	var val string
 	var extra, version int
 	if err := db.QueryRowContext(ctx, "SELECT val, extra FROM items WHERE id = ?", "k1").Scan(&val, &extra); err != nil {
 		t.Fatal(err)
 	}
-	if val != "one" || extra != 7 {
+	if val != value || extra != 7 {
 		t.Fatalf("migrated row = (%q, %d)", val, extra)
 	}
 	if err := db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
@@ -63,6 +65,14 @@ func TestOpenCreatesMigratesAndChecksVersion(t *testing.T) {
 	}
 	db.Close()
 
+	// The connection-local synchronization setting must also survive
+	// reopening when no migration runs.
+	db, err = Open(ctx, path, "test", v2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkWritePragmas(t, db)
+	db.Close()
 	// Future schema version is refused.
 	if db, err := Open(ctx, path, "test", v1); err == nil {
 		db.Close()
@@ -71,13 +81,19 @@ func TestOpenCreatesMigratesAndChecksVersion(t *testing.T) {
 }
 
 func TestOpenRefusesForeignNonEmptyDatabase(t *testing.T) {
+	for _, schema := range []string{"CREATE TABLE other (x TEXT)", "CREATE TABLE items (id TEXT PRIMARY KEY)"} {
+		t.Run(fmt.Sprint(schema), func(t *testing.T) { checkOpenRefusesForeignNonEmptyDatabase(t, schema) })
+	}
+}
+
+func checkOpenRefusesForeignNonEmptyDatabase(t *testing.T, schema string) {
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "foreign.db")
 	raw, err := sql.Open("sqlite", path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := raw.ExecContext(ctx, "CREATE TABLE other (x TEXT)"); err != nil {
+	if _, err := raw.ExecContext(ctx, schema); err != nil {
 		t.Fatal(err)
 	}
 	raw.Close()
@@ -123,5 +139,21 @@ func TestExecTxRollsBackOnFailure(t *testing.T) {
 	}
 	if count != 0 {
 		t.Fatalf("rollback left %d rows", count)
+	}
+}
+
+func checkWritePragmas(t *testing.T, db *sql.DB) {
+	t.Helper()
+	ctx := t.Context()
+	var mode string
+	if err := db.QueryRowContext(ctx, "PRAGMA journal_mode").Scan(&mode); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.EqualFold(mode, "wal") {
+		t.Fatalf("journal_mode = %q, want wal", mode)
+	}
+	var syncLevel int
+	if err := db.QueryRowContext(ctx, "PRAGMA synchronous").Scan(&syncLevel); err != nil || syncLevel != 1 {
+		t.Fatalf("synchronous = %d, want NORMAL (%v)", syncLevel, err)
 	}
 }

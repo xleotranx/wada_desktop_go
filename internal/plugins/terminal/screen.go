@@ -317,13 +317,13 @@ func (s *screen) handleCSI(params string, cmd rune) {
 	case 'A':
 		s.cy = max(0, s.cy-csiParam(params, 0, 1))
 	case 'B':
-		s.cy = min(s.rows-1, s.cy+csiParam(params, 0, 1))
+		s.cy = min(s.rows-1, s.cy+min(s.rows, csiParam(params, 0, 1)))
 	case 'C':
-		s.cx = min(s.cols-1, s.cx+csiParam(params, 0, 1))
+		s.cx = min(s.cols-1, s.cx+min(s.cols, csiParam(params, 0, 1)))
 	case 'D':
 		s.cx = max(0, s.cx-csiParam(params, 0, 1))
 	case 'E':
-		s.cy = min(s.rows-1, s.cy+csiParam(params, 0, 1))
+		s.cy = min(s.rows-1, s.cy+min(s.rows, csiParam(params, 0, 1)))
 		s.cx = 0
 	case 'F':
 		s.cy = max(0, s.cy-csiParam(params, 0, 1))
@@ -374,7 +374,7 @@ func (s *screen) handleCSI(params string, cmd rune) {
 	case 'P':
 		s.deleteChars(csiParam(params, 0, 1))
 	case 'X':
-		clearRowRange(s.grid[s.cy], s.cx, s.cx+csiParam(params, 0, 1))
+		clearRowRange(s.grid[s.cy], s.cx, s.cx+min(s.cols, csiParam(params, 0, 1)))
 	case 'S':
 		for range min(csiParam(params, 0, 1), s.rows) {
 			if !s.altScreen && len(s.grid) > 0 {

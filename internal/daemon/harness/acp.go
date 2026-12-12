@@ -61,19 +61,13 @@ type acpPermissionWait struct {
 // option is the optionId the agent offered for decision, preferring the
 // narrowest kind, or "" when it offered none that fits.
 func (w acpPermissionWait) option(decision protocol.Decision) string {
-	var choices []string
 	switch decision {
 	case protocol.DecisionOnce:
-		choices = []string{w.allowOnce, w.allowAll}
+		return cmp.Or(w.allowOnce, w.allowAll)
 	case protocol.DecisionAlways:
-		choices = []string{w.allowAll, w.allowOnce}
+		return cmp.Or(w.allowAll, w.allowOnce)
 	case protocol.DecisionReject:
-		choices = []string{w.rejectOnce, w.rejectAll}
-	}
-	for _, c := range choices {
-		if c != "" {
-			return c
-		}
+		return cmp.Or(w.rejectOnce, w.rejectAll)
 	}
 	return ""
 }

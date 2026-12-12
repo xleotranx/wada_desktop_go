@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	gitpatch "wada-desktop-go/internal/daemon/patch"
 	"wada-desktop-go/internal/protocol"
 )
 
@@ -300,7 +301,7 @@ func (m *Manager) DiffAgainst(ctx context.Context, dir, base string) ([]protocol
 		if len(patch) > maxPatchBytes {
 			patch = patch[:maxPatchBytes] + "\n... [truncated]"
 		}
-		added, removed := countPatchLines(patch)
+		added, removed := gitpatch.CountLines(patch)
 		changes = append(changes, protocol.FileChange{Path: rel, Status: status, Added: added, Removed: removed, Patch: patch})
 	}
 	if out, err := gitOut(ctx, dir, "ls-files", "--others", "--exclude-standard", "-z"); err == nil {

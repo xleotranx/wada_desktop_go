@@ -73,28 +73,30 @@ function subscribeOK(req: Envelope): Envelope | undefined {
 }
 
 describe("WadaClient", () => {
-  it("uses the session continuation cursor", async () => {
+  it.each(["older", "a/b+=", "cursor-2"])("uses the session continuation cursor [%s]", async (cursor) => {
     const cli = new WadaClient({ endpoint: "ws://host:6767" });
-    const call = vi.spyOn(cli, "call").mockResolvedValueOnce({ sessions: [{ id: "recent" }], next: "older" })
+    const call = vi.spyOn(cli, "call").mockResolvedValueOnce({ sessions: [{ id: "recent" }], next: cursor })
       .mockResolvedValueOnce({ sessions: [{ id: "old" }] });
     const first = await cli.listSessions();
     const second = await cli.listSessions(first.next);
-    expect(call).toHaveBeenNthCalledWith(2, "agent.sessions.list", { cursor: "older" });
+    expect(call).toHaveBeenNthCalledWith(2, "agent.sessions.list", { cursor: cursor });
     expect(second.sessions.map((session) => session.id)).toEqual(["old"]);
   });
 
-  it("reassembles a transcript fragment across a UTF-8 character boundary", async () => {
+  it("reassembles a transcript fragment across every byte boundary", async () => {
     const cli = new WadaClient({ endpoint: "ws://host:6767" });
-    const message = { id: "large", role: "assistant", text: "🦉" };
+    const message = { id: "large", role: "assistant", text: "é漢🦉" };
     const bytes = new TextEncoder().encode(JSON.stringify(message));
-    const cut = bytes.indexOf(0xf0) + 1;
     const encode = (part: Uint8Array) => btoa(String.fromCharCode(...part));
-    const call = vi.spyOn(cli, "call")
-      .mockResolvedValueOnce({ messages: [{ id: "first", role: "user", text: "hello" }], nextIndex: 1, more: true })
-      .mockResolvedValueOnce({ fragment: encode(bytes.subarray(0, cut)), nextIndex: 1, nextOffset: cut, more: true })
-      .mockResolvedValueOnce({ fragment: encode(bytes.subarray(cut)) });
-    expect(await cli.getMessages("chat")).toEqual([{ id: "first", role: "user", text: "hello" }, message]);
-    expect(call).toHaveBeenNthCalledWith(3, "agent.session.messages.page", { session: "chat", index: 1, offset: cut });
+    for (let cut = 1; cut < bytes.length; cut++) {
+      const call = vi.spyOn(cli, "call")
+        .mockResolvedValueOnce({ messages: [{ id: "first", role: "user", text: "hello" }], nextIndex: 1, more: true })
+        .mockResolvedValueOnce({ fragment: encode(bytes.subarray(0, cut)), nextIndex: 1, nextOffset: cut, more: true })
+        .mockResolvedValueOnce({ fragment: encode(bytes.subarray(cut)) });
+      expect(await cli.getMessages("chat")).toEqual([{ id: "first", role: "user", text: "hello" }, message]);
+      expect(call).toHaveBeenNthCalledWith(3, "agent.session.messages.page", { session: "chat", index: 1, offset: cut });
+      call.mockRestore();
+    }
   });
 
   beforeEach(() => {
@@ -119,22 +121,60 @@ describe("WadaClient", () => {
     return { cli, statuses };
   }
 
-  it("reports a connection that stops answering pings as disconnected", async () => {
+  it("does not replay unconfirmed mutations after a connection loss", async () => {
+    for (const mutate of [
+      (c: WadaClient) => c.sendMessage("s", "text"),
+      (c: WadaClient) => c.abortSession("s"),
+      (c: WadaClient) => c.answerInteraction({ session: "s", id: "i", value: "yes" }),
+      (c: WadaClient) => c.replyApproval("s", "a", "once"),
+    ]) {
+      FakeSocket.reply = subscribeOK;
+      const { cli } = await connectWithFakeTimers();
+      const socket = FakeSocket.last;
+      socket.requests.length = 0;
+      FakeSocket.reply = () => undefined;
+      const rejected = expect(mutate(cli)).rejects.toThrow();
+      await vi.advanceTimersByTimeAsync(1);
+      socket.close();
+      await rejected;
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(socket.requests).toHaveLength(1);
+      expect(FakeSocket.last).toBe(socket);
+      cli.close();
+      vi.useRealTimers();
+    }
+  });
+
+  it("leaves the inbox directory empty and gives explicit workspaces precedence", async () => {
+    const cli = new WadaClient({ endpoint: "ws://host:6767" });
+    const call = vi.spyOn(cli, "call").mockResolvedValue({});
+    for (const directory of ["", "../project", "/a b"]) {
+      for (const workspace of ["", "w"]) {
+        await cli.createSession(directory, undefined, "ask", { workspace });
+        expect(call).toHaveBeenLastCalledWith("agent.session.create", expect.objectContaining({
+          directory: workspace ? undefined : directory, workspace: workspace || undefined,
+        }));
+      }
+    }
+  });
+
+  it.each([0, 1, 3])("reports a connection that stops answering pings as disconnected [%s]", async (healthy) => {
     const { statuses } = await connectWithFakeTimers();
+    await vi.advanceTimersByTimeAsync(healthy * 20_000);
     FakeSocket.answerPings = false;
     await vi.advanceTimersByTimeAsync(25_000);
     expect(statuses).toEqual(["connected", "disconnected"]);
   });
 
-  it("keeps a connection that answers its pings", async () => {
+  it.each([20_000, 60_000, 180_000])("keeps a connection that answers its pings [%s]", async (elapsed) => {
     const { cli, statuses } = await connectWithFakeTimers();
-    await vi.advanceTimersByTimeAsync(60_000);
+    await vi.advanceTimersByTimeAsync(elapsed);
     expect(statuses).toEqual(["connected"]);
     cli.close();
   });
 
-  it("speaks rpc.request and subscribes during connect", async () => {
-    const cli = new WadaClient({ endpoint: "ws://host:6767" });
+  it.each(["ws://host:6767", "ws://host:6767/ws", "wss://example.test"])("speaks rpc.request and subscribes during connect [%s]", async (endpoint) => {
+    const cli = new WadaClient({ endpoint });
     const info = await cli.connect();
     expect(info.serverId).toBe("srv");
     expect(cli.subID).toBe("sub_1");
@@ -142,17 +182,17 @@ describe("WadaClient", () => {
     cli.close();
   });
 
-  it("closes the socket when connect fails after the handshake", async () => {
-    FakeSocket.reply = () => ({ type: ENV_RPC_RESPONSE, error: { code: "internal", message: "boom" } });
+  it.each(["internal", "unauthorized", "not_found"])("closes the socket when connect fails after the handshake [%s]", async (code) => {
+    FakeSocket.reply = () => ({ type: ENV_RPC_RESPONSE, error: { code, message: "boom" } });
     const cli = new WadaClient({ endpoint: "ws://host:6767" });
     const statuses: string[] = [];
     cli.onStatus((st) => statuses.push(st));
-    await expect(cli.connect()).rejects.toThrow("internal: boom");
+    await expect(cli.connect()).rejects.toThrow(`${code}: boom`);
     expect(FakeSocket.last.closeCalls).toBeGreaterThan(0);
     expect(statuses).toEqual([]);
   });
 
-  it("closes a socket it gives up on and ignores what it delivers later", async () => {
+  it.each(["turn_started", "turn_succeeded", "approval_requested"])("closes a socket it gives up on and ignores what it delivers later [%s]", async (kind) => {
     const cli = new WadaClient({ endpoint: "ws://host:6767" });
     await cli.connect();
     const ws = FakeSocket.last;
@@ -166,7 +206,7 @@ describe("WadaClient", () => {
     // The close that follows the error must not report a second disconnect.
     expect(statuses).toEqual(["disconnected"]);
 
-    ws.deliver({ type: ENV_EVENT, payload: { kind: "turn_started", session: "s" } });
+    ws.deliver({ type: ENV_EVENT, payload: { kind, session: "s" } });
     expect(events).toEqual([]);
   });
 
@@ -189,16 +229,16 @@ describe("WadaClient", () => {
     cli.close();
   });
 
-  it("delivers a terminal's snapshot before its live output", async () => {
+  it.each([1, 3, 127, 255])("delivers a terminal's snapshot before its live output [%s]", async (channel) => {
     FakeSocket.reply = (req) =>
       req.method === "terminal.attach"
-        ? { type: ENV_RPC_RESPONSE, payload: { channel: 3, info: { id: "t1" }, snapshot: btoa("snap") } }
+        ? { type: ENV_RPC_RESPONSE, payload: { channel, info: { id: "t1" }, snapshot: btoa("snap") } }
         : subscribeOK(req);
     const cli = new WadaClient({ endpoint: "ws://host:6767" });
     await cli.connect();
     const chunks: string[] = [];
     await cli.attachTerminal("t1", (c) => chunks.push(new TextDecoder().decode(c)));
-    FakeSocket.last.deliverBinary([0x01, 3, ..."live".split("").map((ch) => ch.charCodeAt(0))]);
+    FakeSocket.last.deliverBinary([0x01, channel, ..."live".split("").map((ch) => ch.charCodeAt(0))]);
     expect(chunks).toEqual(["snap", "live"]);
     cli.close();
   });

@@ -3,6 +3,7 @@ package client
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -34,6 +35,12 @@ func TestIsUnauthorized(t *testing.T) {
 }
 
 func TestDialOfferDoesNotFallBackToPlaintext(t *testing.T) {
+	for _, scheme := range []string{"http", "ws"} {
+		t.Run(fmt.Sprint(scheme), func(t *testing.T) { checkDialOfferDoesNotFallBackToPlaintext(t, scheme) })
+	}
+}
+
+func checkDialOfferDoesNotFallBackToPlaintext(t *testing.T, scheme string) {
 	relayServer := httptest.NewServer(http.NotFoundHandler())
 	defer relayServer.Close()
 	var directRequests atomic.Int32
@@ -44,7 +51,7 @@ func TestDialOfferDoesNotFallBackToPlaintext(t *testing.T) {
 	defer directServer.Close()
 
 	offer, err := relay.EncodeOffer(relay.Offer{
-		RelayURL: relayServer.URL, DirectURL: directServer.URL, ServerPubKey: relay.EncodeKey([32]byte{1}),
+		RelayURL: relayServer.URL, DirectURL: scheme + strings.TrimPrefix(directServer.URL, "http"), ServerPubKey: relay.EncodeKey([32]byte{1}),
 	})
 	if err != nil {
 		t.Fatal(err)

@@ -16,6 +16,27 @@ describe("saved hosts", () => {
     });
   });
 
+  it("preserves host identity and recency through every four-operation trace", () => {
+    const ids = ["a", "b"];
+    for (let trace = 0; trace < 4 ** 4; trace++) {
+      ids.forEach((id) => deleteHost(id));
+      const model = new Map<string, SavedHost>();
+      for (let step = 0; step < 4; step++) {
+        const op = (trace >> (step * 2)) & 3;
+        const id = ids[op % 2]!;
+        model.delete(id);
+        if (op < 2) {
+          const entry = { ...host(id, "Workstation"), addedAt: step };
+          model.set(id, entry);
+          upsertHost(entry);
+        } else {
+          deleteHost(id);
+        }
+        expect(loadSavedHosts()).toEqual([...model.values()].reverse());
+      }
+    }
+  });
+
   it("keeps two daemons that share a display name", () => {
     upsertHost(host("a", "My Workstation"));
     upsertHost(host("b", "My Workstation"));
@@ -52,8 +73,8 @@ describe("saved hosts", () => {
 
 });
 
-it("leaves the current connection alone while another host needs a password", async () => {
-  const target: SavedHost = { id: "second", name: "Second", mode: "direct", requiresPassword: true, addedAt: 0 };
+it.each(["second", "third", "remote-2"])("leaves the current connection alone while another host needs a password [%s]", async (id) => {
+  const target: SavedHost = { id, name: "Second", mode: "direct", requiresPassword: true, addedAt: 0 };
   let active = "first";
   const ask = vi.fn();
   const connect = vi.fn(async (host: SavedHost) => { active = host.id; });
@@ -62,5 +83,5 @@ it("leaves the current connection alone while another host needs a password", as
   expect(connect).not.toHaveBeenCalled();
   expect(active).toBe("first");
   await openSavedHost(target, "test-password", ask, connect);
-  expect(active).toBe("second");
+  expect(active).toBe(id);
 });

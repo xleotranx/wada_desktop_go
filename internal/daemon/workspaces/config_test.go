@@ -3,6 +3,7 @@ package workspaces
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -95,6 +96,12 @@ func TestAConfigRunsOnceTrustedWithItsPorts(t *testing.T) {
 }
 
 func TestSetupRunsToTheEndAndTeardownGuardsArchiving(t *testing.T) {
+	for _, force := range []bool{false, true} {
+		t.Run(fmt.Sprint(force), func(t *testing.T) { checkSetupRunsToTheEndAndTeardownGuardsArchiving(t, force) })
+	}
+}
+
+func checkSetupRunsToTheEndAndTeardownGuardsArchiving(t *testing.T, force bool) {
 	s, root := service(t), repo(t)
 	cfg := `{"setup": "echo set > setup.txt && echo ws=$WADA_WORKSPACE", "teardown": "test -f keep-going && echo bye > \"$WADA_PROJECT_ROOT/../teardown.txt\""}`
 	if err := os.WriteFile(filepath.Join(root, ConfigFile), []byte(cfg), 0o600); err != nil {
@@ -133,7 +140,7 @@ func TestSetupRunsToTheEndAndTeardownGuardsArchiving(t *testing.T) {
 	// The work in it was stopped before teardown, and the refusal says so.
 	stopErr := errors.New("conversation still running")
 	s.SetStopWork(func(context.Context, protocol.WorkspaceInfo) error { return stopErr })
-	if err := s.Archive(t.Context(), w.ID, true); !errors.Is(err, stopErr) {
+	if err := s.Archive(t.Context(), w.ID, force); !errors.Is(err, stopErr) {
 		t.Fatalf("forced archive after failed stop = %v", err)
 	}
 	if current, ok := s.Workspace(w.ID); !ok || current.Archived != 0 {
@@ -170,6 +177,12 @@ func TestSetupRunsToTheEndAndTeardownGuardsArchiving(t *testing.T) {
 }
 
 func TestAPullRequestCheckoutNeedsItsOwnTrust(t *testing.T) {
+	for _, command := range []string{"./scripts/setup.sh", "make setup"} {
+		t.Run(fmt.Sprint(command), func(t *testing.T) { checkAPullRequestCheckoutNeedsItsOwnTrust(t, command) })
+	}
+}
+
+func checkAPullRequestCheckoutNeedsItsOwnTrust(t *testing.T, command string) {
 	s := service(t)
 	dir, prDir := t.TempDir(), t.TempDir()
 	p, own, err := s.AddProject(t.Context(), dir)
@@ -180,7 +193,7 @@ func TestAPullRequestCheckoutNeedsItsOwnTrust(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg := []byte(`{"setup": "./scripts/setup.sh"}`)
+	cfg := fmt.Appendf(nil, `{"setup": %q}`, command)
 	for _, d := range []string{dir, prDir} {
 		if err := os.WriteFile(filepath.Join(d, ConfigFile), cfg, 0o600); err != nil {
 			t.Fatal(err)
@@ -202,5 +215,17 @@ func TestAPullRequestCheckoutNeedsItsOwnTrust(t *testing.T) {
 	}
 	if p2, _ := s.Project(p.ID); p2.ID == "" || s.projects[p.ID].TrustedConfig != l.Hash {
 		t.Fatal("trusting the project's own workspace didn't record the project's hash")
+	}
+}
+
+func TestConfigRunConditions(t *testing.T) {
+	for bits := range 8 {
+		l := Loaded{Found: bits&1 != 0, Trusted: bits&2 != 0}
+		if bits&4 != 0 {
+			l.Err = errors.New("invalid config")
+		}
+		if (l.Runnable() == nil) != (bits == 3) {
+			t.Fatalf("unexpected run eligibility %03b", bits)
+		}
 	}
 }

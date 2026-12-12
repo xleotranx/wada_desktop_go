@@ -16,13 +16,18 @@ func fit(list []tabs.Tab, active string, width float32) (shown, hidden []tabs.Ta
 	if width <= 0 || float32(len(list))*tabMinWidth <= width {
 		return list, nil
 	}
-	shown = slices.Clone(list)
-	for i := len(shown) - 1; i >= 0 && float32(len(shown))*tabMinWidth+overflowWidth > width; i-- {
-		if shown[i].ID == active {
-			continue
+	// Reserve one slot for the active tab if it falls outside the prefix.
+	// Keep the overflow menu's snapshot independent of the next frame.
+	n := max(0, int((width-overflowWidth)/tabMinWidth))
+	out := slices.Clone(list)
+	for i := n; i < len(out); i++ {
+		if out[i].ID == active {
+			n = max(1, n)
+			tab := out[i]
+			copy(out[n:i+1], out[n-1:i])
+			out[n-1] = tab
+			break
 		}
-		hidden = slices.Insert(hidden, 0, shown[i])
-		shown = slices.Delete(shown, i, i+1)
 	}
-	return shown, hidden
+	return out[:n:n], out[n:]
 }

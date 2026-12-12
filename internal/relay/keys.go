@@ -12,6 +12,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+
+	"wada-desktop-go/internal/privatefile"
 )
 
 const keypairFileName = "daemon-keypair.json"
@@ -75,7 +77,7 @@ func LoadOrCreateKeypair(dataDir string) (Keypair, error) {
 	if err != nil {
 		return Keypair{}, err
 	}
-	if err := writeAtomicFile(path, raw, 0o600); err != nil {
+	if err := privatefile.Write(path, raw); err != nil {
 		return Keypair{}, err
 	}
 	return kp, nil
@@ -149,26 +151,4 @@ func isValidServerHash(s string) bool {
 		}
 	}
 	return true
-}
-
-func writeAtomicFile(path string, data []byte, mode os.FileMode) error {
-	f, err := os.CreateTemp(filepath.Dir(path), ".tmp-*")
-	if err != nil {
-		return err
-	}
-	tmp := f.Name()
-	defer os.Remove(tmp)
-	if err = f.Chmod(mode); err == nil {
-		if _, err = f.Write(data); err == nil {
-			err = f.Sync()
-		}
-	}
-	closeErr := f.Close()
-	if err != nil {
-		return err
-	}
-	if closeErr != nil {
-		return closeErr
-	}
-	return os.Rename(tmp, path)
 }

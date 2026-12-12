@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -19,6 +20,12 @@ import (
 )
 
 func TestWorkersCallTheChiefToolsOverMCP(t *testing.T) {
+	for _, mode := range []string{"full", "ask"} {
+		t.Run(fmt.Sprint(mode), func(t *testing.T) { checkWorkersCallTheChiefToolsOverMCP(t, mode) })
+	}
+}
+
+func checkWorkersCallTheChiefToolsOverMCP(t *testing.T, mode string) {
 	dataDir := t.TempDir()
 	rt, err := pig.New(t.Context(), pig.Options{Root: filepath.Join(dataDir, "pig")})
 	if err != nil {
@@ -82,7 +89,7 @@ func TestWorkersCallTheChiefToolsOverMCP(t *testing.T) {
 		t.Fatalf("tools/list = %s", b)
 	}
 
-	const spawn = `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"spawn_agent","arguments":{"provider":"scripted","name":"child","mode":"full"}}}`
+	spawn := `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"spawn_agent","arguments":{"provider":"scripted","name":"child","mode":"` + mode + `"}}}`
 	result := func(call map[string]any) map[string]any {
 		value, _ := call["result"].(map[string]any)
 		return value

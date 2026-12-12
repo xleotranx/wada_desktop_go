@@ -251,3 +251,42 @@ func TestPendingRefreshRetainsQuestionsOnFailureAndRemovesSettled(t *testing.T) 
 		t.Fatalf("settled request or error remains: %q", tt.Texts())
 	}
 }
+
+func TestRepeatedQuestionRefresh(t *testing.T) {
+	for _, owner := range []agent.SessionID{"", "s", "child"} {
+		h, p, f, _ := start(t)
+		q := agent.Interaction{ID: "q", Session: owner, Title: "Pending", Kind: agent.Input}
+		p.agent = pendingAgent{Service: f, questions: []agent.Interaction{q}}
+		p.Open(agent.Session{ID: "s"})
+		h.Flush()
+		state := p.t.rows[0].interaction
+		state.value = "draft"
+		for _, fail := range []bool{false, true, true, false} {
+			next := pendingAgent{Service: f, questions: []agent.Interaction{q}}
+			if fail {
+				next.err = errors.New("offline")
+			}
+			p.agent = next
+			p.load()
+			h.Flush()
+			count := 0
+			for _, row := range p.t.rows {
+				if row.interaction != nil {
+					count++
+					if row.interaction != state || row.interaction.value != "draft" {
+						t.Fatal("lost edit")
+					}
+				}
+			}
+			if count != 1 {
+				t.Fatalf("owner %q failed %v: %d cards", owner, fail, count)
+			}
+		}
+		p.agent = pendingAgent{Service: f}
+		p.load()
+		h.Flush()
+		if p.t.waitingApproval() != (owner == "child") {
+			t.Fatalf("owner %q after empty snapshot: %v", owner, kinds(p))
+		}
+	}
+}

@@ -258,22 +258,26 @@ func TestOnlyTheLatestFoldersShowBeforeTyping(t *testing.T) {
 }
 
 func TestAWorktreeNamesItsProject(t *testing.T) {
-	ws := &plugintest.Workspace{Dirs: []string{"/w/notes"}, Extra: []agent.Workspace{{
-		ID: "wks:x", Project: "prj:/w/notes", Isolation: agent.IsolateWorktree,
-		Directory: "/t/notes-fix", Branch: "wada/fix", Title: "Fix the store", Created: 5}}}
-	var p *Plugin
-	h := kerneltest.New(t, ws.New, (&plugintest.Chat{}).New, kerneltest.Keep(&p, func() *Plugin { return &Plugin{} }))
-	h.Flush()
-	got := map[string]string{}
-	for _, it := range p.items() {
-		if it.Group == groupFolders {
-			got[it.Title] = it.Description
-		}
-	}
-	if d := got["Fix the store"]; !strings.HasPrefix(d, "Workspace of notes · ") {
-		t.Fatalf("the worktree reads %q", d)
-	}
-	if d := got["notes"]; strings.Contains(d, "Workspace of") {
-		t.Fatalf("the project reads %q", d)
+	for _, project := range []string{"notes", "work space", "ứng dụng"} {
+		t.Run(project, func(t *testing.T) {
+			ws := &plugintest.Workspace{Dirs: []string{"/w/" + project}, Extra: []agent.Workspace{{
+				ID: "wks:x", Project: agent.ProjectID("prj:/w/" + project), Isolation: agent.IsolateWorktree,
+				Directory: "/t/notes-fix", Branch: "wada/fix", Title: "Fix the store", Created: 5}}}
+			var p *Plugin
+			h := kerneltest.New(t, ws.New, (&plugintest.Chat{}).New, kerneltest.Keep(&p, func() *Plugin { return &Plugin{} }))
+			h.Flush()
+			got := map[string]string{}
+			for _, it := range p.items() {
+				if it.Group == groupFolders {
+					got[it.Title] = it.Description
+				}
+			}
+			if d := got["Fix the store"]; !strings.HasPrefix(d, "Workspace of "+project+" · ") {
+				t.Fatalf("the worktree reads %q", d)
+			}
+			if d := got[project]; strings.Contains(d, "Workspace of") {
+				t.Fatalf("the project reads %q", d)
+			}
+		})
 	}
 }

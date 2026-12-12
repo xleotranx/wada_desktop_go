@@ -344,6 +344,12 @@ func TestProvidesTerminalService(t *testing.T) {
 }
 
 func TestDaemonIsRequiredInSettings(t *testing.T) {
+	for _, width := range []int{850, 900, 1200} {
+		t.Run(fmt.Sprint(width), func(t *testing.T) { checkDaemonIsRequiredInSettings(t, width) })
+	}
+}
+
+func checkDaemonIsRequiredInSettings(t *testing.T, width int) {
 	store := kerneltest.NewStore()
 	if err := store.Save(t.Context(), []kernel.Value{{Namespace: "kernel", Key: "daemon", JSON: []byte("false")}}); err != nil {
 		t.Fatal(err)
@@ -368,7 +374,7 @@ func TestDaemonIsRequiredInSettings(t *testing.T) {
 	if i < 0 {
 		t.Fatal("the Settings page is missing")
 	}
-	tt := ui.NewTester(pages[i].Value.Render, 900, 700)
+	tt := ui.NewTester(pages[i].Value.Render, width, 700)
 	tt.Frame()
 	if err := tt.Click("Plugins"); err != nil {
 		t.Fatal(err)
@@ -401,6 +407,12 @@ func TestDaemonIsRequiredInSettings(t *testing.T) {
 }
 
 func TestDaemonSettingsPairingAndMultiHost(t *testing.T) {
+	for _, name := range []string{"remote-box", "dev 2", "máy"} {
+		t.Run(fmt.Sprint(name), func(t *testing.T) { checkDaemonSettingsPairingAndMultiHost(t, name) })
+	}
+}
+
+func checkDaemonSettingsPairingAndMultiHost(t *testing.T, name string) {
 	h, p, _, _, _ := startDaemonHarness(t)
 	hostFake := p.host.(*kittest.Host)
 
@@ -409,21 +421,21 @@ func TestDaemonSettingsPairingAndMultiHost(t *testing.T) {
 		return strings.Contains(hostFake.Copied, "#offer=")
 	})
 
-	p.remote.newName = "remote-box"
+	p.remote.newName = name
 	p.remote.newTarget = hostFake.Copied
 	p.addAndConnectHost()
 	waitFor(t, h, "remote host saved and reconnected", func() bool {
-		return len(p.remote.hosts) == 1 && p.remote.hosts[0].Name == "remote-box" && p.Status().State == agent.Ready
+		return len(p.remote.hosts) == 1 && p.remote.hosts[0].Name == name && p.Status().State == agent.Ready
 	})
 
 	tt := ui.NewTester(p.daemonSection, 520, 640)
 	tt.Frame()
-	for _, want := range []string{"remote-box", "Connected to remote-box", "Hosts", "Share this daemon", "Copy Pairing Link", "Add a host"} {
+	for _, want := range []string{name, "Connected to " + name, "Hosts", "Share this daemon", "Copy Pairing Link", "Add a host"} {
 		if !tt.HasText(want) {
 			t.Fatalf("daemonSection missing %q: %q", want, tt.Texts())
 		}
 	}
-	for _, choice := range []struct{ label, host string }{{"Use This Mac", ""}, {"Use remote-box", "remote-box"}} {
+	for _, choice := range []struct{ label, host string }{{"Use This Mac", ""}, {"Use " + name, name}} {
 		attempt := p.Status().Attempt
 		if err := tt.Click(choice.label); err != nil {
 			t.Fatal(err)
@@ -460,6 +472,12 @@ func TestAddHostDialogShowsItsOwnProblem(t *testing.T) {
 }
 
 func TestRefusedCredentialsStopRetryingAndAskForThePassword(t *testing.T) {
+	for _, password := range []string{"hunter2", "two words"} {
+		t.Run(fmt.Sprint(password), func(t *testing.T) { checkRefusedCredentialsStopRetryingAndAskForThePassword(t, password) })
+	}
+}
+
+func checkRefusedCredentialsStopRetryingAndAskForThePassword(t *testing.T, password string) {
 	var dials atomic.Int32
 	var p *Plugin
 	host := &kittest.Host{Data: t.TempDir()}
@@ -479,10 +497,10 @@ func TestRefusedCredentialsStopRetryingAndAskForThePassword(t *testing.T) {
 	}
 
 	_ = p.activeHost.Set("box")
-	p.remote.authPassword = "hunter2"
+	p.remote.authPassword = password
 	p.retryWithPassword()
 	waitFor(t, h, "redialed with the password", func() bool { return dials.Load() == 2 && p.remote.authFailed })
-	if p.remote.passwords["box"] != "hunter2" || p.remote.authPassword != "" {
+	if p.remote.passwords["box"] != password || p.remote.authPassword != "" {
 		t.Fatalf("passwords = %v, typed = %q", p.remote.passwords, p.remote.authPassword)
 	}
 	tt := ui.NewTester(p.daemonSection, 520, 640)
@@ -493,20 +511,32 @@ func TestRefusedCredentialsStopRetryingAndAskForThePassword(t *testing.T) {
 }
 
 func TestReplacingALoginCancelsThePreviousOne(t *testing.T) {
+	for _, kind := range []protocol.ProviderAuthType{protocol.ProviderAuthOAuth, protocol.ProviderAuthAPIKey} {
+		t.Run(fmt.Sprint(kind), func(t *testing.T) { checkReplacingALoginCancelsThePreviousOne(t, kind) })
+	}
+}
+
+func checkReplacingALoginCancelsThePreviousOne(t *testing.T, kind protocol.ProviderAuthType) {
 	h, p, _, _, backend := startDaemonHarness(t)
 	p.login("first-provider", protocol.ProviderAuthOAuth)
 	first := p.providers.loginID
-	p.login("second-provider", protocol.ProviderAuthOAuth)
+	p.login("second-provider", kind)
 	waitFor(t, h, "first login cancelled on the daemon", func() bool {
 		return slices.Contains(backend.cancelledLogins(), first)
 	})
 }
 
 func TestSetPasswordWithAnEmptyFieldClearsNothing(t *testing.T) {
+	for _, width := range []int{480, 520, 800} {
+		t.Run(fmt.Sprint(width), func(t *testing.T) { checkSetPasswordWithAnEmptyFieldClearsNothing(t, width) })
+	}
+}
+
+func checkSetPasswordWithAnEmptyFieldClearsNothing(t *testing.T, width int) {
 	h, p, _, _, _ := startDaemonHarness(t)
 	waitFor(t, h, "connected", func() bool { return p.Status().State == agent.Ready })
 	p.remote.passwordOpen = true
-	tt := ui.NewTester(p.daemonSection, 520, 900)
+	tt := ui.NewTester(p.daemonSection, width, 900)
 	tt.Frame()
 	if err := tt.Click("Save"); err != nil {
 		t.Fatal(err)
@@ -521,13 +551,35 @@ func TestSetPasswordWithAnEmptyFieldClearsNothing(t *testing.T) {
 // A refusal says once that the message was not sent, though the daemon's
 // own message says it too.
 func TestRefusedSendSaysItOnce(t *testing.T) {
+	for _, attempts := range []int{1, 2, 4} {
+		t.Run(fmt.Sprint(attempts), func(t *testing.T) { checkRefusedSendSaysItOnce(t, attempts) })
+	}
+}
+
+func checkRefusedSendSaysItOnce(t *testing.T, attempts int) {
 	h, p, _, _, _ := startDaemonHarness(t)
 	s := createChat(t, h, p, t.TempDir())
-	err := call(t, h, func(ctx context.Context) (error, error) {
-		_, err := p.Send(ctx, agent.Send{Session: s.ID, Text: "refuse"})
-		return err, nil
-	})
-	if !errors.Is(err, agent.ErrNotSent) || err.Error() != "the message was not sent: scripted refusal" {
-		t.Fatalf("err = %v", err)
+	for range attempts {
+		err := call(t, h, func(ctx context.Context) (error, error) {
+			_, err := p.Send(ctx, agent.Send{Session: s.ID, Text: "refuse"})
+			return err, nil
+		})
+		if !errors.Is(err, agent.ErrNotSent) || err.Error() != "the message was not sent: scripted refusal" {
+			t.Fatalf("err = %v", err)
+		}
+	}
+}
+
+func TestOfflineLoginReleasesState(t *testing.T) {
+	_, p, _, _, _ := startDaemonHarness(t)
+	run := p.run
+	p.run = nil
+	defer func() { p.run = run }()
+	for _, kind := range []protocol.ProviderAuthType{protocol.ProviderAuthAPIKey, protocol.ProviderAuthOAuth} {
+		p.providers.busy = true
+		p.login("offline", kind)
+		if p.providers.busy || p.providers.loginID != "" || p.providers.err != agent.ErrNotConnected.Error() {
+			t.Errorf("offline %s login left stale state", kind)
+		}
 	}
 }

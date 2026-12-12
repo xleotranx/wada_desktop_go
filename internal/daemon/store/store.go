@@ -324,19 +324,9 @@ func (s *Store) ReserveDelivery(ctx context.Context, r DeliveryReceipt) (bool, D
 	}
 	res, err := s.db.ExecContext(ctx,
 		`INSERT INTO delivery_receipts (session_id, message_id, request_hash, status, created_at) VALUES (?, ?, ?, ?, ?)
-		 ON CONFLICT(session_id, message_id) DO NOTHING`,
-		r.SessionID, r.MessageID, r.RequestHash, DeliveryPending, r.CreatedAt)
-	if err != nil {
-		return false, DeliveryReceipt{}, err
-	}
-	if n, err := res.RowsAffected(); err != nil {
-		return false, DeliveryReceipt{}, err
-	} else if n == 1 {
-		return true, DeliveryReceipt{}, nil
-	}
-	res, err = s.db.ExecContext(ctx,
-		`UPDATE delivery_receipts SET status = ? WHERE session_id = ? AND message_id = ? AND request_hash = ? AND status = ?`,
-		DeliveryPending, r.SessionID, r.MessageID, r.RequestHash, DeliveryRejected)
+		 ON CONFLICT(session_id, message_id) DO UPDATE SET status = excluded.status
+         WHERE delivery_receipts.request_hash = excluded.request_hash AND delivery_receipts.status = ?`,
+		r.SessionID, r.MessageID, r.RequestHash, DeliveryPending, r.CreatedAt, DeliveryRejected)
 	if err != nil {
 		return false, DeliveryReceipt{}, err
 	}
@@ -419,8 +409,8 @@ func (s *Store) FetchTimeline(ctx context.Context, sessionID string, epoch, afte
 	var rows *sql.Rows
 	if epoch > 0 {
 		rows, err = s.db.QueryContext(ctx,
-			`SELECT payload FROM timeline_events WHERE session_id = ? AND ((epoch = ? AND seq > ?) OR epoch > ?) ORDER BY epoch ASC, seq ASC LIMIT ?`,
-			sessionID, epoch, afterSeq, epoch, limit+1)
+			`SELECT payload FROM timeline_events WHERE session_id = ? AND (epoch, seq) > (?, ?) ORDER BY epoch ASC, seq ASC LIMIT ?`,
+			sessionID, epoch, afterSeq, limit+1)
 	} else {
 		rows, err = s.db.QueryContext(ctx,
 			`SELECT payload FROM timeline_events WHERE session_id = ? AND seq > ? ORDER BY epoch ASC, seq ASC LIMIT ?`,
@@ -431,6 +421,10 @@ func (s *Store) FetchTimeline(ctx context.Context, sessionID string, epoch, afte
 	}
 	defer rows.Close()
 	for rows.Next() {
+		if len(events) == limit {
+			hasMore = true
+			break
+		}
 		var raw string
 		if err := rows.Scan(&raw); err != nil {
 			return nil, 0, false, err
@@ -438,10 +432,6 @@ func (s *Store) FetchTimeline(ctx context.Context, sessionID string, epoch, afte
 		var ev protocol.Event
 		if err := json.Unmarshal([]byte(raw), &ev); err != nil {
 			return nil, 0, false, err
-		}
-		if len(events) == limit {
-			hasMore = true
-			break
 		}
 		currentEpoch = ev.Epoch
 		events = append(events, ev)

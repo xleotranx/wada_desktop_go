@@ -1,6 +1,7 @@
 package pig
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,10 +13,16 @@ import (
 )
 
 func TestPendingApprovalSurvivesRestart(t *testing.T) {
+	for _, filename := range []string{"hello.txt", "file with spaces.txt", "dữ liệu.txt"} {
+		t.Run(fmt.Sprint(filename), func(t *testing.T) { checkPendingApprovalSurvivesRestart(t, filename) })
+	}
+}
+
+func checkPendingApprovalSurvivesRestart(t *testing.T, filename string) {
 	t.Setenv("HOME", t.TempDir())
 	root := filepath.Join(t.TempDir(), "pig")
 	dir := t.TempDir()
-	target := filepath.Join(dir, "hello.txt")
+	target := filepath.Join(dir, filename)
 	if err := os.WriteFile(target, []byte("before\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -39,9 +46,9 @@ func TestPendingApprovalSurvivesRestart(t *testing.T) {
 	}
 
 	faux1.SetResponses([]ai.FauxResponseStep{
-		ai.FauxResponse{Content: []ai.FauxContentBlock{ai.FauxToolCall("write", map[string]any{"path": "hello.txt", "content": "after restart\n"}, nil)}, StopReason: "toolUse"},
+		ai.FauxResponse{Content: []ai.FauxContentBlock{ai.FauxToolCall("write", map[string]any{"path": filename, "content": "after restart\n"}, nil)}, StopReason: "toolUse"},
 	})
-	if _, err := rt.Send(t.Context(), protocol.SendRequest{Session: s.ID, Text: "Update hello.txt"}); err != nil {
+	if _, err := rt.Send(t.Context(), protocol.SendRequest{Session: s.ID, Text: "Update " + filename}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -162,5 +169,31 @@ func TestBuiltinOrchestrationSkillsAndExpand(t *testing.T) {
 		if err != nil || !strings.Contains(expanded, "<skill name=") || !strings.Contains(expanded, "spawn_agent") {
 			t.Fatalf("ExpandSkills(%s) = %q, err=%v", want, expanded, err)
 		}
+	}
+}
+
+func TestUnsignalledApprovalStaysPending(t *testing.T) {
+	rt, _ := newTestRuntime(t)
+	e, release, err := rt.acquire()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	rec := pendingApprovalRecord{Session: "s", Key: "pending", Approval: protocol.Approval{ID: "a", Session: "s"}}
+	if _, err := e.addPendingApproval(t.Context(), rec); err != nil {
+		t.Fatal(err)
+	}
+	for _, decision := range []protocol.Decision{protocol.DecisionOnce, protocol.DecisionAlways, protocol.DecisionReject} {
+		if err := rt.Reply(t.Context(), protocol.ReplyRequest{Session: "s", Approval: "a", Decision: decision}); err == nil {
+			t.Fatal("signalled a nonexistent task")
+		}
+		state, ok, err := readBlob[approvalsState](t.Context(), e.harness, approvalsDoc)
+		if err != nil || !ok || state.Pending["a"].Key != rec.Key {
+			t.Fatalf("reply removed the record after %s: %v", decision, err)
+		}
+	}
+	// Listing is a separate operation that prunes requests for vanished tasks.
+	if pending, err := rt.PendingApprovals(t.Context()); err != nil || len(pending) != 0 {
+		t.Fatalf("stale approvals: %+v, %v", pending, err)
 	}
 }

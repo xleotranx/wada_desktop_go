@@ -2,6 +2,7 @@ package modes
 
 import (
 	"errors"
+	"fmt"
 	"testing"
 
 	"wada-desktop-go/internal/contract/agent"
@@ -78,37 +79,47 @@ func TestTheChosenModeGoesWithEveryMessage(t *testing.T) {
 }
 
 func TestAProfilesModeStandsInForTheChoice(t *testing.T) {
-	st := &plugintest.Starter{Start: chat.Start{Profile: "chief", Mode: "plan"}}
-	h, p, a, c := start(t, kerneltest.NewStore(), st.New)
-	tt := picker(p)
-	if !tt.HasText("Plan") || tt.HasText("Build") {
-		t.Fatalf("a profile's mode %q", tt.Texts())
-	}
-	if tt.Click("Plan") == nil {
-		tt.Frame()
-		h.Flush()
-		if tt.HasText("Build") {
-			t.Fatal("a profile's mode opened the picker")
-		}
-	}
+	for _, provider := range []string{"claude", "codex", "acp"} {
+		t.Run(fmt.Sprint(provider), func(t *testing.T) {
+			st := &plugintest.Starter{Start: chat.Start{Profile: "chief", Mode: "plan"}}
+			h, p, a, c := start(t, kerneltest.NewStore(), st.New)
+			tt := picker(p)
+			if !tt.HasText("Plan") || tt.HasText("Build") {
+				t.Fatalf("a profile's mode %q", tt.Texts())
+			}
+			if tt.Click("Plan") == nil {
+				tt.Frame()
+				h.Flush()
+				if tt.HasText("Build") {
+					t.Fatal("a profile's mode opened the picker")
+				}
+			}
 
-	st.Start = chat.Start{Provider: "claude"}
-	if tt = picker(p); len(tt.Texts()) != 0 {
-		t.Fatalf("an external harness shows a mode: %q", tt.Texts())
-	}
+			st.Start = chat.Start{Provider: provider}
+			if tt = picker(p); len(tt.Texts()) != 0 {
+				t.Fatalf("an external harness shows a mode: %q", tt.Texts())
+			}
 
-	// A stored conversation has its own mode.
-	a.SessionModes = map[agent.SessionID]string{"s1": "build"}
-	c.Conv = chat.Conversation{Session: "s1"}
-	kernel.Emit(h, chat.Changed, c.Conv)
-	h.Flush()
-	st.Start = chat.Start{Profile: "chief", Mode: "plan"}
-	if tt = picker(p); !tt.HasText("Build") {
-		t.Fatalf("a stored conversation %q", tt.Texts())
+			// A stored conversation has its own mode.
+			a.SessionModes = map[agent.SessionID]string{"s1": "build"}
+			c.Conv = chat.Conversation{Session: "s1"}
+			kernel.Emit(h, chat.Changed, c.Conv)
+			h.Flush()
+			st.Start = chat.Start{Profile: "chief", Mode: "plan"}
+			if tt = picker(p); !tt.HasText("Build") {
+				t.Fatalf("a stored conversation %q", tt.Texts())
+			}
+		})
 	}
 }
 
 func TestEachConversationKeepsItsMode(t *testing.T) {
+	for _, visits := range []int{1, 2, 4} {
+		t.Run(fmt.Sprint(visits), func(t *testing.T) { checkEachConversationKeepsItsMode(t, visits) })
+	}
+}
+
+func checkEachConversationKeepsItsMode(t *testing.T, visits int) {
 	h, p, a, c := start(t, kerneltest.NewStore())
 	a.SessionModes = map[agent.SessionID]string{"s1": "plan", "s2": "build"}
 	open := func(id agent.SessionID) *ui.Tester {
@@ -133,15 +144,22 @@ func TestEachConversationKeepsItsMode(t *testing.T) {
 	if d := plugintest.Outgoing(t, h, chat.Draft{Session: "s1", Text: "hi"}); d.Mode != "build" {
 		t.Fatalf("s1's choice did not go: %+v", d)
 	}
-	if tt = open("s2"); !tt.HasText("Build") {
-		t.Fatalf("s2 %q", tt.Texts())
-	}
-	click(t, h, tt, "Build", "Plan")
-	if d := plugintest.Outgoing(t, h, chat.Draft{Text: "hi"}); d.Mode != "build" {
-		t.Fatalf("a conversation's choice became new chats': %+v", d)
-	}
-	if tt = open("s1"); !tt.HasText("Build") {
-		t.Fatalf("s1 lost its choice: %q", tt.Texts())
+	for visit := range visits {
+		tt = open("s2")
+		if visit == 0 {
+			if !tt.HasText("Build") {
+				t.Fatalf("s2 %q", tt.Texts())
+			}
+			click(t, h, tt, "Build", "Plan")
+		} else if !tt.HasText("Plan") {
+			t.Fatalf("s2 lost its choice on visit %d: %q", visit, tt.Texts())
+		}
+		if d := plugintest.Outgoing(t, h, chat.Draft{Text: "hi"}); d.Mode != "build" {
+			t.Fatalf("a conversation's choice became new chats': %+v", d)
+		}
+		if tt = open("s1"); !tt.HasText("Build") {
+			t.Fatalf("s1 lost its choice: %q", tt.Texts())
+		}
 	}
 
 	// A new chat shows and starts in new chats' mode.

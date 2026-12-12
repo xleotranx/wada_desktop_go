@@ -49,6 +49,12 @@ func (p *scriptedProvider) Start(context.Context, harness.SessionOptions) (harne
 }
 
 func TestWorkerSendStatusAndOutcome(t *testing.T) {
+	for _, command := range []string{"ls", "pwd -P", "đọc tệp"} {
+		t.Run(fmt.Sprint(command), func(t *testing.T) { checkWorkerSendStatusAndOutcome(t, command) })
+	}
+}
+
+func checkWorkerSendStatusAndOutcome(t *testing.T, command string) {
 	dataDir := t.TempDir()
 	rt, err := pig.New(t.Context(), pig.Options{Root: filepath.Join(dataDir, "pig")})
 	if err != nil {
@@ -116,7 +122,7 @@ func TestWorkerSendStatusAndOutcome(t *testing.T) {
 			t.Fatalf("the running turn's tool is not in the transcript: %+v", msgs)
 		}
 	}
-	sess.events <- protocol.Event{Kind: protocol.EventToolFinished, Tool: &protocol.Tool{ID: "t1", Command: "ls", Status: "completed"}}
+	sess.events <- protocol.Event{Kind: protocol.EventToolFinished, Tool: &protocol.Tool{ID: "t1", Command: command, Status: "completed"}}
 	sess.events <- protocol.Event{Kind: protocol.EventToolCalled, Tool: &protocol.Tool{ID: "t2", Name: "read", Command: "go.mod", Status: "running"}}
 	sess.events <- protocol.Event{Kind: protocol.EventToolFinished, Tool: &protocol.Tool{ID: "t2", Status: "completed"}}
 	sess.events <- protocol.Event{Kind: protocol.EventTurnSucceeded}
@@ -130,7 +136,7 @@ func TestWorkerSendStatusAndOutcome(t *testing.T) {
 			}
 		}
 	}
-	if got, want := fmt.Sprint(tools), "[bash ls completed read go.mod completed]"; got != want {
+	if got, want := fmt.Sprint(tools), "[bash "+command+" completed read go.mod completed]"; got != want {
 		t.Fatalf("worker tools = %s, want %s", got, want)
 	}
 	if last := msgs[len(msgs)-1]; last.ID != liveID {
@@ -217,8 +223,17 @@ func TestSpawnAfterCloseIsRefused(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := o.Close(); err != nil {
-		t.Fatal(err)
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Go(func() {
+			if err := o.Close(); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	if _, open := <-o.Events(); open {
+		t.Fatal("event stream still open after shutdown")
 	}
 	if _, err := o.spawnWorker(t.Context(), spawnWorkerArgs{Provider: "scripted", Directory: dataDir}); err == nil {
 		t.Fatal("spawn after Close succeeded")
@@ -229,6 +244,12 @@ func TestSpawnAfterCloseIsRefused(t *testing.T) {
 }
 
 func TestWorkerExitDuringTurnFailsTheTurn(t *testing.T) {
+	for _, prompt := range []string{"go", "multi\nline", "chạy"} {
+		t.Run(fmt.Sprint(prompt), func(t *testing.T) { checkWorkerExitDuringTurnFailsTheTurn(t, prompt) })
+	}
+}
+
+func checkWorkerExitDuringTurnFailsTheTurn(t *testing.T, prompt string) {
 	dataDir := t.TempDir()
 	rt, err := pig.New(t.Context(), pig.Options{Root: filepath.Join(dataDir, "pig")})
 	if err != nil {
@@ -255,7 +276,7 @@ func TestWorkerExitDuringTurnFailsTheTurn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := o.Send(t.Context(), protocol.SendRequest{Session: info.ID, Text: "go"}); err != nil {
+	if _, err := o.Send(t.Context(), protocol.SendRequest{Session: info.ID, Text: prompt}); err != nil {
 		t.Fatal(err)
 	}
 	sess.events <- protocol.Event{Kind: protocol.EventTurnStarted}
@@ -279,6 +300,12 @@ func TestWorkerExitDuringTurnFailsTheTurn(t *testing.T) {
 }
 
 func TestSpawnAgentStaysWithinTheConversation(t *testing.T) {
+	for _, subdir := range []string{"sub", "two words", "dự án"} {
+		t.Run(fmt.Sprint(subdir), func(t *testing.T) { checkSpawnAgentStaysWithinTheConversation(t, subdir) })
+	}
+}
+
+func checkSpawnAgentStaysWithinTheConversation(t *testing.T, subdir string) {
 	dataDir := t.TempDir()
 	rt, err := pig.New(t.Context(), pig.Options{Root: filepath.Join(dataDir, "pig")})
 	if err != nil {
@@ -301,7 +328,7 @@ func TestSpawnAgentStaysWithinTheConversation(t *testing.T) {
 		t.Fatal(err)
 	}
 	outside := t.TempDir()
-	if err := os.Mkdir(filepath.Join(folder, "sub"), 0o755); err != nil {
+	if err := os.Mkdir(filepath.Join(folder, subdir), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Symlink(outside, filepath.Join(folder, "escape")); err != nil {
@@ -326,10 +353,10 @@ func TestSpawnAgentStaysWithinTheConversation(t *testing.T) {
 	if err := spawn(true, `{"provider":"scripted","name":"b","mode":"full"}`); err != nil {
 		t.Fatal(err)
 	}
-	if err := spawn(false, `{"provider":"scripted","name":"c","directory":"sub"}`); err != nil {
+	if err := spawn(false, `{"provider":"scripted","name":"c","directory":"`+subdir+`"}`); err != nil {
 		t.Fatal(err)
 	}
-	if len(started) != 3 || started[0].Mode != "ask" || started[1].Mode != "full" || started[2].Directory != filepath.Join(folder, "sub") {
+	if len(started) != 3 || started[0].Mode != "ask" || started[1].Mode != "full" || started[2].Directory != filepath.Join(folder, subdir) {
 		t.Fatalf("started = %+v", started)
 	}
 	if err := spawn(false, `{"provider":"scripted","name":"f","directory":"escape"}`); err == nil {
@@ -355,6 +382,12 @@ func (p recordingProvider) Start(_ context.Context, opts harness.SessionOptions)
 }
 
 func TestDeletingAConversationStopsItsWorkers(t *testing.T) {
+	for _, running := range []bool{false, true} {
+		t.Run(fmt.Sprint(running), func(t *testing.T) { checkDeletingAConversationStopsItsWorkers(t, running) })
+	}
+}
+
+func checkDeletingAConversationStopsItsWorkers(t *testing.T, running bool) {
 	dataDir := t.TempDir()
 	rt, err := pig.New(t.Context(), pig.Options{Root: filepath.Join(dataDir, "pig")})
 	if err != nil {
@@ -380,6 +413,11 @@ func TestDeletingAConversationStopsItsWorkers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if running {
+		if _, err := o.Send(t.Context(), protocol.SendRequest{Session: info.ID, Text: "working"}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if err := o.Delete(t.Context(), parent.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -394,6 +432,12 @@ func TestDeletingAConversationStopsItsWorkers(t *testing.T) {
 // stop_agent ends a worker's process but keeps it and its transcript for
 // review; a stopped worker takes no more prompts.
 func TestStoppedWorkerStaysForReview(t *testing.T) {
+	for _, n := range []int{1, 2, 5} {
+		t.Run(fmt.Sprint(n), func(t *testing.T) { checkStoppedWorkerStaysForReview(t, n) })
+	}
+}
+
+func checkStoppedWorkerStaysForReview(t *testing.T, n int) {
 	dataDir := t.TempDir()
 	rt, err := pig.New(t.Context(), pig.Options{Root: filepath.Join(dataDir, "pig")})
 	if err != nil {
@@ -420,7 +464,9 @@ func TestStoppedWorkerStaysForReview(t *testing.T) {
 		t.Fatal(err)
 	}
 	sess.events <- protocol.Event{Kind: protocol.EventTurnStarted}
-	sess.events <- protocol.Event{Kind: protocol.EventToolCalled, Tool: &protocol.Tool{ID: "t1", Name: "bash", Command: "ls", Status: "running"}}
+	for i := range n {
+		sess.events <- protocol.Event{Kind: protocol.EventToolCalled, Tool: &protocol.Tool{ID: fmt.Sprint(i), Name: "bash", Command: "ls", Status: "running"}}
+	}
 
 	stop := o.ChiefTools(func() pig.ChiefContext { return pig.ChiefContext{SessionID: "parent", Dir: dataDir} })
 	var stopAgent pig.Tool
@@ -456,7 +502,7 @@ func TestStoppedWorkerStaysForReview(t *testing.T) {
 			}
 		}
 	}
-	if len(msgs) < 2 || tools != 1 {
+	if len(msgs) < 2 || tools != n {
 		t.Fatalf("messages after stop = %+v, want the prompt and the turn's tool", msgs)
 	}
 	if _, err := o.Send(t.Context(), protocol.SendRequest{Session: info.ID, Text: "more"}); !errors.Is(err, pig.ErrNotSent) {

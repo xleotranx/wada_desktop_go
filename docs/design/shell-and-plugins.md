@@ -79,7 +79,9 @@ section with the work panel's switch.
 - General backend questions appear as typed interaction cards: Yes/No, every
   offered selection, a text input, or a multiline editor. Submission disables the
   card until its answer completes; a failed answer is reported without retrying.
-  Questions are removed on success or when the turn settles.
+  A refresh keeps edits on pending questions and retains child requests.
+  A failed or unavailable read leaves existing questions in place. A successful
+  read removes settled questions belonging to this conversation.
 - A turn's steps show as they happen. A tool call reads in the present tense
   ("Running command") until it finishes, as while it waits for approval, or its
   turn ends; then in the past ("Ran command"), marked "Failed" when it ended in an
@@ -87,7 +89,9 @@ section with the work panel's switch.
   words or tool call through its last tool call — folds under one "Worked · N
   steps" header, closed, and the answer after it stands alone. Opening the header
   shows the steps as they were. Of the agent's words, only that answer offers
-  Copy; the user's messages always do.
+  Copy; the user's messages always do. The transcript reuses folded items
+  until a row is added, removed or changes kind, or the running state changes.
+  A tool preview reads the last six output lines from the end.
 - An answer that is arriving shows a word at a time, at an even pace that catches
   up with what came within 250 ms, 30 frames a second while the window is in front
   (`shell.Host.Foreground`) and 15 otherwise; with the system's reduced motion it
@@ -232,7 +236,8 @@ consumers keep it when the chat fails.
   new folders are among them; updates that land while it runs are applied again over
   what it read. `Loaded` is false until that has worked on the current connection. A conversation is listed while an active workspace is
   at its directory, newest first. Projects are listed by name with the inbox last,
-  workspaces in their projects' order, then oldest first. A failed read is tried
+  workspaces in their projects' order, then oldest first. The plugin rebuilds
+  its directory and project indexes when it orders the record. A failed read is tried
   again after the next finished turn. A listing that reached its end drops the
   conversations known before it that it no longer has; one that stopped early drops
   nothing. Another backend origin starts the copy over.
@@ -305,7 +310,8 @@ the `shell.Strip` view and its dialogs (`shell.Overlays`).
   its tab into the conversation. A draft with unsent text keeps its tab, and the
   conversation, or a new chat in another workspace, opens in a new one. A conversation announced on `chat.Started` after the
   user moved on opens in a background tab.
-- The strip shows one space at a time: the tabs of one workspace, then the page tabs,
+- The strip keeps the active tab visible when tabs overflow and preserves
+  the order of the other tabs in each list. It shows one space at a time: the tabs of one workspace, then the page tabs,
   which every space shows. A space is its workspace's directory; the inbox's
   directory and the agent's default (`""`) are one space, `""`. Showing a
   conversation or a draft makes its workspace the space; showing a page leaves the
@@ -782,6 +788,11 @@ space of its directory.
   reset (`ESC c`) and the fresh snapshot on the same channel, so the screen
   redraws instead of missing bytes. Closing a tab leaves its terminal running; Kill in its header ends it
   and closes the tab. A tab whose terminal the backend no longer lists closes.
+- **Worker capture.** The worker keeps 10,000 lines of history and captures
+  the requested suffix of history and screen text (200 lines by default).
+  Alternate-screen captures omit history. Reconnect replays up to 2,000
+  history lines on the main screen and all screen rows, including blank
+  rows below the cursor, so history scrolls out of view.
 - **Screen.** The buffer moves the cursor, erases, inserts and deletes lines and
   characters, scrolls, switches the alternate screen (`47`/`1047`/`1049`), saves
   and restores the cursor (`ESC 7`/`ESC 8`, `CSI s`/`CSI u`) and reverse-indexes

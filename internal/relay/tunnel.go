@@ -435,7 +435,7 @@ func (dc *DaemonConnector) runOnce(wsURL string) (registered bool, err error) {
 			case <-connCtx.Done():
 				return
 			case t := <-ticker.C:
-				if t.Sub(time.Unix(0, lastRecv.Load())) > relayDeadAfter {
+				if relaySilent(t, time.Unix(0, lastRecv.Load())) {
 					// Half-open: the relay stopped answering pings.
 					_ = ws.Close()
 					return
@@ -674,3 +674,5 @@ func newSessionID() ([SessionIDSize]byte, error) {
 	_, err := rand.Read(sid[:])
 	return sid, err
 }
+
+func relaySilent(now, lastReceived time.Time) bool { return now.Sub(lastReceived) > relayDeadAfter }

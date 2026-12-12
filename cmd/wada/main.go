@@ -178,20 +178,32 @@ func workDir(remote bool, dir string) (string, error) {
 // arguments, and returns the positional arguments.
 func parseInterspersed(fs *flag.FlagSet, args []string) ([]string, error) {
 	var pos []string
-	for {
-		if err := fs.Parse(args); err != nil {
-			return nil, err
-		}
-		args = fs.Args()
-		if len(args) == 0 {
-			return pos, nil
-		}
-		if args[0] == "--" {
+	// Let flag consume one option and its value at a time. Parsing the
+	// whole tail loses the distinction between a terminator and a value "--".
+	for len(args) > 0 {
+		arg := args[0]
+		if arg == "--" {
 			return append(pos, args[1:]...), nil
 		}
-		pos = append(pos, args[0])
-		args = args[1:]
+		if arg == "-" || !strings.HasPrefix(arg, "-") {
+			pos = append(pos, arg)
+			args = args[1:]
+			continue
+		}
+		n := 1
+		name, _, inline := strings.Cut(strings.TrimPrefix(strings.TrimPrefix(arg, "-"), "-"), "=")
+		if opt := fs.Lookup(name); opt != nil && !inline && len(args) > 1 {
+			boolean, ok := opt.Value.(interface{ IsBoolFlag() bool })
+			if !ok || !boolean.IsBoolFlag() {
+				n++
+			}
+		}
+		if err := fs.Parse(args[:n]); err != nil {
+			return nil, err
+		}
+		args = args[n:]
 	}
+	return pos, nil
 }
 
 // parseFlags parses fs from args, flags anywhere, and refuses an argument it
@@ -308,22 +320,11 @@ func runDaemonCmd(ctx context.Context, c *client.Client, args []string) error {
 					fmt.Fprintln(os.Stderr)
 					return string(raw), err
 				}
-				first, err := read("New daemon password: ")
+				confirmed, err := confirmPassword(read)
 				if err != nil {
 					return err
 				}
-				// Clearing takes --clear: an empty entry is a slip, not a request.
-				if first == "" {
-					return errors.New("no password entered; nothing changed (use --clear to remove the password)")
-				}
-				again, err := read("Repeat the password: ")
-				if err != nil {
-					return err
-				}
-				if again != first {
-					return errors.New("the passwords did not match; nothing changed")
-				}
-				target = first
+				target = confirmed
 			} else {
 				return fmt.Errorf("usage: wada daemon set-password (--password PW | --clear)")
 			}
@@ -604,7 +605,7 @@ func runTerminalCmd(ctx context.Context, c *client.Client, remote bool, args []s
 			return err
 		}
 		defer stream.Close()
-		stopResize := watchResize(inFD, stream)
+		stopResize := watchResize(inFD, stream.Resize)
 		defer stopResize()
 
 		if term.IsTerminal(inFD) {
@@ -910,4 +911,23 @@ func askInteraction(reader *bufio.Reader, in protocol.Interaction) protocol.Inte
 		ans.Cancelled = true
 	}
 	return ans
+}
+
+func confirmPassword(read func(string) (string, error)) (string, error) {
+	first, err := read("New daemon password: ")
+	if err != nil {
+		return "", err
+	}
+	// Clearing takes --clear: an empty entry is a slip, not a request.
+	if first == "" {
+		return "", errors.New("no password entered; nothing changed (use --clear to remove the password)")
+	}
+	again, err := read("Repeat the password: ")
+	if err != nil {
+		return "", err
+	}
+	if again != first {
+		return "", errors.New("the passwords did not match; nothing changed")
+	}
+	return first, nil
 }

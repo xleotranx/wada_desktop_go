@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	gitpatch "wada-desktop-go/internal/daemon/patch"
 	"wada-desktop-go/internal/protocol"
 )
 
@@ -323,20 +324,7 @@ func fileDiff(ctx context.Context, path string, before, after []byte) (string, i
 	patch := string(data)
 	patch = strings.ReplaceAll(patch, a, "a/"+path)
 	patch = strings.ReplaceAll(patch, b, "b/"+path)
-	// Only lines inside hunks count: a "---" or "+++" there is content, such
-	// as a removed "-- comment", not the file header.
-	added, removed, inHunk := 0, 0, false
-	for _, line := range strings.Split(patch, "\n") {
-		switch {
-		case strings.HasPrefix(line, "@@"):
-			inHunk = true
-		case !inHunk:
-		case strings.HasPrefix(line, "+"):
-			added++
-		case strings.HasPrefix(line, "-"):
-			removed++
-		}
-	}
+	added, removed := gitpatch.CountLines(patch)
 	return patch, added, removed, nil
 }
 

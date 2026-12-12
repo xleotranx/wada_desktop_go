@@ -3,6 +3,7 @@ package terminal
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"strings"
@@ -72,13 +73,19 @@ func startFakeTerm(t *testing.T, w *Worker, p PTY) *termProc {
 }
 
 func TestAttachSnapshotPrecedesLaterOutput(t *testing.T) {
+	for _, prefix := range []string{"before", "before more", "trước"} {
+		t.Run(fmt.Sprint(prefix), func(t *testing.T) { checkAttachSnapshotPrecedesLaterOutput(t, prefix) })
+	}
+}
+
+func checkAttachSnapshotPrecedesLaterOutput(t *testing.T, prefix string) {
 	w := &Worker{conns: map[*workerConn]struct{}{}, terms: map[string]*termProc{}}
 	p := newChanPTY()
 	tp := startFakeTerm(t, w, p)
 
-	p.out <- []byte("before ")
+	p.out <- []byte(prefix + " ")
 	deadline := time.Now().Add(5 * time.Second)
-	for !strings.Contains(tp.vt.CaptureText(0), "before") {
+	for !strings.Contains(tp.vt.CaptureText(0), prefix) {
 		if time.Now().After(deadline) {
 			t.Fatal("first output never reached the screen")
 		}
@@ -126,7 +133,7 @@ func TestAttachSnapshotPrecedesLaterOutput(t *testing.T) {
 	}
 	var att attachResult
 	_ = json.Unmarshal(resp.Payload, &att)
-	if !strings.Contains(string(att.Snapshot), "before") || strings.Contains(string(att.Snapshot), "after") {
+	if !strings.Contains(string(att.Snapshot), prefix) || strings.Contains(string(att.Snapshot), "after") {
 		t.Fatalf("snapshot = %q", att.Snapshot)
 	}
 	out := <-frames
@@ -136,12 +143,18 @@ func TestAttachSnapshotPrecedesLaterOutput(t *testing.T) {
 }
 
 func TestInputToStalledTerminalDoesNotBlock(t *testing.T) {
+	for _, width := range []int{1, 128, 1024} {
+		t.Run(fmt.Sprint(width), func(t *testing.T) { checkInputToStalledTerminalDoesNotBlock(t, width) })
+	}
+}
+
+func checkInputToStalledTerminalDoesNotBlock(t *testing.T, width int) {
 	w := &Worker{conns: map[*workerConn]struct{}{}, terms: map[string]*termProc{}}
 	tp := startFakeTerm(t, w, newChanPTY())
 	done := make(chan error, 1)
 	go func() {
 		for range inputQueueLen + 2 {
-			if err := tp.queueInput([]byte("x")); err != nil {
+			if err := tp.queueInput(make([]byte, width)); err != nil {
 				done <- err
 				return
 			}

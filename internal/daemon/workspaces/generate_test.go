@@ -2,6 +2,7 @@ package workspaces
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -27,6 +28,12 @@ func (f *fakeModel) gen(_ context.Context, system, prompt string) (string, error
 }
 
 func TestAnUnnamedWorkspaceIsNamedFromItsFirstMessage(t *testing.T) {
+	for _, message := range []string{"the parser crashes on empty input", "fix a parse error", "sửa lỗi"} {
+		t.Run(fmt.Sprint(message), func(t *testing.T) { checkAnUnnamedWorkspaceIsNamedFromItsFirstMessage(t, message) })
+	}
+}
+
+func checkAnUnnamedWorkspaceIsNamedFromItsFirstMessage(t *testing.T, message string) {
 	s, root := service(t), repo(t)
 	p, _, err := s.AddProject(t.Context(), root)
 	if err != nil {
@@ -44,7 +51,7 @@ func TestAnUnnamedWorkspaceIsNamedFromItsFirstMessage(t *testing.T) {
 	if err := s.NameFromMessage(t.Context(), named.Directory, "anything", model.gen); err != nil || len(model.asked) != 0 {
 		t.Fatalf("a named workspace was renamed: %v %q", err, model.asked)
 	}
-	if err := s.NameFromMessage(t.Context(), w.Directory, "the parser crashes on empty input", model.gen); err != nil {
+	if err := s.NameFromMessage(t.Context(), w.Directory, message, model.gen); err != nil {
 		t.Fatal(err)
 	}
 	got, _ := s.Workspace(w.ID)

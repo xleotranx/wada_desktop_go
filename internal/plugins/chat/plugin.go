@@ -215,6 +215,7 @@ type read struct {
 	approvalsRead bool
 	messages      []agent.Message
 	interactions  []agent.Interaction
+	questionsRead bool
 	questionsErr  error
 	sum           uint64
 	running       bool // a turn the app did not see start is going
@@ -236,6 +237,7 @@ func (p *Plugin) load() {
 		r := read{messages: messages, sum: readSum(messages)}
 		if pending, ok := backend.(agent.PendingInteractions); ok && err == nil {
 			r.interactions, r.questionsErr = pending.Pending(ctx, id)
+			r.questionsRead = r.questionsErr == nil
 		}
 		if turns, ok := backend.(agent.TurnState); ok && err == nil {
 			r.running, _ = turns.Running(ctx, id)
@@ -268,47 +270,43 @@ func (p *Plugin) load() {
 		// failed: this one worked.
 		var notes []*row
 		var requests []*row
-		questions := map[agent.InteractionID]*row{}
-		snapshotApprovals := r.approvalsRead
-		for _, r := range p.t.rows {
-			if (!snapshotApprovals && r.approval != nil && r.approval.Session != "") || (r.interaction != nil && r.interaction.request.Session != "") {
-				requests = append(requests, r)
-			}
-			if r.kind == rowNote && !r.loadFailed {
-				notes = append(notes, r)
-			}
-			if r.interaction != nil {
-				questions[r.interaction.request.ID] = r
-			}
+		// The snapshot covers this conversation only. Keep edits on surviving
+		// questions, child requests, and all questions if the read failed.
+		pending := make(map[agent.InteractionID]bool, len(r.interactions))
+		for _, q := range r.interactions {
+			pending[q.ID] = true
 		}
-		if r.questionsErr != nil {
-			// A failed form read says nothing about which requests settled.
-			r.interactions = nil
-			for _, row := range p.t.rows {
-				if row.interaction != nil {
-					r.interactions = append(r.interactions, row.interaction.request)
+		for _, old := range p.t.rows {
+			switch {
+			case old.interaction != nil:
+				q := old.interaction.request
+				if !r.questionsRead || pending[q.ID] || q.Session != "" && q.Session != id {
+					requests = append(requests, old)
 				}
+			case !r.approvalsRead && old.approval != nil && old.approval.Session != "":
+				requests = append(requests, old)
+			case old.kind == rowNote && !old.loadFailed:
+				notes = append(notes, old)
 			}
 		}
 		p.t.load(r.messages, r.sum)
 		p.t.busy = r.running
 		p.t.rows = append(p.t.rows, notes...)
 		p.t.rows = append(p.t.rows, requests...)
+		if len(requests) > 0 {
+			p.t.read = 0
+		}
 		for _, approval := range r.approvals {
 			p.t.apply(agent.Event{Kind: agent.ApprovalRequested, Session: id, Approval: &approval})
 			if approval.Session == id {
 				p.t.busy = true
 			}
 		}
-		for _, q := range r.interactions {
-			if existing := questions[q.ID]; existing != nil {
-				p.t.rows = append(p.t.rows, existing)
-				p.t.read = 0
-				continue
+		if r.questionsErr == nil {
+			for _, q := range r.interactions {
+				p.t.apply(agent.Event{Kind: agent.InteractionRequested, Session: id, Interaction: &q})
 			}
-			p.t.apply(agent.Event{Kind: agent.InteractionRequested, Session: id, Interaction: &q})
-		}
-		if r.questionsErr != nil {
+		} else {
 			p.t.add(&row{kind: rowNote, text: "Questions did not load: " + r.questionsErr.Error(), loadFailed: true})
 		}
 	})

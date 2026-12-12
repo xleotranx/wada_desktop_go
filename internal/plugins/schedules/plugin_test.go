@@ -186,15 +186,19 @@ func TestHeartbeatsAndSchedules(t *testing.T) {
 // From the Schedules tab, a new schedule starts its conversations in the
 // space on show, not in the conversation the chat last had.
 func TestANewScheduleStartsInTheSpaceOnShow(t *testing.T) {
-	fa := &fakeSchedules{Agent: plugintest.NewAgent()}
-	fa.State = agent.Status{State: agent.Ready, Attempt: 1}
-	open := &plugintest.Tabs{Current: tabs.Tab{ID: "pane", Kind: tabs.Pane, Pane: PaneKind, Folder: "/repo/notes"}}
-	var p *Plugin
-	h := kerneltest.New(t, (&kittest.Host{Data: t.TempDir()}).New, fa.NewPlugin, (&plugintest.Chat{}).New, open.New,
-		kerneltest.Keep(&p, func() *Plugin { return &Plugin{} }))
-	h.Flush()
-	p.openNew(false)
-	if p.form.heartbeat || p.form.directory != "/repo/notes" {
-		t.Fatalf("form %+v", p.form)
+	for _, folder := range []string{"/repo/notes", "/temp/with spaces", "/repo/другой"} {
+		t.Run(folder, func(t *testing.T) {
+			fa := &fakeSchedules{Agent: plugintest.NewAgent()}
+			fa.State = agent.Status{State: agent.Ready, Attempt: 1}
+			open := &plugintest.Tabs{Current: tabs.Tab{ID: "pane", Kind: tabs.Pane, Pane: PaneKind, Folder: folder}}
+			var p *Plugin
+			h := kerneltest.New(t, (&kittest.Host{Data: t.TempDir()}).New, fa.NewPlugin, (&plugintest.Chat{}).New, open.New,
+				kerneltest.Keep(&p, func() *Plugin { return &Plugin{} }))
+			h.Flush()
+			p.openNew(false)
+			if p.form.heartbeat || p.form.directory != folder {
+				t.Fatalf("form %+v", p.form)
+			}
+		})
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -197,6 +198,18 @@ func TestDaemonServesStaticWebDirAndSPAFallback(t *testing.T) {
 	}
 	if code, body := get("/app.js"); code != http.StatusOK || !strings.Contains(body, "console.log") {
 		t.Fatalf("GET /app.js = %d %q", code, body)
+	}
+	if err := os.WriteFile(filepath.Join(dataDir, "outside.txt"), []byte("outside web root"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(dataDir, filepath.Join(webDir, "elsewhere")); err == nil {
+		for _, path := range []string{"/elsewhere/outside.txt", "/elsewhere/./outside.txt", "/elsewhere/%6futside.txt"} {
+			if _, body := get(path); strings.Contains(body, "outside web root") {
+				t.Errorf("%s left web root", path)
+			}
+		}
+	} else if runtime.GOOS != "windows" {
+		t.Fatal(err)
 	}
 	if code, body := get("/sessions/abc"); code != http.StatusOK || !strings.Contains(body, "Wada") {
 		t.Fatalf("GET /sessions/abc SPA fallback = %d %q", code, body)

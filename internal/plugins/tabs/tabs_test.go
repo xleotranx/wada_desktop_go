@@ -3,6 +3,7 @@ package tabs
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"testing"
 
@@ -623,10 +624,16 @@ func TestPanesOpenAsTabsInTheirSpace(t *testing.T) {
 }
 
 func TestPaneTabsCloseWhenTheirKindGoes(t *testing.T) {
+	for _, space := range []string{"/w/web", "/w/app", "/unregistered"} {
+		t.Run(fmt.Sprint(space), func(t *testing.T) { checkPaneTabsCloseWhenTheirKindGoes(t, space) })
+	}
+}
+
+func checkPaneTabsCloseWhenTheirKindGoes(t *testing.T, space string) {
 	runs := &runPages{}
 	f := start(t, nil, record(), runs.New)
 	f.open("s1")
-	if f.p.HasPane("runs.term") || f.p.Open("runs.term", "1", "/w/web") {
+	if f.p.HasPane("runs.term") || f.p.Open("runs.term", "1", space) {
 		t.Fatal("opened a pane that was never registered")
 	}
 	f.want(t, "[First]")
@@ -645,7 +652,7 @@ func TestPaneTabsCloseWhenTheirKindGoes(t *testing.T) {
 	}
 	f.want(t, "First", "[Terminal 1]")
 	scope.Dispose()
-	if f.p.HasPane("runs.term") || f.p.Open("runs.term", "2", "/w/web") {
+	if f.p.HasPane("runs.term") || f.p.Open("runs.term", "2", space) {
 		t.Fatal("opened a pane after its registration was disposed")
 	}
 	f.h.Flush()
@@ -722,27 +729,35 @@ func (a *busyAgent) PendingApprovals(_ context.Context, id agent.SessionID) ([]a
 // Turns that began before the app saw them, as before a restart or while it
 // was disconnected, show on their tabs once the backend is ready.
 func TestTabsCatchUpOnTurnsTheAppDidNotSeeStart(t *testing.T) {
-	f := start(t, nil, record())
-	f.open("s1")
-	f.chat.NewChat("")
-	f.open("s2")
-	f.h.Flush()
-	busy := &busyAgent{Service: f.a, running: map[agent.SessionID]bool{"s1": true, "s2": true}, waiting: map[agent.SessionID]bool{"s2": true}}
-	f.p.agent = busy
-	ready := func() {
-		kernel.Emit(f.h, agent.StatusChanged, agent.Status{State: agent.Ready})
-		f.h.Flush()
-	}
-	ready()
-	if f.tab("First").State != tabs.Working || f.tab("Second").State != tabs.Waiting {
-		t.Fatalf("after catching up: %v, %v", f.tab("First").State, f.tab("Second").State)
-	}
-	// Turns that ended unseen settle; a finished one left unread stays so.
-	f.a.Emit(agent.Event{Kind: agent.TurnSucceeded, Session: "s1"})
-	f.h.Flush()
-	busy.running, busy.waiting = nil, nil
-	ready()
-	if f.tab("First").State != tabs.Unread || f.tab("Second").State != tabs.Idle {
-		t.Fatalf("after the turns ended: %v, %v", f.tab("First").State, f.tab("Second").State)
+	for _, repeats := range []int{1, 2, 5} {
+		t.Run(fmt.Sprint(repeats), func(t *testing.T) {
+			f := start(t, nil, record())
+			f.open("s1")
+			f.chat.NewChat("")
+			f.open("s2")
+			f.h.Flush()
+			busy := &busyAgent{Service: f.a, running: map[agent.SessionID]bool{"s1": true, "s2": true}, waiting: map[agent.SessionID]bool{"s2": true}}
+			f.p.agent = busy
+			ready := func() {
+				kernel.Emit(f.h, agent.StatusChanged, agent.Status{State: agent.Ready})
+				f.h.Flush()
+			}
+			for range repeats {
+				ready()
+			}
+			if f.tab("First").State != tabs.Working || f.tab("Second").State != tabs.Waiting {
+				t.Fatalf("after catching up: %v, %v", f.tab("First").State, f.tab("Second").State)
+			}
+			// Turns that ended unseen settle; a finished one left unread stays so.
+			f.a.Emit(agent.Event{Kind: agent.TurnSucceeded, Session: "s1"})
+			f.h.Flush()
+			busy.running, busy.waiting = nil, nil
+			for range repeats {
+				ready()
+			}
+			if f.tab("First").State != tabs.Unread || f.tab("Second").State != tabs.Idle {
+				t.Fatalf("after the turns ended: %v, %v", f.tab("First").State, f.tab("Second").State)
+			}
+		})
 	}
 }

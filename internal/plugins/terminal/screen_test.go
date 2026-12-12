@@ -1,87 +1,119 @@
 package terminal
 
 import (
+	"fmt"
+	"math"
 	"strings"
 	"testing"
 )
 
 func TestScreenSkipsCharsetAndStringSequences(t *testing.T) {
+	for _, chunk := range []int{1, 2, 3, 8, 80} {
+		t.Run(fmt.Sprint(chunk), func(t *testing.T) { checkScreenSkipsCharsetAndStringSequences(t, chunk) })
+	}
+}
+
+func checkScreenSkipsCharsetAndStringSequences(t *testing.T, chunk int) {
 	s := newScreen(40, 5)
 	// tput sgr0 / ncurses reset, a DCS string, an APC string, ESC # 8 and
 	// ESC % G must leave no text behind.
-	s.Write([]byte("a\x1b(Bb\x1b)0c\x1bP1$r0m\x1b\\d\x1b_hidden\x1b\\e\x1b#8\x1b%Gf\x1b[0m"))
+	raw := []byte("a\x1b(Bb\x1b)0c\x1bP1$r0m\x1b\\d\x1b_hidden\x1b\\e\x1b#8\x1b%Gf\x1b[0m")
+	for len(raw) > 0 {
+		n := min(len(raw), chunk)
+		s.Write(raw[:n])
+		raw = raw[n:]
+	}
 	if got := s.Line(0); got != "abcdef" {
 		t.Fatalf("line = %q, want %q", got, "abcdef")
 	}
 }
 
 func TestScreenSaveRestoreCursorAndReverseIndex(t *testing.T) {
+	for _, offset := range []int{0, 1, 4} {
+		t.Run(fmt.Sprint(offset), func(t *testing.T) { checkScreenSaveRestoreCursorAndReverseIndex(t, offset) })
+	}
+}
+
+func checkScreenSaveRestoreCursorAndReverseIndex(t *testing.T, offset int) {
 	s := newScreen(10, 3)
-	s.Write([]byte("ab\x1b7cd\x1b8X"))
-	if got := s.Line(0); got != "abXd" {
+	prefix := strings.Repeat("x", offset)
+	s.Write([]byte(prefix + "ab\x1b7cd\x1b8X"))
+	if got := s.Line(0); got != prefix+"abXd" {
 		t.Fatalf("line = %q, want abXd", got)
 	}
 	s.Write([]byte("\x1b[1;1H\x1bMtop"))
-	if got := s.Lines(); got[0] != "top" || got[1] != "abXd" {
+	if got := s.Lines(); got[0] != "top" || got[1] != prefix+"abXd" {
 		t.Fatalf("lines after reverse index = %q", got)
 	}
 }
 
 func TestScreenWideRunesTakeTwoCells(t *testing.T) {
-	s := newScreen(6, 2)
-	s.Write([]byte("日本x"))
-	if got := s.Line(0); got != "日本x" {
-		t.Fatalf("line = %q", got)
-	}
-	if s.cx != 5 {
-		t.Fatalf("cursor column = %d, want 5", s.cx)
-	}
-	// A wide rune that does not fit at the end of a row wraps whole.
-	s.Write([]byte("語"))
-	if got := s.Lines(); got[0] != "日本x" || got[1] != "語" {
-		t.Fatalf("lines = %q", got)
-	}
-	// Overwriting half of a wide rune clears the other half.
-	s.Write([]byte("\x1b[1;2Hz"))
-	if got := s.Line(0); got != " z本x" {
-		t.Fatalf("line after overwrite = %q", got)
-	}
-	// Combining marks take no cell.
-	s.Write([]byte("\x1b[2J\x1b[1;1Hé!"))
-	if got := s.Line(0); got != "e!" {
-		t.Fatalf("line with combining mark = %q", got)
+	for _, wide := range []string{"日", "語", "漢", "한"} {
+		t.Run(fmt.Sprint(wide), func(t *testing.T) {
+			s := newScreen(6, 2)
+			s.Write([]byte(wide + "本x"))
+			if got := s.Line(0); got != wide+"本x" {
+				t.Fatalf("line = %q", got)
+			}
+			if s.cx != 5 {
+				t.Fatalf("cursor column = %d, want 5", s.cx)
+			}
+			// A wide rune that does not fit at the end of a row wraps whole.
+			s.Write([]byte("語"))
+			if got := s.Lines(); got[0] != wide+"本x" || got[1] != "語" {
+				t.Fatalf("lines = %q", got)
+			}
+			// Overwriting half of a wide rune clears the other half.
+			s.Write([]byte("\x1b[1;2Hz"))
+			if got := s.Line(0); got != " z本x" {
+				t.Fatalf("line after overwrite = %q", got)
+			}
+			// Combining marks take no cell.
+			s.Write([]byte("\x1b[2J\x1b[1;1Hé!"))
+			if got := s.Line(0); got != "e!" {
+				t.Fatalf("line with combining mark = %q", got)
+			}
+		})
 	}
 }
 
 func TestScreenLineAccessMatchesLines(t *testing.T) {
-	s := newScreen(20, 3)
-	for i := range 10 {
-		s.Write([]byte("line " + strings.Repeat("x", i) + "\r\n"))
-	}
-	all := s.Lines()
-	if s.LineCount() != len(all) {
-		t.Fatalf("LineCount = %d, len(Lines) = %d", s.LineCount(), len(all))
-	}
-	for i := range all {
-		if s.Line(i) != all[i] {
-			t.Fatalf("Line(%d) = %q, Lines()[%d] = %q", i, s.Line(i), i, all[i])
-		}
-	}
-	if all[0] != "line" || all[9] != "line xxxxxxxxx" {
-		t.Fatalf("lines = %q", all)
+	for _, rows := range []int{1, 3, 9, 11} {
+		t.Run(fmt.Sprint(rows), func(t *testing.T) {
+			s := newScreen(20, rows)
+			for i := range 10 {
+				s.Write([]byte("line " + strings.Repeat("x", i) + "\r\n"))
+			}
+			all := s.Lines()
+			if s.LineCount() != len(all) {
+				t.Fatalf("LineCount = %d, len(Lines) = %d", s.LineCount(), len(all))
+			}
+			for i := range all {
+				if s.Line(i) != all[i] {
+					t.Fatalf("Line(%d) = %q, Lines()[%d] = %q", i, s.Line(i), i, all[i])
+				}
+			}
+			if all[0] != "line" || all[9] != "line xxxxxxxxx" {
+				t.Fatalf("lines = %q", all)
+			}
+		})
 	}
 }
 
 func TestScreenShrinkKeepsCursorRow(t *testing.T) {
-	s := newScreen(20, 6)
-	s.Write([]byte("one\r\ntwo\r\nthree\r\nfour\r\n$ "))
-	s.Resize(10, 2)
-	lines := s.Lines()
-	if got := strings.Join(lines, "|"); got != "one|two|three|four|$" {
-		t.Fatalf("lines after shrink = %q", got)
-	}
-	if s.cy != 1 || s.Line(s.LineCount()-1) != "$" {
-		t.Fatalf("cursor row = %d, last line %q", s.cy, s.Line(s.LineCount()-1))
+	for _, height := range []int{1, 2, 3, 4} {
+		t.Run(fmt.Sprint(height), func(t *testing.T) {
+			s := newScreen(20, 6)
+			s.Write([]byte("one\r\ntwo\r\nthree\r\nfour\r\n$ "))
+			s.Resize(10, height)
+			lines := s.Lines()
+			if got := strings.Join(lines, "|"); got != "one|two|three|four|$" {
+				t.Fatalf("lines after shrink = %q", got)
+			}
+			if s.cy != height-1 || s.Line(s.LineCount()-1) != "$" {
+				t.Fatalf("cursor row = %d, last line %q", s.cy, s.Line(s.LineCount()-1))
+			}
+		})
 	}
 }
 
@@ -116,18 +148,28 @@ func TestLeavingAltScreenFitsTheMainScreenToTheCurrentSize(t *testing.T) {
 }
 
 func TestAltScreenKeepsTheSavedCursor(t *testing.T) {
-	s := newScreen(80, 10)
-	s.Write([]byte("\x1b[3;5H\x1b7")) // save the cursor at row 3, column 5
-	s.Write([]byte("\x1b[8;1H"))      // move elsewhere
-	s.Write([]byte("\x1b[?1049h\x1b[?1049l"))
-	s.Write([]byte("\x1b8"))
-	if s.cy != 2 || s.cx != 4 {
-		t.Fatalf("restored cursor = (%d,%d), want (2,4)", s.cy, s.cx)
+	for _, pos := range [][2]int{{1, 1}, {3, 5}, {10, 80}, {7, 24}} {
+		t.Run(fmt.Sprint(pos), func(t *testing.T) {
+			s := newScreen(80, 10)
+			s.Write(fmt.Appendf(nil, "\x1b[%d;%dH\x1b7", pos[0], pos[1]))
+			s.Write([]byte("\x1b[8;1H")) // move elsewhere
+			s.Write([]byte("\x1b[?1049h\x1b[?1049l"))
+			s.Write([]byte("\x1b8"))
+			if s.cy != pos[0]-1 || s.cx != pos[1]-1 {
+				t.Fatalf("restored cursor = (%d,%d)", s.cy, s.cx)
+			}
+		})
 	}
 }
 
 func TestScreenTUIEditingAndPrivateModes(t *testing.T) {
-	s := newScreen(20, 4)
+	for _, cols := range []int{20, 40, 80} {
+		t.Run(fmt.Sprint(cols), func(t *testing.T) { checkScreenTUIEditingAndPrivateModes(t, cols) })
+	}
+}
+
+func checkScreenTUIEditingAndPrivateModes(t *testing.T, cols int) {
+	s := newScreen(cols, 4)
 	s.Write([]byte("abcdef\x1b[1;3H\x1b[2P")) // delete 2 chars at col 3 -> "abef"
 	if got := s.Line(0); got != "abef" {
 		t.Fatalf("after DCH = %q, want abef", got)
@@ -184,4 +226,29 @@ func TestScreenKittyKeyboardSequencesKeepTheCursor(t *testing.T) {
 	if got := s.Line(0); got != "Y" {
 		t.Fatalf("line = %q, want CSI u to restore the saved cursor", got)
 	}
+}
+
+// 307f35f, aff8eeb: private keyboard commands and alternate-screen cursor saves.
+func FuzzScreenCursor(f *testing.F) {
+	f.Add(uint8(5), uint8(4), uint8(1), math.MaxInt)
+	f.Add(uint8(20), uint8(9), uint8(7), 1)
+	f.Fuzz(func(t *testing.T, w, h, prefix uint8, n int) {
+		cols, rows := int(w)+1, int(h)+1
+		s := newScreen(10, 5)
+		s.Write([]byte("a\r\nb\x1b[?1049h\x1b[4;4H\x1b7"))
+		s.Resize(cols, rows)
+		s.Write([]byte("\x1b[?1049l"))
+		if s.cx != min(1, cols-1) || s.cy != min(1, rows-1) {
+			t.Fatal("alternate cursor leaked")
+		}
+		x, y := s.cx, s.cy
+		s.Write([]byte(fmt.Sprintf("\x1b[%c%du", "?<>="[prefix%4], n)))
+		if s.cx != x || s.cy != y {
+			t.Fatal("private CSI moved cursor")
+		}
+		s.Write([]byte(fmt.Sprintf("\x1b[%dB\x1b[%dC", n, n)))
+		if s.cx < 0 || s.cx >= cols || s.cy < 0 || s.cy >= rows {
+			t.Fatal("cursor escaped screen")
+		}
+	})
 }

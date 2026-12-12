@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -126,6 +127,12 @@ func TestRouterForwardsOpaqueCiphertextAcrossConcurrentClients(t *testing.T) {
 }
 
 func TestStalledSessionDoesNotBlockOtherTunnels(t *testing.T) {
+	for _, extra := range []int{1, 16, 64} {
+		t.Run(fmt.Sprint(extra), func(t *testing.T) { checkStalledSessionDoesNotBlockOtherTunnels(t, extra) })
+	}
+}
+
+func checkStalledSessionDoesNotBlockOtherTunnels(t *testing.T, extra int) {
 	kp, err := GenerateKeypair()
 	if err != nil {
 		t.Fatal(err)
@@ -185,7 +192,7 @@ func TestStalledSessionDoesNotBlockOtherTunnels(t *testing.T) {
 	if err := healthy.WriteMessage(websocket.TextMessage, []byte("hello")); err != nil {
 		t.Fatal(err)
 	}
-	for range sessionRxFrames + 64 {
+	for range sessionRxFrames + extra {
 		if err := stalled.WriteMessage(websocket.BinaryMessage, []byte("flood")); err != nil {
 			break // the daemon may already have closed the stalled tunnel
 		}
@@ -233,6 +240,12 @@ func TestClientAddrTrustsForwardedForOnlyFromTrustedProxies(t *testing.T) {
 }
 
 func TestARefusedDaemonProofIsNotARegistration(t *testing.T) {
+	for _, closeCode := range []int{websocket.ClosePolicyViolation, websocket.CloseNormalClosure, websocket.CloseGoingAway} {
+		t.Run(fmt.Sprint(closeCode), func(t *testing.T) { checkARefusedDaemonProofIsNotARegistration(t, closeCode) })
+	}
+}
+
+func checkARefusedDaemonProofIsNotARegistration(t *testing.T, closeCode int) {
 	upgrader := websocket.Upgrader{}
 	// A relay that asks for the key proof and closes the connection, as one
 	// refusing the proof does.
@@ -250,7 +263,7 @@ func TestARefusedDaemonProofIsNotARegistration(t *testing.T) {
 		_ = ws.WriteMessage(websocket.BinaryMessage, EncodeMuxFrame(RelayOpChallenge, zero, challenge))
 		_, _, _ = ws.ReadMessage()
 		_ = ws.WriteControl(websocket.CloseMessage,
-			websocket.FormatCloseMessage(websocket.ClosePolicyViolation, "daemon key proof failed"), time.Now().Add(time.Second))
+			websocket.FormatCloseMessage(closeCode, "daemon key proof failed"), time.Now().Add(time.Second))
 	}))
 	defer srv.Close()
 
@@ -267,5 +280,24 @@ func TestARefusedDaemonProofIsNotARegistration(t *testing.T) {
 	}
 	if registered, _ := dc.runOnce(wsURL); registered {
 		t.Fatal("a connection the relay closed after the proof counted as registered, resetting the backoff")
+	}
+}
+
+func TestRelayLiveness(t *testing.T) {
+	now := time.Unix(10000, 0)
+	for trace := range 256 {
+		last, missed := now, 0
+		for step := range 8 {
+			tick := now.Add(time.Duration(step+1) * relayPingInterval)
+			if trace&(1<<step) != 0 {
+				last = tick
+				missed = 0
+			} else {
+				missed++
+			}
+			if relaySilent(tick, last) != (missed > 3) {
+				t.Fatalf("trace %08b step %d", trace, step)
+			}
+		}
 	}
 }

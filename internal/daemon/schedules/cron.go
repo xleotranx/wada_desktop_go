@@ -64,7 +64,7 @@ func parseField(f string, lo, hi int) (uint64, error) {
 			if err != nil || n <= 0 {
 				return 0, fmt.Errorf("bad step %q", stepText)
 			}
-			step = n
+			step = min(n, hi+1) // Larger strides also select only the first value.
 		}
 		from, to := lo, hi
 		switch {
@@ -103,23 +103,28 @@ func (c *Cron) Next(t time.Time) time.Time {
 	t = t.Truncate(time.Minute).Add(time.Minute)
 	end := t.AddDate(5, 0, 0)
 	for t.Before(end) {
-		if c.month&(1<<int(t.Month())) == 0 {
-			t = time.Date(t.Year(), t.Month()+1, 1, 0, 0, 0, 0, t.Location())
-			continue
+		// Skip only within a constant-offset interval. At a clock change
+		// re-evaluate the new local minute, including a repeated hour.
+		var skip time.Duration
+		switch {
+		case c.month&(1<<int(t.Month())) == 0:
+			// Compute the civil interval without normalizing a missing midnight.
+			y, m, d := t.Date()
+			next := time.Date(y, m+1, 1, 0, 0, 0, 0, time.UTC)
+			skip = next.Sub(time.Date(y, m, d, t.Hour(), t.Minute(), 0, 0, time.UTC))
+		case !c.dayMatches(t):
+			skip = time.Duration(1440-t.Hour()*60-t.Minute()) * time.Minute
+		case c.hour&(1<<t.Hour()) == 0:
+			skip = time.Duration(60-t.Minute()) * time.Minute
+		case c.minute&(1<<t.Minute()) == 0:
+			skip = time.Minute
+		default:
+			return t
 		}
-		if !c.dayMatches(t) {
-			t = time.Date(t.Year(), t.Month(), t.Day()+1, 0, 0, 0, 0, t.Location())
-			continue
+		if _, change := t.ZoneBounds(); change.After(t) && change.Before(t.Add(skip)) {
+			skip = change.Sub(t)
 		}
-		if c.hour&(1<<t.Hour()) == 0 {
-			t = time.Date(t.Year(), t.Month(), t.Day(), t.Hour()+1, 0, 0, 0, t.Location())
-			continue
-		}
-		if c.minute&(1<<t.Minute()) == 0 {
-			t = t.Add(time.Minute)
-			continue
-		}
-		return t
+		t = t.Add(skip)
 	}
 	return time.Time{}
 }

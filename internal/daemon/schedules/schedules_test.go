@@ -3,6 +3,7 @@ package schedules
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -203,50 +204,60 @@ func (s *Service) get(id string) protocol.Schedule {
 }
 
 func TestReopenKeepsAnEveryScheduleInterval(t *testing.T) {
-	st, err := store.Open(t.Context(), t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = st.Close() })
-	clock := time.Date(2026, 11, 28, 10, 0, 0, 0, time.Local)
-	now := func() time.Time { return clock }
-	run := &fakeRunner{running: map[string]bool{}}
-	s, err := open(t.Context(), st, run, nil, now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	daily, err := s.Create(t.Context(), protocol.ScheduleSpec{Prompt: "summarize", Every: "24h"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	for _, elapsed := range []time.Duration{0, time.Millisecond, 9 * time.Hour, 24*time.Hour - time.Millisecond} {
+		t.Run(fmt.Sprint(elapsed), func(t *testing.T) {
+			st, err := store.Open(t.Context(), t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = st.Close() })
+			clock := time.Date(2026, 11, 28, 10, 0, 0, 0, time.Local)
+			now := func() time.Time { return clock }
+			run := &fakeRunner{running: map[string]bool{}}
+			s, err := open(t.Context(), st, run, nil, now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			daily, err := s.Create(t.Context(), protocol.ScheduleSpec{Prompt: "summarize", Every: "24h"})
+			if err != nil {
+				t.Fatal(err)
+			}
 
-	// Restarted after 9 hours: the run is still 15 hours away, not 24.
-	clock = clock.Add(9 * time.Hour)
-	again, err := open(t.Context(), st, run, nil, now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := again.get(daily.ID).NextRun; got != daily.NextRun {
-		t.Fatalf("next run after restart = %d, want %d", got, daily.NextRun)
-	}
+			// Restart before the deadline must preserve it.
+			clock = clock.Add(elapsed)
+			again, err := open(t.Context(), st, run, nil, now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := again.get(daily.ID).NextRun; got != daily.NextRun {
+				t.Fatalf("next run after restart = %d, want %d", got, daily.NextRun)
+			}
 
-	// Restarted after its time passed while wadad was down: it runs now.
-	clock = clock.Add(20 * time.Hour)
-	late, err := open(t.Context(), st, run, nil, now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := late.get(daily.ID).NextRun; got != clock.UnixMilli() {
-		t.Fatalf("overdue next run = %d, want now %d", got, clock.UnixMilli())
-	}
-	late.due(t.Context())
-	late.wg.Wait()
-	if len(run.created) != 1 {
-		t.Fatalf("overdue schedule created %d conversations, want 1", len(run.created))
+			// Restarted after its time passed while wadad was down: it runs now.
+			clock = clock.Add(25*time.Hour - elapsed)
+			late, err := open(t.Context(), st, run, nil, now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := late.get(daily.ID).NextRun; got != clock.UnixMilli() {
+				t.Fatalf("overdue next run = %d, want now %d", got, clock.UnixMilli())
+			}
+			late.due(t.Context())
+			late.wg.Wait()
+			if len(run.created) != 1 {
+				t.Fatalf("overdue schedule created %d conversations, want 1", len(run.created))
+			}
+		})
 	}
 }
 
 func TestManualRunPreservesNextTimeAcrossRestart(t *testing.T) {
+	for _, elapsed := range []time.Duration{time.Minute, time.Hour, 23 * time.Hour} {
+		t.Run(fmt.Sprint(elapsed), func(t *testing.T) { checkManualRunPreservesNextTimeAcrossRestart(t, elapsed) })
+	}
+}
+
+func checkManualRunPreservesNextTimeAcrossRestart(t *testing.T, elapsed time.Duration) {
 	st, err := store.Open(t.Context(), t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -263,7 +274,7 @@ func TestManualRunPreservesNextTimeAcrossRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	clock = clock.Add(time.Hour)
+	clock = clock.Add(elapsed)
 	if err := service.RunNow(created.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -274,5 +285,79 @@ func TestManualRunPreservesNextTimeAcrossRestart(t *testing.T) {
 	}
 	if got := reopened.get(created.ID).NextRun; got != created.NextRun {
 		t.Fatalf("restart moved the next run by %s", time.UnixMilli(got).Sub(time.UnixMilli(created.NextRun)))
+	}
+}
+
+type pausedSend struct {
+	fakeRunner
+	entered, release chan struct{}
+}
+
+func (r *pausedSend) Send(ctx context.Context, req protocol.SendRequest) (protocol.SendDisposition, error) {
+	close(r.entered)
+	select {
+	case <-r.release:
+		return r.fakeRunner.Send(ctx, req)
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
+}
+
+func TestInFlightScheduleEdits(t *testing.T) {
+	for _, remove := range []bool{false, true} {
+		for _, fail := range []bool{false, true} {
+			t.Run(fmt.Sprintf("delete=%t/fail=%t", remove, fail), func(t *testing.T) {
+				st, err := store.Open(t.Context(), t.TempDir())
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer st.Close()
+				run := &pausedSend{entered: make(chan struct{}), release: make(chan struct{})}
+				if fail {
+					run.sendErr = errors.New("failed")
+				}
+				s, err := Open(t.Context(), st, run, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				sc, err := s.Create(t.Context(), protocol.ScheduleSpec{Every: "1h", Prompt: "before"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err = s.RunNow(sc.ID); err != nil {
+					t.Fatal(err)
+				}
+				resume := sync.OnceFunc(func() { close(run.release); s.wg.Wait() })
+				defer resume()
+				select {
+				case <-run.entered:
+				case <-time.After(5 * time.Second):
+					t.Fatal("send did not start")
+				}
+				if remove {
+					err = s.Delete(t.Context(), sc.ID)
+				} else {
+					_, err = s.Update(t.Context(), sc.ID, protocol.ScheduleSpec{Every: "2h", Prompt: "after"})
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				resume()
+				reloaded, err := Open(t.Context(), st, run, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, state := range []*Service{s, reloaded} {
+					list := state.List()
+					if remove {
+						if len(list) != 0 {
+							t.Fatal("deleted schedule resurrected")
+						}
+					} else if len(list) != 1 || list[0].Prompt != "after" || list[0].Every != "2h" || (list[0].LastStatus == protocol.ScheduleFailed) != fail {
+						t.Fatalf("lost update: %+v", list)
+					}
+				}
+			})
+		}
 	}
 }

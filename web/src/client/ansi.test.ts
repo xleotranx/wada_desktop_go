@@ -43,3 +43,12 @@ describe("appendTerminalOutput", () => {
     expect(out.endsWith("tail")).toBe(true);
   });
 });
+
+it("preserves terminal text for every pair of chunk boundaries", () => {
+  const bytes = enc("é🌏\r\n\x1b[31mred\x1b[0m\x1b]0;title\x1b\\!");
+  for (let i = 0; i <= bytes.length; i++) {
+    for (let j = i; j <= bytes.length; j++) {
+      expect(run([bytes.slice(0, i), bytes.slice(i, j), bytes.slice(j)])).toBe("é🌏\nred!");
+    }
+  }
+});

@@ -244,6 +244,12 @@ func waitForOutput(t *testing.T, ch <-chan []byte, token string) {
 }
 
 func TestDetachKeepsOtherSubscribersStreaming(t *testing.T) {
+	for _, repeats := range []int{1, 2, 5} {
+		t.Run(fmt.Sprint(repeats), func(t *testing.T) { checkDetachKeepsOtherSubscribersStreaming(t, repeats) })
+	}
+}
+
+func checkDetachKeepsOtherSubscribersStreaming(t *testing.T, repeats int) {
 	sup := newHelperSupervisor(t)
 	info, err := sup.Create(t.Context(), protocol.TerminalCreateRequest{Directory: t.TempDir(), Shell: "/bin/sh", Cols: 80, Rows: 24})
 	if err != nil {
@@ -259,8 +265,9 @@ func TestDetachKeepsOtherSubscribersStreaming(t *testing.T) {
 	}
 	defer detachB()
 
-	detachA()
-	detachA() // a repeated detach must not detach the remaining subscriber either
+	for range repeats {
+		detachA()
+	}
 	if err := sup.Input(t.Context(), info.ID, []byte("echo STILL_STREAMING\n")); err != nil {
 		t.Fatal(err)
 	}
@@ -268,6 +275,12 @@ func TestDetachKeepsOtherSubscribersStreaming(t *testing.T) {
 }
 
 func TestReconnectReattachesSubscriptions(t *testing.T) {
+	for _, rounds := range []int{1, 2, 3} {
+		t.Run(fmt.Sprint(rounds), func(t *testing.T) { checkReconnectReattachesSubscriptions(t, rounds) })
+	}
+}
+
+func checkReconnectReattachesSubscriptions(t *testing.T, rounds int) {
 	sup := newHelperSupervisor(t)
 	info, err := sup.Create(t.Context(), protocol.TerminalCreateRequest{Directory: t.TempDir(), Shell: "/bin/sh", Cols: 80, Rows: 24})
 	if err != nil {
@@ -279,19 +292,27 @@ func TestReconnectReattachesSubscriptions(t *testing.T) {
 	}
 	defer detach()
 
-	sup.connMu.Lock()
-	old := sup.conn
-	sup.connMu.Unlock()
-	_ = old.wc.conn.Close()
-	<-old.done
+	for i := range rounds {
+		sup.connMu.Lock()
+		old := sup.conn
+		sup.connMu.Unlock()
+		_ = old.wc.conn.Close()
+		<-old.done
 
-	if err := sup.Input(t.Context(), info.ID, []byte("echo AFTER_RECONNECT\n")); err != nil {
-		t.Fatal(err)
+		if err := sup.Input(t.Context(), info.ID, fmt.Appendf(nil, "echo AFTER_RECONNECT_%d\n", i)); err != nil {
+			t.Fatal(err)
+		}
+		waitForOutput(t, ch, fmt.Sprintf("AFTER_RECONNECT_%d", i))
 	}
-	waitForOutput(t, ch, "AFTER_RECONNECT")
 }
 
 func TestExitEndsAttachedStreams(t *testing.T) {
+	for _, exitCode := range []int{0, 1, 7} {
+		t.Run(fmt.Sprint(exitCode), func(t *testing.T) { checkExitEndsAttachedStreams(t, exitCode) })
+	}
+}
+
+func checkExitEndsAttachedStreams(t *testing.T, exitCode int) {
 	sup := newHelperSupervisor(t)
 	info, err := sup.Create(t.Context(), protocol.TerminalCreateRequest{Directory: t.TempDir(), Shell: "/bin/sh", Cols: 80, Rows: 24})
 	if err != nil {
@@ -302,7 +323,7 @@ func TestExitEndsAttachedStreams(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer detach()
-	if err := sup.Input(t.Context(), info.ID, []byte("echo LAST_WORDS; exit\n")); err != nil {
+	if err := sup.Input(t.Context(), info.ID, fmt.Appendf(nil, "echo LAST_WORDS; exit %d\n", exitCode)); err != nil {
 		t.Fatal(err)
 	}
 	// The output before the exit arrives, then the stream closes.

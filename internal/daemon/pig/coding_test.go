@@ -60,6 +60,12 @@ func TestCodingIdentityAndBuiltinToolsEnabled(t *testing.T) {
 }
 
 func TestPerDirectoryMutationLockAllowsConcurrentWorkspaces(t *testing.T) {
+	for _, alias := range []string{"/.", "/", "/./."} {
+		t.Run(fmt.Sprint(alias), func(t *testing.T) { checkPerDirectoryMutationLockAllowsConcurrentWorkspaces(t, alias) })
+	}
+}
+
+func checkPerDirectoryMutationLockAllowsConcurrentWorkspaces(t *testing.T, alias string) {
 	rt, _ := newTestRuntime(t)
 	dirA := t.TempDir()
 	dirB := t.TempDir()
@@ -79,7 +85,7 @@ func TestPerDirectoryMutationLockAllowsConcurrentWorkspaces(t *testing.T) {
 	cA, _ := e.get(sA.ID)
 	cB, _ := e.get(sB.ID)
 
-	if e.mutationLock(t.Context(), dirA) != e.mutationLock(t.Context(), filepath.Join(dirA, ".")) {
+	if e.mutationLock(t.Context(), dirA) != e.mutationLock(t.Context(), dirA+alias) {
 		t.Fatal("normalized paths did not share a mutation lock")
 	}
 	if err := e.beginMutation(t.Context(), cA, "mA", "write", json.RawMessage(`{"path":"a.go"}`)); err != nil {
@@ -94,6 +100,12 @@ func TestPerDirectoryMutationLockAllowsConcurrentWorkspaces(t *testing.T) {
 }
 
 func TestBaselinesAreLazyOnDiskAndSurviveRestartDeleteRewind(t *testing.T) {
+	for _, filename := range []string{"main.go", "my file.go", "tệp.go"} {
+		t.Run(fmt.Sprint(filename), func(t *testing.T) { checkBaselinesAreLazyOnDiskAndSurviveRestartDeleteRewind(t, filename) })
+	}
+}
+
+func checkBaselinesAreLazyOnDiskAndSurviveRestartDeleteRewind(t *testing.T, filename string) {
 	t.Setenv("HOME", t.TempDir())
 	root := filepath.Join(t.TempDir(), "pig")
 	rt, err := New(t.Context(), Options{Root: root})
@@ -106,7 +118,7 @@ func TestBaselinesAreLazyOnDiskAndSurviveRestartDeleteRewind(t *testing.T) {
 	}
 
 	dir := t.TempDir()
-	target := filepath.Join(dir, "main.go")
+	target := filepath.Join(dir, filename)
 	if err := os.WriteFile(target, []byte("package main\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -118,10 +130,10 @@ func TestBaselinesAreLazyOnDiskAndSurviveRestartDeleteRewind(t *testing.T) {
 		t.Fatal(err)
 	}
 	faux.SetResponses([]ai.FauxResponseStep{
-		ai.FauxResponse{Content: []ai.FauxContentBlock{ai.FauxToolCall("write", map[string]any{"path": "main.go", "content": "package main\n// edited\n"}, nil)}, StopReason: "toolUse"},
+		ai.FauxResponse{Content: []ai.FauxContentBlock{ai.FauxToolCall("write", map[string]any{"path": filename, "content": "package main\n// edited\n"}, nil)}, StopReason: "toolUse"},
 		ai.FauxResponse{Content: []ai.FauxContentBlock{ai.FauxText("Updated")}},
 	})
-	if _, err := rt.Send(t.Context(), protocol.SendRequest{Session: s.ID, Mode: modeFull, Text: "Edit main.go"}); err != nil {
+	if _, err := rt.Send(t.Context(), protocol.SendRequest{Session: s.ID, Mode: modeFull, Text: "Edit " + filename}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -155,7 +167,7 @@ doneTurn:
 	defer rt.Close()
 
 	changes, err := rt.Changes(t.Context(), s.ID)
-	if err != nil || len(changes) != 1 || changes[0].Path != "main.go" {
+	if err != nil || len(changes) != 1 || changes[0].Path != filename {
 		t.Fatalf("expected 1 change after restart, got %+v, err=%v", changes, err)
 	}
 
@@ -177,7 +189,7 @@ doneTurn:
 	}
 	release()
 	forkChanges, err := rt.Changes(t.Context(), forkID)
-	if err != nil || len(forkChanges) != 1 || forkChanges[0].Path != "main.go" {
+	if err != nil || len(forkChanges) != 1 || forkChanges[0].Path != filename {
 		t.Fatalf("fork lost baselines after original delete: %+v, err=%v", forkChanges, err)
 	}
 }
@@ -235,6 +247,12 @@ func TestProvidersListAndLoginCancel(t *testing.T) {
 }
 
 func TestShellCommandsDoNotHoldTheFolderAndUntrackableFilesAreSkipped(t *testing.T) {
+	for _, size := range []int{9 << 20, 10 << 20} {
+		t.Run(fmt.Sprint(size), func(t *testing.T) { checkShellCommandsDoNotHoldTheFolderAndUntrackableFilesAreSkipped(t, size) })
+	}
+}
+
+func checkShellCommandsDoNotHoldTheFolderAndUntrackableFilesAreSkipped(t *testing.T, size int) {
 	rt, _ := newTestRuntime(t)
 	dir := t.TempDir()
 	for _, args := range [][]string{{"init", "-q"}, {"config", "user.email", "t@example.com"}, {"config", "user.name", "t"}} {
@@ -242,7 +260,7 @@ func TestShellCommandsDoNotHoldTheFolderAndUntrackableFilesAreSkipped(t *testing
 			t.Fatalf("git %v: %v %s", args, err, out)
 		}
 	}
-	if err := os.WriteFile(filepath.Join(dir, "big.bin"), make([]byte, 9<<20), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "big.bin"), make([]byte, size), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "small.go"), []byte("package a\n"), 0o600); err != nil {
@@ -300,14 +318,18 @@ func TestShellCommandsDoNotHoldTheFolderAndUntrackableFilesAreSkipped(t *testing
 
 func TestProjectFilesStopsAWalkAtTheCap(t *testing.T) {
 	dir := t.TempDir()
-	for i := range maxWalkedFiles + 5 {
-		if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("f%05d", i)), nil, 0o600); err != nil {
-			t.Fatal(err)
+	created := 0
+	for _, total := range []int{0, 1, maxWalkedFiles - 1, maxWalkedFiles, maxWalkedFiles + 1, maxWalkedFiles + 5} {
+		for created < total {
+			if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("f%05d", created)), nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+			created++
 		}
-	}
-	files, truncated, err := projectFiles(t.Context(), dir)
-	if err != nil || !truncated || len(files) != maxWalkedFiles {
-		t.Fatalf("projectFiles = %d files, truncated %v, err %v", len(files), truncated, err)
+		files, truncated, err := projectFiles(t.Context(), dir)
+		if err != nil || truncated != (total > maxWalkedFiles) || len(files) != min(total, maxWalkedFiles) {
+			t.Fatalf("for %d files, returned %d, truncated %v, err %v", total, len(files), truncated, err)
+		}
 	}
 	if _, err := workspaceSnapshot(t.Context(), dir); !errors.Is(err, errTooManyFiles) {
 		t.Fatalf("workspaceSnapshot of a truncated walk = %v", err)

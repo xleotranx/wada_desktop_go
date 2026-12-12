@@ -3,6 +3,7 @@ package workspaces
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"testing"
 
@@ -167,6 +168,12 @@ func TestRenames(t *testing.T) {
 }
 
 func TestARestoredWorkspaceGivesUpATakenPortBlock(t *testing.T) {
+	for _, occupied := range []int{1, 2, 4} {
+		t.Run(fmt.Sprint(occupied), func(t *testing.T) { checkARestoredWorkspaceGivesUpATakenPortBlock(t, occupied) })
+	}
+}
+
+func checkARestoredWorkspaceGivesUpATakenPortBlock(t *testing.T, occupied int) {
 	r := open(t, t.TempDir(), nil)
 	p, _, err := r.AddProject(t.Context(), filepath.Join(t.TempDir(), "app"))
 	if err != nil {
@@ -182,17 +189,19 @@ func TestARestoredWorkspaceGivesUpATakenPortBlock(t *testing.T) {
 	if _, err := r.setArchived(t.Context(), a.ID, true); err != nil {
 		t.Fatal(err)
 	}
-	b, err := r.addWorkspace(t.Context(), store.WorkspaceRow{Project: p.ID, Isolation: protocol.IsolationExisting, Dir: filepath.Join(t.TempDir(), "b")})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if base, err := r.portBase(t.Context(), b.ID); err != nil || base != FirstPort {
-		t.Fatalf("b's ports = %d %v", base, err)
+	for i := range occupied {
+		b, err := r.addWorkspace(t.Context(), store.WorkspaceRow{Project: p.ID, Isolation: protocol.IsolationExisting, Dir: filepath.Join(t.TempDir(), "b")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if base, err := r.portBase(t.Context(), b.ID); err != nil || base != FirstPort+i*PortBlock {
+			t.Fatalf("b's ports = %d %v", base, err)
+		}
 	}
 	if _, err := r.setArchived(t.Context(), a.ID, false); err != nil {
 		t.Fatal(err)
 	}
-	if base, err := r.portBase(t.Context(), a.ID); err != nil || base != FirstPort+PortBlock {
+	if base, err := r.portBase(t.Context(), a.ID); err != nil || base != FirstPort+occupied*PortBlock {
 		t.Fatalf("restored a's ports = %d %v, want the next free block", base, err)
 	}
 }

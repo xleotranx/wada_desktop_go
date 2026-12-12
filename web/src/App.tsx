@@ -1,3 +1,4 @@
+import { connectionOptions, forgetHost, forgetRefusedPassword, loadHostState, reconnectDelay, sessionState, showApproval, type ShownApproval } from "./client/sessionState";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { TerminalTextStream, appendTerminalOutput } from "./client/ansi";
 import {
@@ -57,13 +58,7 @@ type WorkspaceAction =
 
 type RightTab = "chat" | "files" | "workspace" | "schedules" | "agents" | "diffs" | "terminal";
 
-// ShownApproval is an approval with the conversation that shows it: its own,
-// or the parent of the worker that asked. Replies go to approval.session.
-type ShownApproval = ApprovalItem & { shownIn: string };
-
 type InteractionAnswer = Parameters<WadaClient["answerInteraction"]>[0];
-
-const MAX_RECONNECT_DELAY = 30_000;
 
 function errorText(err: unknown, fallback: string): string {
   return err instanceof Error ? err.message : fallback;
@@ -248,7 +243,7 @@ export function App() {
   function scheduleReconnect(host: SavedHost): void {
     if (reconnectTimerRef.current !== null) return;
     const attempt = reconnectAttemptsRef.current++;
-    const delay = Math.min(MAX_RECONNECT_DELAY, 1000 * 2 ** attempt);
+    const delay = reconnectDelay(attempt);
     reconnectTimerRef.current = window.setTimeout(() => {
       reconnectTimerRef.current = null;
       if (hostRef.current?.id === host.id) void connectHost(host);
@@ -332,13 +327,7 @@ export function App() {
     setConnState("connecting");
     setConnError("");
 
-    const cli = new WadaClient({
-      offer: host.offer,
-      endpoint: host.offer ? undefined : host.directUrl,
-      credential: host.token,
-      password: passwordsRef.current.get(host.id) || "",
-      relayAuthToken: host.relayToken,
-    });
+    const cli = new WadaClient(connectionOptions(host, passwordsRef.current));
     clientRef.current = cli;
     // A connection that was replaced must not touch the UI any more.
     const current = () => clientRef.current === cli;
@@ -367,26 +356,16 @@ export function App() {
       saveActiveHostId(host.id);
       setE2eeMode(cli.mode);
       setConnState("connected");
-      const [sessRes, projRes, spaceRes, harnessRes, termRes, pendingRes] = await Promise.all([
-        cli.listSessions(),
-        // An older daemon without workspaces lists every session as Other.
-        cli.listProjects().catch(() => [] as ProjectInfo[]),
-        cli.listWorkspaces(true).catch(() => [] as WorkspaceInfo[]),
-        cli.listHarnesses().catch(() => [] as HarnessInfo[]),
-        cli.listTerminals().catch(() => [] as TerminalInfo[]),
-        cli.pendingApprovals().catch(() => null),
-      ]);
+      const state = await loadHostState(cli, current);
+      if (!state || !current()) return;
       void cli
         .listSchedules()
         .then((list) => {
           if (current()) setSchedules(list || []);
         })
         .catch(() => {});
-      if (!current()) return;
-      if (pendingRes) {
-        // Approvals asked while this client was away are only here.
-        setApprovals(pendingRes.map((p) => ({ ...p.approval, shownIn: p.shownIn || p.approval.session })));
-      }
+      if (state.approvals) setApprovals(state.approvals);
+      const { sessions: sessRes, projects: projRes, spaces: spaceRes, harnesses: harnessRes, terminals: termRes } = state;
       const list = sessRes.sessions || [];
       setSessions(list);
       setSessionCursor(sessRes.next || "");
@@ -409,9 +388,8 @@ export function App() {
       const msg = errorText(err, "Failed to connect");
       setConnState("disconnected");
       setConnError(msg);
-      if (msg.startsWith("unauthorized")) {
+      if (forgetRefusedPassword(msg, host.id, passwordsRef.current)) {
         // A wrong password will not start working by itself: ask for it.
-        passwordsRef.current.delete(host.id);
         openPairFor(host);
         setPairMessage(`${host.name} refused the connection. Enter its password, or pair again with a new link.`);
         return;
@@ -482,7 +460,7 @@ export function App() {
           return;
         }
         // A worker's approval arrives on its parent's session.
-        const shown: ShownApproval = { ...ap, shownIn: ev.session || ap.session };
+        const shown = showApproval(ap, ev.session);
         setApprovals((prev) => (prev.some((x) => x.id === ap.id) ? prev : [...prev, shown]));
         return;
       }
@@ -645,9 +623,11 @@ export function App() {
   // removeHost forgets a saved host, and disconnects from it when it is the
   // one in use.
   function removeHost(h: SavedHost): void {
-    passwordsRef.current.delete(h.id);
     setHosts(deleteHost(h.id));
-    if (hostRef.current?.id !== h.id && activeHostId !== h.id) return;
+    forgetHost(h.id, hostRef.current?.id, activeHostId, passwordsRef.current, disconnectHost);
+  }
+
+  function disconnectHost(): void {
     cancelReconnect();
     hostRef.current = null;
     setWorkspaceAction(null);
@@ -823,9 +803,8 @@ export function App() {
     setRightTab("terminal");
     void attachTerminal(id);
   }
-  const busyTurn = selectedSessionId !== "" && busySessions.has(selectedSessionId);
-  const sessionApprovals = approvals.filter((a) => a.shownIn === selectedSessionId);
-  const sessionInteractions = interactions.filter((x) => x.session === selectedSessionId);
+  const { busyTurn, sessionApprovals, sessionInteractions, sessionWorkers } =
+    sessionState(selectedSessionId, busySessions, approvals, interactions, workers);
   const needsAttention = (id: string) =>
     approvals.some((a) => a.shownIn === id) || interactions.some((x) => x.session === id);
 
@@ -1015,7 +994,7 @@ export function App() {
               className={rightTab === "chat" ? "tab active" : "tab"}
               onClick={() => setRightTab("chat")}
             >
-              Chat {workers.length > 0 ? `(${workers.length} workers)` : ""}
+              Chat {sessionWorkers.length > 0 ? `(${sessionWorkers.length} workers)` : ""}
             </button>
             <button
               className={rightTab === "files" ? "tab active" : "tab"}
@@ -1060,9 +1039,9 @@ export function App() {
           <div className={rightTab === "files" && chatBesideFiles ? "chat-files chat-files-split" : "chat-files"}>
           {(rightTab === "chat" || chatBesideFiles) && (
             <div className="panel">
-              {workers.length > 0 && (
+              {sessionWorkers.length > 0 && (
                 <div className="worker-strip">
-                  {workers.map((w) => (
+                  {sessionWorkers.map((w) => (
                     <span key={w.id} className="pill">
                       {w.name || w.provider}: {w.status} {w.branch ? `· ${w.branch}` : ""}
                     </span>

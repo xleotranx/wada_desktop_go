@@ -77,7 +77,7 @@ type transcript struct {
 
 // folding keeps the items built from the rows until their shape changes.
 type folding struct {
-	shape []uint64 // each row's id and kind, as built from
+	rows  int
 	busy  bool
 	items []item
 }
@@ -88,6 +88,7 @@ func (t *transcript) reset() {
 
 func (t *transcript) add(r *row) *row {
 	t.read = 0
+	t.folded.items = nil
 	t.nextID++
 	r.id = t.nextID
 	t.rows = append(t.rows, r)
@@ -170,6 +171,7 @@ func (t *transcript) apply(ev agent.Event) {
 	case agent.TextEnded:
 		r := t.liveText(ev.Text.Message, ev.Text.Ordinal)
 		delete(t.live, textKey{ev.Text.Message, ev.Text.Ordinal})
+		t.folded.items = nil
 		r.kind, r.text, r.stream = rowText, ev.Text.Text, nil
 	case agent.ToolStarted:
 		t.started[ev.Tool.ID] = *ev.Tool
@@ -248,6 +250,7 @@ func (t *transcript) toolCall(tool agent.Tool) *row {
 // settle ends the turn: answers still streaming stand as they are, and
 // approvals it was waiting on no longer apply.
 func (t *transcript) settle() {
+	t.folded.items = nil
 	t.read = 0
 	for _, r := range t.live {
 		r.kind, r.stream = rowText, nil
@@ -304,16 +307,22 @@ func newToolRow(tool agent.Tool, running bool) *toolRow {
 	if tool.Command != "" {
 		r.detail = append(r.detail, "$ "+tool.Command)
 	}
-	var out []string
-	for _, piece := range tool.Output {
-		out = append(out, strings.Split(strings.TrimRight(piece, "\n"), "\n")...)
+	// The preview only needs the last six lines, even for multi-MiB logs.
+	var tail [6]string
+	start := len(tail)
+	for i := len(tool.Output) - 1; i >= 0 && start > 0; i-- {
+		piece := strings.TrimRight(tool.Output[i], "\n")
+		for start > 0 {
+			j := strings.LastIndexByte(piece, '\n')
+			start--
+			tail[start] = strings.Clone(piece[j+1:])
+			if j < 0 {
+				break
+			}
+			piece = piece[:j]
+		}
 	}
-	if len(out) > 6 {
-		out = out[len(out)-6:]
-	}
-	for _, line := range out {
-		r.detail = append(r.detail, strings.Clone(line))
-	}
+	r.detail = append(r.detail, tail[start:]...)
 	if tool.Exit != 0 {
 		r.detail = append(r.detail, fmt.Sprintf("exit %d", tool.Exit))
 	}
@@ -370,23 +379,13 @@ type item struct {
 // slice.
 func (t *transcript) items() []item {
 	f := &t.folded
-	same := f.items != nil && f.busy == t.busy && len(f.shape) == len(t.rows)
-	for i := 0; same && i < len(t.rows); i++ {
-		same = f.shape[i] == shapeOf(t.rows[i])
+	// Deletions change the length. add, TextEnded and settle also invalidate
+	// explicitly, covering replacement at the same length and changes of kind.
+	if f.items == nil || f.busy != t.busy || f.rows != len(t.rows) {
+		*f = folding{rows: len(t.rows), busy: t.busy, items: t.fold()}
 	}
-	if same {
-		return f.items
-	}
-	f.shape, f.busy = f.shape[:0], t.busy
-	for _, r := range t.rows {
-		f.shape = append(f.shape, shapeOf(r))
-	}
-	f.items = t.fold()
 	return f.items
 }
-
-// shapeOf is what folding reads of a row: its id and kind.
-func shapeOf(r *row) uint64 { return r.id<<8 | uint64(r.kind) }
 
 func (t *transcript) fold() []item {
 	out := make([]item, 0, len(t.rows))

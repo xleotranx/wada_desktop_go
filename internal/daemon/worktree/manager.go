@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync"
 
+	gitpatch "wada-desktop-go/internal/daemon/patch"
 	"wada-desktop-go/internal/protocol"
 )
 
@@ -228,7 +229,7 @@ func (m *Manager) Diff(ctx context.Context, dir string) ([]protocol.FileChange, 
 		if len(patch) > maxPatchBytes {
 			patch = patch[:maxPatchBytes] + "\n... [truncated]"
 		}
-		added, removed := countPatchLines(patch)
+		added, removed := gitpatch.CountLines(patch)
 		changes = append(changes, protocol.FileChange{
 			Path:    rel,
 			Status:  status,
@@ -409,21 +410,34 @@ func copyIncludedFile(source, target *os.Root, name string) error {
 }
 
 func untrackedPatch(dir, rel string) (string, int) {
-	full := filepath.Join(dir, filepath.FromSlash(rel))
-	data, err := os.ReadFile(full)
+	file, err := os.OpenInRoot(dir, filepath.FromSlash(rel))
 	if err != nil {
 		return "", 0
 	}
-	truncated := false
-	if len(data) > maxPatchBytes {
-		data = data[:maxPatchBytes]
-		truncated = true
+	defer file.Close()
+	// Check for binary content as we go. One extra byte distinguishes an
+	// exactly full preview from a longer file without reading the rest.
+	var data bytes.Buffer
+	for data.Len() <= maxPatchBytes {
+		start := data.Len()
+		n := min(8192, maxPatchBytes+1-start)
+		_, err := io.CopyN(&data, file, int64(n))
+		if err != nil && err != io.EOF {
+			return "", 0
+		}
+		if bytes.IndexByte(data.Bytes()[start:min(data.Len(), maxPatchBytes)], 0) >= 0 {
+			return fmt.Sprintf("Binary file %s added", rel), 0
+		}
+		if err == io.EOF {
+			break
+		}
 	}
-	if bytes.IndexByte(data, 0) >= 0 {
-		return fmt.Sprintf("Binary file %s added", rel), 0
+	truncated := data.Len() > maxPatchBytes
+	if truncated {
+		data.Truncate(maxPatchBytes)
 	}
-	lines := strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
-	if len(data) == 0 {
+	lines := strings.Split(strings.TrimSuffix(data.String(), "\n"), "\n")
+	if data.Len() == 0 {
 		lines = nil
 	}
 	var b strings.Builder
@@ -437,24 +451,4 @@ func untrackedPatch(dir, rel string) (string, int) {
 		b.WriteString("... [truncated]\n")
 	}
 	return b.String(), len(lines)
-}
-
-// countPatchLines counts a unified diff's added and removed lines. Only lines
-// inside hunks count, so a "---" or "+++" there is content, not a file header.
-func countPatchLines(patch string) (added, removed int) {
-	inHunk := false
-	for _, line := range strings.Split(patch, "\n") {
-		switch {
-		case strings.HasPrefix(line, "@@"):
-			inHunk = true
-		case strings.HasPrefix(line, "diff "):
-			inHunk = false // the next file's header
-		case !inHunk:
-		case strings.HasPrefix(line, "+"):
-			added++
-		case strings.HasPrefix(line, "-"):
-			removed++
-		}
-	}
-	return added, removed
 }

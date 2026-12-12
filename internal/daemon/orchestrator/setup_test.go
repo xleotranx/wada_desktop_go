@@ -1,6 +1,7 @@
 package orchestrator
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,6 +17,12 @@ import (
 // create_workspace reports a project without a wada.json, or without setup
 // steps, as having no setup, not as a failed one.
 func TestNewWorkspaceSetupReportsWhatItDid(t *testing.T) {
+	for _, silent := range []bool{false, true} {
+		t.Run(fmt.Sprint(silent), func(t *testing.T) { checkNewWorkspaceSetupReportsWhatItDid(t, silent) })
+	}
+}
+
+func checkNewWorkspaceSetupReportsWhatItDid(t *testing.T, silent bool) {
 	dataDir := t.TempDir()
 	st, err := store.Open(t.Context(), dataDir)
 	if err != nil {
@@ -58,7 +65,13 @@ func TestNewWorkspaceSetupReportsWhatItDid(t *testing.T) {
 	if got := setup("nosetup"); got != "none: its wada.json has no setup" {
 		t.Fatalf("without setup steps: setup = %q", got)
 	}
-	commit(`{"setup": "echo prepared"}`)
+	want := "ran:\nprepared\n"
+	if silent {
+		commit(`{"setup":"true"}`)
+		want = "ran"
+	} else {
+		commit(`{"setup": "echo prepared"}`)
+	}
 	if got := setup("untrusted"); !strings.HasPrefix(got, "not run:") {
 		t.Fatalf("untrusted: setup = %q", got)
 	}
@@ -69,7 +82,7 @@ func TestNewWorkspaceSetupReportsWhatItDid(t *testing.T) {
 	if err := spaces.Trust(t.Context(), own.ID, l.Hash); err != nil {
 		t.Fatal(err)
 	}
-	if got := setup("trusted"); got != "ran:\nprepared\n" {
+	if got := setup("trusted"); got != want {
 		t.Fatalf("trusted: setup = %q", got)
 	}
 }

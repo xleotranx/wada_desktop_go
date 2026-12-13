@@ -33,10 +33,10 @@ plugins have no PiG dependency.
 The daemon plugin also provides `terminal.ServiceKey` for detached PTY streams
 and `browser.PreviewKey` for [local agent preview requests](#agent-preview-requests).
 
-`Events` carries immutable ordered normalized batches on the UI thread, in a
-`Scope.PostQuiet` closure: a listener whose view a batch changed calls
-`Invalidate`, so events of conversations out of sight (other tabs, side chats)
-draw no frames.
+`Events` carries immutable ordered batches on the UI thread. Batches containing
+only text starts, deltas and ends use `Scope.PostBackground`. Every listener
+showing a change must invalidate the window or have a frame scheduled.
+All other batches use `Scope.PostQuiet` with a bounded fallback redraw.
 `StatusChanged` describes startup/readiness/failure, `ModelsChanged` invalidates
 the provider/model catalog, and `WorkerUpdated` announces supervised worker
 status transitions, and `WorkspaceUpdated` carries a project or workspace that was

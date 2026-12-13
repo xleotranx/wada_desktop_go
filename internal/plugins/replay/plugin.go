@@ -122,7 +122,7 @@ func (p *Plugin) Setup(c *kernel.Context) error {
 				break replay
 			case <-tick.C:
 				if ticking {
-					c.PostQuiet(p.tick)
+					c.PostBackground(p.tick) // tick emits only text events
 				}
 			}
 		}
@@ -205,7 +205,7 @@ func (p *Plugin) textAt(kind agent.EventKind, ordinal int, d string) agent.Event
 		Text: &agent.TextEvent{Message: "replay", Ordinal: ordinal, Delta: d}}
 }
 
-// emit delivers a batch as the backend's event pump does, in a quiet post.
+// emit delivers a batch on the UI thread using the backend’s redraw policy.
 func (p *Plugin) emit(batch []agent.Event) { kernel.Emit(p.ctx, agent.Events, batch) }
 
 func duration(name string, fallback time.Duration) time.Duration {

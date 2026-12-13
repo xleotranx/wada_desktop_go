@@ -21,8 +21,8 @@ conversation.
 - Check MyGo APIs against the pinned module, particularly `ui/doc.go`:
   `go list -m -f '{{.Dir}}' github.com/egoist/mygo`.
 - Design notes, which must stay in step with the code:
-  [kernel API](https://github.com/xleotranx/wada-kit/blob/v0.5.2/docs/kernel-api.md),
-  [kit shell](https://github.com/xleotranx/wada-kit/blob/v0.5.2/docs/shell.md),
+  [kernel API](https://github.com/xleotranx/wada-kit/blob/v0.6.0/docs/kernel-api.md),
+  [kit shell](https://github.com/xleotranx/wada-kit/blob/v0.6.0/docs/shell.md),
   [agent contract](docs/design/agent-contract.md),
   [shell and built-in plugins](docs/design/shell-and-plugins.md),
   [kit dependency maintenance](docs/design/kit-dependency.md).

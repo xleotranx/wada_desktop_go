@@ -134,9 +134,9 @@ phases are startup, replay and settled. Its modes:
 
 The text is words drawn at random with a fixed seed. Without paragraph breaks a
 block is one paragraph that grows to 3.3 KB, which the window lays out again as
-it grows: the costliest case. Events go through the same quiet post as backend
-events. The replay excludes daemon IPC, provider streaming, PiG batching, tools,
-images and Git diffs. Environment variables shape it:
+it grows: the costliest case. Text ticks use the same background posting
+policy as text-only backend batches. The replay excludes daemon IPC, provider
+streaming, PiG batching, tools, images and Git diffs. Environment variables shape it:
 
 | Variable | Effect |
 |---|---|
@@ -159,9 +159,9 @@ outputs, and a 200 MB project of 5,000 files in the first folder.
   a second for the elapsed time. Frames once a second keep MyGo from releasing the
   extra drawables and the in-memory frame it frees after 2 s without frames, so
   the footprint stays high until the turn ends.
-- `background` draws no frame for the events themselves: the conversation is
-  kept up to date unseen, and the kernel's 250 ms fallback for quiet posts accounts
-  for the frames.
+- `background` keeps the hidden conversation up to date without a fallback
+  redraw for text ticks. Tab state changes, turn boundaries and other window
+  activity can still request frames.
 
 ## Bundle size
 

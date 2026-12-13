@@ -444,7 +444,7 @@
     },
     {
       "module": "github.com/xleotranx/wada-kit",
-      "version": "v0.5.2",
+      "version": "v0.6.0",
       "notices": [
         {
           "file": "LICENSE",

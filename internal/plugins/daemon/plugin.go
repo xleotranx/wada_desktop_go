@@ -14,6 +14,7 @@ import (
 
 	"github.com/xleotranx/wada-kit/contract/shell"
 	"github.com/xleotranx/wada-kit/kernel"
+	"wada-desktop-go/internal/agentstream"
 	"wada-desktop-go/internal/client"
 	"wada-desktop-go/internal/contract/agent"
 	"wada-desktop-go/internal/contract/browser"
@@ -392,7 +393,7 @@ func (p *Plugin) pump(ctx context.Context, run *kernel.Scope, queue <-chan proto
 			return true
 		}
 		applied := make(chan struct{})
-		run.PostQuiet(func() { defer close(applied); kernel.Emit(p.ctx, agent.Events, batch) })
+		agentstream.Post(run, batch, applied)
 		select {
 		case <-applied:
 			return true

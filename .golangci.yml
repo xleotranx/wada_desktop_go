@@ -98,6 +98,7 @@ linters:
             - "github.com/xleotranx/wada-kit/contract"
             - "github.com/xleotranx/wada-kit/native"
             - "wada-desktop-go/internal/client"
+            - "wada-desktop-go/internal/agentstream"
             - "wada-desktop-go/internal/contract"
             - "wada-desktop-go/internal/icons"
             - "wada-desktop-go/internal/protocol"
@@ -133,6 +134,7 @@ linters:
           files: ["**/internal/plugintest/*.go", "!$test"]
           list-mode: strict
           allow:
+            - "wada-desktop-go/internal/agentstream"
             - "$gostd"
             - "github.com/egoist/mygo/ui"
             - "github.com/xleotranx/wada-kit/kernel"

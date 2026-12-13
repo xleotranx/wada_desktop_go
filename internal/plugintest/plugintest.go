@@ -13,6 +13,7 @@ import (
 	"sync"
 	"testing"
 
+	"wada-desktop-go/internal/agentstream"
 	"wada-desktop-go/internal/contract/agent"
 	attachment "wada-desktop-go/internal/contract/attachments"
 	"wada-desktop-go/internal/contract/chat"
@@ -200,10 +201,9 @@ func (a *Agent) Send(_ context.Context, req agent.Send) (agent.SendDisposition, 
 }
 
 // Emit delivers events the way a backend does: as one batch on the UI
-// thread, in a quiet post whose listeners ask for a frame when what they show
-// changed. Call it from any goroutine.
+// thread with the same redraw policy. Call it from any goroutine.
 func (a *Agent) Emit(events ...agent.Event) {
-	a.ctx.PostQuiet(func() { kernel.Emit(a.ctx, agent.Events, events) })
+	agentstream.Post(&a.ctx.Scope, events, nil)
 }
 
 // Respond emits a turn of session that ends with text as its final answer.

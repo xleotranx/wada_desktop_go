@@ -284,6 +284,11 @@ func TestStreamingApprovalsChangesAndImageFit(t *testing.T) {
 		t.Fatalf("messages = %+v", msgs)
 	}
 
+	again := call(t, h, func(ctx context.Context) ([]agent.Message, error) { return p.Messages(ctx, s.ID) })
+	if len(again) != len(msgs) || &again[0] != &msgs[0] {
+		t.Fatal("unchanged transcript should reuse the cached messages")
+	}
+
 	changes := call(t, h, func(ctx context.Context) ([]agent.FileChange, error) { return p.Changes(ctx, s.ID) })
 	if len(changes) != 1 || !strings.Contains(changes[0].Patch, "+// via daemon") {
 		t.Fatalf("changes = %+v", changes)

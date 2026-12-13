@@ -297,6 +297,9 @@ type SessionQuery struct {
 
 // MessagesRequest continues a transcript at a message and optional byte offset.
 type MessagesRequest struct {
+	// On the first page only, skip this many immutable messages if the epoch matches.
+	Epoch    string `json:"epoch,omitempty"`
+	Prefix   int    `json:"prefix,omitempty"`
 	Session  string `json:"session"`
 	Index    int    `json:"index,omitempty"`
 	Offset   int    `json:"offset,omitempty"`
@@ -306,6 +309,7 @@ type MessagesRequest struct {
 // MessagesPage holds complete messages or one fragment of an oversized message.
 // Fragment is base64-encoded JSON bytes. NextOffset is zero after its last fragment.
 type MessagesPage struct {
+	Epoch      string            `json:"epoch,omitempty"`
 	Messages   []json.RawMessage `json:"messages,omitempty"`
 	Fragment   []byte            `json:"fragment,omitempty"`
 	NextIndex  int               `json:"nextIndex,omitempty"`

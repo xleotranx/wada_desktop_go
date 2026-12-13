@@ -93,3 +93,32 @@ func TestArrivingWordsShowWithThePacedFrame(t *testing.T) {
 		t.Fatalf("the finished answer did not catch up: %+v", r.reveal)
 	}
 }
+
+func TestIncidentalFrameReusesStreamingText(t *testing.T) {
+	h, p, f, _ := start(t)
+	p.Open(agent.Session{ID: "s1"})
+	h.Flush()
+	tt := ui.NewTester(p.view, 1000, 800)
+	tt.Frame()
+	f.Emit(agent.Event{Kind: agent.TurnStarted, Session: "s1"}, textEvent(agent.TextDelta, "s1", strings.Repeat("long paragraph ", 300), ""))
+	h.RunPosts()
+	tt.Frame()
+	row := p.t.rows[0]
+	first := shownText(row)
+	tt.Advance(10 * time.Millisecond)
+	tt.Frame()
+	if len(first) == 0 || first != shownText(row) {
+		t.Fatal("an unrelated frame changed the active paragraph")
+	}
+	tt.Advance(70 * time.Millisecond)
+	tt.Frame()
+	if len(shownText(row)) <= len(first) {
+		t.Fatal("reveal stalled")
+	}
+	f.Emit(textEvent(agent.TextEnded, "s1", "", "corrected final"))
+	h.RunPosts()
+	tt.Frame()
+	if len(p.t.pacing) != 0 || !tt.HasText("corrected final") {
+		t.Fatal("final edit was delayed or retained")
+	}
+}

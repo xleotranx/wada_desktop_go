@@ -55,7 +55,7 @@ type Backend interface {
 
 	Sessions(ctx context.Context, q protocol.SessionQuery) (protocol.SessionPage, error)
 	Create(ctx context.Context, req protocol.CreateSessionRequest) (protocol.Session, error)
-	Messages(ctx context.Context, id string) ([]protocol.Message, error)
+	MessageSnapshot(ctx context.Context, id string) ([]protocol.Message, string, error)
 	Send(ctx context.Context, req protocol.SendRequest) (protocol.SendDisposition, error)
 	Abort(ctx context.Context, id string) error
 	Reply(ctx context.Context, req protocol.ReplyRequest) error
@@ -1077,14 +1077,20 @@ func (s *Server) dispatchRPC(ctx context.Context, c *clientConn, method string, 
 		if err := json.Unmarshal(payload, &req); err != nil {
 			return nil, invalidErr(err)
 		}
-		msgs, err := s.cfg.Backend.Messages(ctx, req.Session)
+		msgs, epoch, err := s.cfg.Backend.MessageSnapshot(ctx, req.Session)
 		if err != nil {
 			return nil, backendErr(err)
 		}
 		if method == protocol.MethodSessionMessages {
 			req.Index, req.Offset = 0, 0
+		} else if req.Index == 0 && req.Offset == 0 && epoch != "" && req.Epoch == epoch {
+			if req.Prefix < 0 || req.Prefix > len(msgs) {
+				return nil, invalidErr(errors.New("invalid transcript prefix"))
+			}
+			req.Index = req.Prefix
 		}
 		page, rpcErr := pageMessages(msgs, req)
+		page.Epoch = epoch
 		if rpcErr != nil {
 			return nil, rpcErr
 		}

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -275,138 +274,17 @@ func callCommand(content []ai.AssistantContentBlock, id string) string {
 }
 
 func (e *engine) refreshConversationMeta(ctx context.Context, c *conversation) {
-	entries, err := e.allEntries(ctx, c)
+	snapshot, err := e.snapshot(ctx, c)
 	if err != nil {
 		return
 	}
-	var cost float64
-	hasMessages := false
-	for _, entry := range entries {
-		for _, m := range entry.Model {
-			switch msg := m.(type) {
-			case ai.UserMessage:
-				hasMessages = true
-			case ai.AssistantMessage:
-				cost += msg.Usage.Cost.Total
-			}
-		}
-	}
 	c.mu.Lock()
 	c.rec.Session.Updated = time.Now().UnixMilli()
-	c.rec.Session.Cost = cost
-	c.rec.HasMessages = hasMessages
+	c.rec.Session.Cost = snapshot.cost
+	c.rec.HasMessages = snapshot.users > 0
 	rec := cloneRecord(c.rec)
 	c.mu.Unlock()
 	_ = e.saveMeta(ctx, c, rec)
-}
-
-func (e *engine) allEntries(ctx context.Context, c *conversation) ([]durable.EntryRecord, error) {
-	var all []durable.EntryRecord
-	var cursor durable.Cursor
-	order := durable.ScanAscending
-	for {
-		page, err := c.conv.Entries(ctx, durable.EntryQuery{Order: &order}, 256, cursor)
-		if err != nil {
-			return nil, err
-		}
-		all = append(all, page.Items...)
-		if page.Next == nil {
-			break
-		}
-		cursor = *page.Next
-	}
-	return all, nil
-}
-
-func (e *engine) storedMessages(ctx context.Context, c *conversation) ([]protocol.Message, error) {
-	entries, err := e.allEntries(ctx, c)
-	if err != nil {
-		return nil, err
-	}
-	c.mu.Lock()
-	attachments := cloneRecord(c.rec).Attachments
-	c.mu.Unlock()
-
-	var out []protocol.Message
-	user := 0
-	tools := map[string]*protocol.Tool{}
-	for _, entry := range entries {
-		entryID := strconv.FormatInt(int64(entry.Id), 10)
-		for _, raw := range entry.Model {
-			switch msg := raw.(type) {
-			case ai.UserMessage:
-				m := protocol.Message{ID: entryID, Role: protocol.RoleUser}
-				data, _ := json.Marshal(msg.Content)
-				var plain string
-				if json.Unmarshal(data, &plain) == nil {
-					m.Text = plain
-				} else {
-					var blocks []struct{ Type, Text, MimeType string }
-					_ = json.Unmarshal(data, &blocks)
-					for _, b := range blocks {
-						switch b.Type {
-						case "text":
-							m.Text += b.Text
-						case "image":
-							m.Files = append(m.Files, protocol.File{Name: "image", MIME: b.MimeType})
-						}
-					}
-				}
-				if meta, ok := attachments[strconv.Itoa(user)]; ok {
-					m.Text = meta.Text
-					m.Files = append([]protocol.File(nil), meta.Files...)
-				}
-				user++
-				out = append(out, m)
-			case ai.AssistantMessage:
-				m := protocol.Message{
-					ID:    entryID,
-					Role:  protocol.RoleAssistant,
-					Model: protocol.ModelRef{Provider: msg.Provider, ID: msg.Model, Variant: msg.ProviderThinkingLevel},
-				}
-				u := msg.Usage
-				m.Cost = u.Cost.Total
-				m.Tokens = protocol.Tokens{
-					Input:      u.Input,
-					Output:     u.Output,
-					CacheRead:  u.CacheRead,
-					CacheWrite: u.CacheWrite,
-				}
-				for _, block := range msg.Content {
-					switch b := block.(type) {
-					case ai.TextContent:
-						m.Parts = append(m.Parts, protocol.Part{Kind: protocol.PartText, Text: b.Text})
-					case ai.ThinkingContent:
-						m.Parts = append(m.Parts, protocol.Part{Kind: protocol.PartReasoning, Text: b.Thinking})
-					case ai.ToolCall:
-						t := &protocol.Tool{
-							ID:      b.ID,
-							Name:    b.Name,
-							Kind:    displayKind(b.Name),
-							Command: toolCommand(b.Arguments),
-							Status:  "running",
-						}
-						tools[b.ID] = t
-						m.Parts = append(m.Parts, protocol.Part{Kind: protocol.PartTool, Tool: t})
-					}
-				}
-				out = append(out, m)
-			case ai.ToolResultMessage:
-				if t := tools[msg.ToolCallID]; t != nil {
-					t.Status = "completed"
-					if msg.IsError {
-						t.Status = "error"
-					}
-					for _, block := range msg.Content {
-						if b, ok := block.(ai.TextContent); ok {
-							t.Output = append(t.Output, shownOutput(b.Text))
-						}
-					}
-				}
-			}
-		}
-	}
-	return out, nil
 }
 
 func commandOf(args json.RawMessage) string {

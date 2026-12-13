@@ -974,6 +974,11 @@ func (o *Orchestrator) Create(ctx context.Context, req protocol.CreateSessionReq
 }
 
 func (o *Orchestrator) Messages(ctx context.Context, id string) ([]protocol.Message, error) {
+	msgs, _, err := o.MessageSnapshot(ctx, id)
+	return msgs, err
+}
+
+func (o *Orchestrator) MessageSnapshot(ctx context.Context, id string) ([]protocol.Message, string, error) {
 	if w := o.getWorker(id); w != nil && !w.isPiG {
 		w.mu.Lock()
 		defer w.mu.Unlock()
@@ -982,9 +987,9 @@ func (o *Orchestrator) Messages(ctx context.Context, id string) ([]protocol.Mess
 		if m, ok := w.activeMessageLocked(); ok && w.turnOpen {
 			msgs = append(msgs, m)
 		}
-		return msgs, nil
+		return msgs, "", nil
 	}
-	return o.pig.Messages(ctx, id)
+	return o.pig.MessageSnapshot(ctx, id)
 }
 
 func (o *Orchestrator) Send(ctx context.Context, req protocol.SendRequest) (protocol.SendDisposition, error) {

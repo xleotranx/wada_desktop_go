@@ -54,6 +54,9 @@ node web/bench-workspaces.mjs
 | Benchmark | Workload |
 |---|---|
 | TranscriptItems | Read an unchanged fold of 5,000 chat rows |
+| TranscriptTurnLayout | Toggle the running state of the last turn among 5,000 rows and compare full and incremental folding |
+| HistoryRefresh | Read 1,000 messages from PiG after discarding the projection or with the projection warm |
+| FileSuggestions | Search 1,000 files with a forced directory refresh or within the index lease |
 | ToolPreview | Build the six-line preview of 20,000 output lines |
 | WorkspaceAt | Find the last of 2,500 desktop workspaces by directory |
 | Overflow | Fit 500 tabs in 800 pixels with the last tab active |
@@ -63,7 +66,9 @@ node web/bench-workspaces.mjs
 | UntrackedBinary | Preview a 32 MiB sparse file beginning with a zero byte |
 | Web grouping | Group three workspaces per project and one conversation per workspace |
 
-The capture benchmark excludes snapshot encoding and transport. The other
+The turn layout benchmark measures construction of the list items only.
+It excludes Markdown shaping and presentation. Cold and warm timings
+compare two paths in the same build. The capture benchmark excludes snapshot encoding and transport. The other
 package benchmarks likewise isolate individual operations. Use the whole
 desktop benchmarks above for the cost of a frame.
 

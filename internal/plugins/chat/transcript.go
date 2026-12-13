@@ -63,6 +63,7 @@ type textKey struct {
 // then from live events. It is pure state: no I/O, no UI.
 type transcript struct {
 	rows    []*row
+	pacing  []*row // live text and finished answers still catching up
 	nextID  uint64
 	live    map[textKey]*row
 	tools   map[string]*row       // calls by ID until the turn settles, finished ones too: a repeated event lands on its row
@@ -77,9 +78,13 @@ type transcript struct {
 
 // folding keeps the items built from the rows until their shape changes.
 type folding struct {
-	rows  int
-	busy  bool
-	items []item
+	// Rows before start belong to settled turns. Their layout items end at prefix.
+	start, prefix int
+	boundary      *row
+	dirty         bool
+	rows          int
+	busy          bool
+	items         []item
 }
 
 func (t *transcript) reset() {
@@ -88,14 +93,22 @@ func (t *transcript) reset() {
 
 func (t *transcript) add(r *row) *row {
 	t.read = 0
-	t.folded.items = nil
+	t.folded.dirty = true
 	t.nextID++
 	r.id = t.nextID
 	t.rows = append(t.rows, r)
 	return r
 }
 
+func (t *transcript) finishPacing() {
+	for _, r := range t.pacing {
+		r.reveal = nil
+	}
+	t.pacing = nil
+}
+
 func (t *transcript) addUser(text string, files []agent.File) {
+	t.finishPacing()
 	t.add(&row{kind: rowUser, text: text, files: files})
 }
 
@@ -114,6 +127,7 @@ func (t *transcript) lastUser() int {
 // dropLastTurn removes the last user row and everything after it.
 func (t *transcript) dropLastTurn() {
 	if i := t.lastUser(); i >= 0 {
+		t.finishPacing()
 		t.rows, t.read = t.rows[:i], 0
 	}
 }
@@ -171,7 +185,8 @@ func (t *transcript) apply(ev agent.Event) {
 	case agent.TextEnded:
 		r := t.liveText(ev.Text.Message, ev.Text.Ordinal)
 		delete(t.live, textKey{ev.Text.Message, ev.Text.Ordinal})
-		t.folded.items = nil
+		t.invalidateEarlier(r)
+		t.folded.dirty = true
 		r.kind, r.text, r.stream = rowText, ev.Text.Text, nil
 	case agent.ToolStarted:
 		t.started[ev.Tool.ID] = *ev.Tool
@@ -235,6 +250,7 @@ func (t *transcript) liveText(message agent.MessageID, ordinal int) *row {
 	}
 	r := t.add(&row{kind: rowStream})
 	t.live[key] = r
+	t.pacing = append(t.pacing, r)
 	return r
 }
 
@@ -250,9 +266,10 @@ func (t *transcript) toolCall(tool agent.Tool) *row {
 // settle ends the turn: answers still streaming stand as they are, and
 // approvals it was waiting on no longer apply.
 func (t *transcript) settle() {
-	t.folded.items = nil
+	t.folded.dirty = true
 	t.read = 0
 	for _, r := range t.live {
+		t.invalidateEarlier(r)
 		r.kind, r.stream = rowText, nil
 		if strings.TrimSpace(r.text) == "" {
 			r.text = "(the answer was cut short)"
@@ -368,6 +385,12 @@ type item struct {
 	key any
 }
 
+func (t *transcript) invalidateEarlier(r *row) {
+	if b := t.folded.boundary; b != nil && r.id < b.id {
+		t.folded = folding{}
+	}
+}
+
 // items folds each finished turn's work, from its first answer or tool call
 // through its last tool call, under one entry, so the answer that follows
 // stands alone as the answer. The turn in flight stays unfolded, so its
@@ -379,17 +402,25 @@ type item struct {
 // slice.
 func (t *transcript) items() []item {
 	f := &t.folded
-	// Deletions change the length. add, TextEnded and settle also invalidate
-	// explicitly, covering replacement at the same length and changes of kind.
-	if f.items == nil || f.busy != t.busy || f.rows != len(t.rows) {
-		*f = folding{rows: len(t.rows), busy: t.busy, items: t.fold()}
+	if !f.dirty && f.items != nil && f.busy == t.busy && f.rows == len(t.rows) {
+		return f.items
 	}
+	// Deletion or rewind can shift the boundary. Rebuild if it moved.
+	if f.start >= len(t.rows) || t.rows[f.start] != f.boundary || f.start == 0 {
+		*f = folding{items: make([]item, 0, len(t.rows))}
+	} else {
+		clear(f.items[f.prefix:])
+		f.items = f.items[:f.prefix]
+	}
+	t.foldInto(f)
 	return f.items
 }
 
-func (t *transcript) fold() []item {
-	out := make([]item, 0, len(t.rows))
-	for start := 0; start < len(t.rows); {
+func (t *transcript) foldInto(f *folding) {
+	out := f.items
+	first := len(out)
+	for start := f.start; start < len(t.rows); {
+		f.start, f.prefix, f.boundary = start, len(out), t.rows[start]
 		end := start + 1
 		for end < len(t.rows) && t.rows[end].kind != rowUser {
 			end++
@@ -418,14 +449,14 @@ func (t *transcript) fold() []item {
 		}
 		start = end
 	}
-	for i := range out {
+	for i := first; i < len(out); i++ {
 		if out[i].work != nil {
 			out[i].key = -int64(out[i].work[0].id)
 		} else {
 			out[i].key = out[i].row.id
 		}
 	}
-	return out
+	f.items, f.rows, f.busy, f.dirty = out, len(t.rows), t.busy, false
 }
 
 // workLabel heads a fold: how many tool calls the turn made.

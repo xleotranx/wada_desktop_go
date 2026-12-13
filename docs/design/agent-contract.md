@@ -185,7 +185,25 @@ bounded backpressure: at most 64 events or 256 KiB per batch, collected for at m
 `agent.session.messages.page` delivers transcript messages in pages bounded by
 encoded bytes. A message that exceeds one page is delivered as base64 JSON
 fragments, with a revision that rejects a continuation if that message changed.
-The Go and web clients assemble the pages. The web client groups active
+PiG keeps the eight most recently used transcript projections in memory.
+A cold read scans the durable entries in ascending pages. Later reads start
+after the last projected entry. The projection also counts user prompts and
+accumulates assistant cost. PiG remains the durable source of truth.
+
+A first-page request may include the last response's `epoch` and a `prefix`
+message count. A matching nonempty epoch confirms an immutable prefix, and
+the page starts after it. A different or empty epoch means a complete read.
+Continuation indexes are absolute. Clients reject an epoch change during
+pagination. The fragment revision remains independent of the epoch.
+A result updating a previously published tool call gets a new epoch and a
+copy of the affected data. Eviction and daemon restart also reset the epoch.
+External worker transcripts use full reads.
+
+The desktop daemon plugin retains nine recent immutable histories per
+connection. Chat uses the optional `agent.MessageReader` revision to detect
+an unchanged transcript. The web client keeps eight histories per connection
+and shows a cached conversation immediately on selection. History loads
+independently of worker, file change and interaction requests. The web client groups active
 workspaces by project in one pass, matching sessions by workspace ID and
 then directory. The CLI accepts interspersed flags up to a standalone
 `--` and treats everything following it as positional arguments. `agent.session.messages` supports
@@ -508,7 +526,11 @@ references are checked against that catalog before their content is attached. Me
 file reads; absolute paths, traversal and symlinks leaving the project are refused.
 Git projects use Git's tracked/untracked, non-ignored file list. Other folders are
 walked excluding `.git`, `node_modules` and `.cache`, up to 25,000 files; file
-search offers what that walk found.
+search offers what that walk found. File suggestion indexes retain four
+roots. A change to the root modification time or expiry of a one-second
+lease triggers a fresh listing on the next query. Nested edits and ignore
+rule changes can take up to that lease to appear. Search checks containment
+for every returned path. File reads and baseline capture bypass the index.
 
 ## File changes
 

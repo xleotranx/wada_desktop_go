@@ -76,7 +76,7 @@ type Service interface {
 	// Create opens a conversation. If it was created but a later step (such as
 	// choosing its model) failed, Create returns the session with the error.
 	Create(ctx context.Context, req CreateSession) (Session, error)
-	// Messages returns a conversation's stored messages, oldest first.
+	// Messages returns a conversation's immutable stored messages, oldest first.
 	Messages(ctx context.Context, session SessionID) ([]Message, error)
 	// Send reports admission of one prompt, independently of run status in Events.
 	// Its disposition is meaningful only when the error is nil.
@@ -85,6 +85,12 @@ type Service interface {
 	Reply(ctx context.Context, req Reply) error
 	Rename(ctx context.Context, session SessionID, title string) error
 	Delete(ctx context.Context, session SessionID) error
+}
+
+// MessageReader supplies immutable messages and an optional revision for
+// cheap equality checks. An empty revision requires comparing the contents.
+type MessageReader interface {
+	ReadMessages(context.Context, SessionID) ([]Message, string, error)
 }
 
 // ChildrenKey is provided only by backends that can create real child agents.

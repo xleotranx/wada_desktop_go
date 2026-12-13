@@ -102,6 +102,8 @@ type conversation struct {
 var storageLocks sync.Map // storage root -> *sync.Mutex
 
 type engine struct {
+	search         fileIndex
+	history        historyCache
 	storageLock    *sync.Mutex
 	active         sync.WaitGroup
 	turns          sync.WaitGroup

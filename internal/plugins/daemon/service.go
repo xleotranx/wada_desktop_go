@@ -83,20 +83,71 @@ func (p *Plugin) Spawn(ctx context.Context, req agent.Spawn) (agent.Session, err
 	return fromProtoSession(sess), err
 }
 
+type cachedMessages struct {
+	id       agent.SessionID
+	epoch    string
+	messages []agent.Message
+}
+
 func (p *Plugin) Messages(ctx context.Context, id agent.SessionID) ([]agent.Message, error) {
-	cli, err := p.current()
+	msgs, _, err := p.ReadMessages(ctx, id)
+	return msgs, err
+}
+
+func (p *Plugin) ReadMessages(ctx context.Context, id agent.SessionID) ([]agent.Message, string, error) {
+	p.mu.Lock()
+	cli := p.cli
+	var prev cachedMessages
+	for _, v := range p.history {
+		if v.id == id {
+			prev = v
+			break
+		}
+	}
+	p.mu.Unlock()
+	if cli == nil {
+		return nil, "", agent.ErrNotConnected
+	}
+	delta, epoch, err := cli.MessagesSince(ctx, string(id), prev.epoch, len(prev.messages))
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	msgs, err := cli.Messages(ctx, string(id))
-	if err != nil {
-		return nil, err
+	var out []agent.Message
+	if epoch != "" && epoch == prev.epoch {
+		out = prev.messages
 	}
-	out := make([]agent.Message, len(msgs))
-	for i, m := range msgs {
-		out[i] = fromProtoMessage(m)
+	if len(delta) > 0 {
+		// Published slices are immutable, including their unused capacity.
+		out = slices.Grow(slices.Clip(out), len(delta))
+		for _, m := range delta {
+			out = append(out, fromProtoMessage(m))
+		}
 	}
-	return out, nil
+	if epoch == "" {
+		return out, "", nil
+	}
+	rev := fmt.Sprintf("%s:%d", epoch, len(out))
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.cli == cli {
+		// A slower concurrent refresh must not replace a newer prefix.
+		for _, v := range p.history {
+			if v.id != id {
+				continue
+			}
+			changed := v.epoch != prev.epoch || len(v.messages) != len(prev.messages)
+			extends := v.epoch == epoch && len(out) > len(v.messages)
+			if changed && !extends {
+				return out, rev, nil
+			}
+		}
+		p.history = slices.DeleteFunc(p.history, func(v cachedMessages) bool { return v.id == id })
+		if len(p.history) == 9 {
+			p.history = slices.Delete(p.history, 8, 9)
+		}
+		p.history = slices.Insert(p.history, 0, cachedMessages{id, epoch, out})
+	}
+	return out, rev, nil
 }
 
 func (p *Plugin) Running(ctx context.Context, id agent.SessionID) (bool, error) {

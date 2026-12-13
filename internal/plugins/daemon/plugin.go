@@ -36,6 +36,7 @@ type Plugin struct {
 	managed    bool
 	mu         sync.Mutex
 	cli        *client.Client
+	history    []cachedMessages // protected by mu, newest first
 	providers  providerForm
 	activeHost *kernel.Setting[string]
 	remote     remoteForm
@@ -131,6 +132,7 @@ func (p *Plugin) takeClient() *client.Client {
 	p.mu.Lock()
 	cli := p.cli
 	p.cli = nil
+	p.history = nil
 	p.mu.Unlock()
 	return cli
 }
@@ -289,6 +291,7 @@ func (p *Plugin) connect(restartManaged bool) {
 				return
 			}
 			p.cli = cli
+			p.history = nil
 			p.mu.Unlock()
 
 			info := cli.ServerInfo()
@@ -322,6 +325,7 @@ func (p *Plugin) connect(restartManaged bool) {
 			p.mu.Lock()
 			if p.cli == cli {
 				p.cli = nil
+				p.history = nil
 			}
 			p.mu.Unlock()
 			if subID != "" {

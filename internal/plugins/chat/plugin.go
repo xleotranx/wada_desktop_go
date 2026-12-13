@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"hash/maphash"
 	"slices"
 	"strings"
 	"time"
@@ -233,8 +234,20 @@ func (p *Plugin) load() {
 	id := p.conv.Session
 	version, backend := p.version, p.agent
 	kernel.Go(p.scope, &p.loading, func(ctx context.Context) (read, error) {
-		messages, err := backend.Messages(ctx, id)
-		r := read{messages: messages, sum: readSum(messages)}
+		var messages []agent.Message
+		var rev string
+		var err error
+		if reader, ok := backend.(agent.MessageReader); ok {
+			messages, rev, err = reader.ReadMessages(ctx, id)
+		} else {
+			messages, err = backend.Messages(ctx, id)
+		}
+		r := read{messages: messages}
+		if rev != "" {
+			r.sum = maphash.String(readSeed, rev) | 1
+		} else {
+			r.sum = readSum(messages)
+		}
 		if pending, ok := backend.(agent.PendingInteractions); ok && err == nil {
 			r.interactions, r.questionsErr = pending.Pending(ctx, id)
 			r.questionsRead = r.questionsErr == nil

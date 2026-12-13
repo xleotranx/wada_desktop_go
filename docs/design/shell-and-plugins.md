@@ -91,6 +91,9 @@ section with the work panel's switch.
   shows the steps as they were. Of the agent's words, only that answer offers
   Copy; the user's messages always do. The transcript reuses folded items
   until a row is added, removed or changes kind, or the running state changes.
+  A changed turn reuses the layout items before its last user row when
+  the boundary is intact. A rewind, deletion or late event affecting that
+  prefix can require a full fold.
   A tool preview reads the last six output lines from the end.
 - An answer that is arriving shows a word at a time, at an even pace that catches
   up with what came within 250 ms, 30 frames a second while the window is in front
@@ -99,7 +102,9 @@ section with the work panel's switch.
   which Markdown draws at once (`Reveal` `AtOnce`). While a paced frame is due, a
   batch of words alone asks for none (`Scope.FrameDue`); other events of the open
   conversation ask for one. A finished answer shows what is left of it at the same
-  pace.
+  pace. Only live or still-revealing rows participate in pacing. Incidental
+  frames reuse the displayed text until the next reveal deadline. A final
+  correction to already visible text appears immediately.
 - A turn in flight with nothing arriving ends the transcript with a "Working…"
   shimmer. After 2 s without an event of the conversation it says how long instead
   ("Working · 1m 05s"), drawn once a second.

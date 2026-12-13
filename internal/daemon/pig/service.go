@@ -312,15 +312,19 @@ func (r *Runtime) Children(ctx context.Context) ([]ChildSession, error) {
 }
 
 func (r *Runtime) Messages(ctx context.Context, id string) ([]protocol.Message, error) {
+	messages, _, err := r.MessageSnapshot(ctx, id)
+	return messages, err
+}
+
+// MessageSnapshot returns immutable messages and their append-only epoch.
+func (r *Runtime) MessageSnapshot(ctx context.Context, id string) ([]protocol.Message, string, error) {
 	e, c, release, err := r.acquireConversation(id)
 	defer release()
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	if err = ctx.Err(); err != nil {
-		return nil, err
-	}
-	return e.storedMessages(ctx, c)
+	snapshot, err := e.snapshot(ctx, c)
+	return snapshot.messages, snapshot.epoch, err
 }
 
 func (r *Runtime) Send(ctx context.Context, req protocol.SendRequest) (protocol.SendDisposition, error) {
@@ -387,14 +391,11 @@ func (r *Runtime) Send(ctx context.Context, req protocol.SendRequest) (protocol.
 		text += extra
 	}
 
-	// Count existing user messages to index attachments consistently.
-	existingMsgs, _ := e.storedMessages(ctx, c)
-	userCount := 0
-	for _, m := range existingMsgs {
-		if m.Role == protocol.RoleUser {
-			userCount++
-		}
+	snapshot, err := e.snapshot(ctx, c)
+	if err != nil {
+		return "", fmt.Errorf("%w: read prompt history: %v", ErrNotSent, err)
 	}
+	userCount := snapshot.users
 
 	c.mu.Lock()
 	if req.Mode != "" {
@@ -651,6 +652,7 @@ func (r *Runtime) Delete(ctx context.Context, id string) error {
 	}); err != nil {
 		return err
 	}
+	e.history.forget(c)
 	e.clearSessionApprovals(ctx, id)
 	e.removeBaselines(id)
 

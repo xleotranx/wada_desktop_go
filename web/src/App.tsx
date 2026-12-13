@@ -1,5 +1,5 @@
 import { connectionOptions, forgetHost, forgetRefusedPassword, loadHostState, reconnectDelay, sessionState, showApproval, type ShownApproval } from "./client/sessionState";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { TerminalTextStream, appendTerminalOutput } from "./client/ansi";
 import {
   type AgentProfile,
@@ -68,6 +68,31 @@ function errorText(err: unknown, fallback: string): string {
 function unconfirmed(what: string, err: unknown): string {
   return `${what} was not confirmed (${errorText(err, "unknown error")}). It may still have taken effect; check before trying again.`;
 }
+
+const StoredMessages = memo(function StoredMessages({ messages }: { messages: SessionMessage[] }) {
+  return messages.map((m) => (
+    <div key={m.id} className={`msg msg-${m.role}`}>
+      <div className="msg-role">{m.role === "user" ? "You" : "Agent"}</div>
+      {m.text && <pre className="msg-text">{m.text}</pre>}
+      {m.parts?.map((p, idx) => (
+        <div key={idx}>
+          {p.kind === "text" && p.text && <pre className="msg-text">{p.text}</pre>}
+          {p.kind === "tool" && p.tool && (
+            <details className="tool-card">
+              <summary>
+                [{p.tool.status}] {p.tool.name}{" "}
+                {p.tool.command ? `— ${p.tool.command}` : ""}
+              </summary>
+              {p.tool.output?.length ? (
+                <pre className="tool-out">{p.tool.output.join("\n")}</pre>
+              ) : null}
+            </details>
+          )}
+        </div>
+      ))}
+    </div>
+  ));
+});
 
 export function App() {
   const clientRef = useRef<WadaClient | null>(null);
@@ -156,6 +181,7 @@ export function App() {
   const [termOutput, setTermOutput] = useState("");
   const [termCmd, setTermCmd] = useState("");
 
+  const refreshVersion = useRef(0);
   const selectedSessionRef = useRef(selectedSessionId);
   selectedSessionRef.current = selectedSessionId;
   const connStateRef = useRef(connState);
@@ -279,6 +305,12 @@ export function App() {
   }
 
   function chooseSession(id: string): void {
+    if (id !== selectedSessionRef.current) {
+      refreshVersion.current++;
+      setMessages(clientRef.current?.cachedMessages(id) ?? []);
+      setWorkers([]);
+      setChanges([]);
+    }
     selectedSessionRef.current = id;
     setSelectedSessionId(id);
     setLiveDelta("");
@@ -501,22 +533,25 @@ export function App() {
   }
 
   async function refreshSession(cli: WadaClient, sessionId: string): Promise<void> {
-    const [msgs, wks, chg, pending] = await Promise.all([
-      cli.getMessages(sessionId).catch(() => [] as SessionMessage[]),
+    if (clientRef.current !== cli || selectedSessionRef.current !== sessionId) return;
+    const version = ++refreshVersion.current;
+    const current = () => version === refreshVersion.current && clientRef.current === cli && selectedSessionRef.current === sessionId;
+    void cli.getMessages(sessionId).then(
+      (msgs) => { if (current()) setMessages(msgs); },
+      (err) => { if (current()) setConnError(errorText(err, "Failed to load messages")); },
+    );
+    const [wks, chg, pending] = await Promise.all([
       cli.listWorkers(sessionId).catch(() => [] as WorkerInfo[]),
       cli.getChanges(sessionId).catch(() => [] as FileChange[]),
       cli.pendingInteractions(sessionId).catch(() => null),
     ]);
-    if (clientRef.current !== cli) return;
+    if (!current()) return;
     if (pending) {
       setInteractions((prev) => [
         ...prev.filter((x) => x.session !== sessionId),
         ...pending.filter((x) => !x.settled),
       ]);
     }
-    // The user may have moved to another session while this loaded.
-    if (selectedSessionRef.current !== sessionId) return;
-    setMessages(msgs || []);
     setWorkers(wks || []);
     setChanges(chg || []);
   }
@@ -1110,28 +1145,7 @@ export function App() {
                   </div>
                 )}
 
-                {messages.map((m) => (
-                  <div key={m.id} className={`msg msg-${m.role}`}>
-                    <div className="msg-role">{m.role === "user" ? "You" : "Agent"}</div>
-                    {m.text && <pre className="msg-text">{m.text}</pre>}
-                    {m.parts?.map((p, idx) => (
-                      <div key={idx}>
-                        {p.kind === "text" && p.text && <pre className="msg-text">{p.text}</pre>}
-                        {p.kind === "tool" && p.tool && (
-                          <details className="tool-card">
-                            <summary>
-                              [{p.tool.status}] {p.tool.name}{" "}
-                              {p.tool.command ? `— ${p.tool.command}` : ""}
-                            </summary>
-                            {p.tool.output?.length ? (
-                              <pre className="tool-out">{p.tool.output.join("\n")}</pre>
-                            ) : null}
-                          </details>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                ))}
+                <StoredMessages messages={messages} />
 
                 {liveDelta && (
                   <div className="msg">

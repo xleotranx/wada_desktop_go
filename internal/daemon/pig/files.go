@@ -130,39 +130,7 @@ func (r *Runtime) FindFiles(ctx context.Context, dir, query string, limit int) (
 	if limit <= 0 {
 		return nil, nil
 	}
-	// A folder too large to walk whole still offers the files it walked.
-	files, _, err := projectFiles(ctx, root)
-	if err != nil {
-		return nil, err
-	}
-	query = strings.ToLower(query)
-	seen := map[string]bool{}
-	var matches []protocol.FileEntry
-	for _, file := range files {
-		paths := []protocol.FileEntry{{Path: file}}
-		for parent := filepath.ToSlash(filepath.Dir(file)); parent != "."; parent = filepath.ToSlash(filepath.Dir(parent)) {
-			paths = append(paths, protocol.FileEntry{Path: parent, IsDir: true})
-		}
-		for _, entry := range paths {
-			if !seen[entry.Path] && strings.Contains(strings.ToLower(entry.Path), query) {
-				seen[entry.Path] = true
-				matches = append(matches, entry)
-			}
-		}
-	}
-	slices.SortFunc(matches, func(a, b protocol.FileEntry) int { return strings.Compare(a.Path, b.Path) })
-	// Resolving symlinks costs a stat per path element, so only the entries
-	// returned are checked.
-	out := []protocol.FileEntry{}
-	for _, entry := range matches {
-		if len(out) == limit {
-			break
-		}
-		if _, err := contained(root, entry.Path); err == nil {
-			out = append(out, entry)
-		}
-	}
-	return out, nil
+	return e.search.find(ctx, root, query, limit)
 }
 
 func (r *Runtime) ReadFile(ctx context.Context, dir, path string) ([]byte, error) {

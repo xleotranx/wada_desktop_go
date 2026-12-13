@@ -83,29 +83,48 @@ func wordEnd(text string, i int) int {
 // is due, so that text arriving meanwhile needs none of its own.
 func (p *Plugin) pace(c *ui.Context) bool {
 	reduce := c.Preferences().ReduceMotion
-	due := false
-	for i := len(p.t.rows) - 1; i >= 0 && p.t.rows[i].kind != rowUser; i-- {
-		r := p.t.rows[i]
-		switch {
-		case r.kind == rowStream && r.reveal == nil && !reduce:
+	if len(p.t.pacing) == 0 {
+		return false
+	}
+	interval := time.Second / revealFPS
+	if !p.host.Foreground() {
+		interval = time.Second / revealIdleFPS
+	}
+	now := c.Now()
+	var delay time.Duration
+	pending := p.t.pacing[:0]
+	for _, r := range p.t.pacing {
+		if reduce {
+			r.reveal = nil
+		} else if r.reveal == nil && r.kind == rowStream {
 			r.reveal = &pace{}
-		case r.reveal == nil:
-			continue
 		}
-		if reduce || !r.reveal.step(r.text, c.Now()) && r.kind != rowStream {
-			r.reveal = nil // caught up with a finished answer
-			continue
+		if s := r.reveal; s != nil {
+			// Mouse moves and other unrelated frames should reuse the same
+			// Markdown layout until the next reveal. A final edit bypasses pacing.
+			elapsed := now.Sub(s.last)
+			if r.kind == rowStream && elapsed >= 0 && elapsed < interval && s.shown < len(r.text) {
+				if wait := interval - elapsed; delay == 0 || wait < delay {
+					delay = wait
+				}
+			} else if s.step(r.text, now) {
+				if delay == 0 {
+					delay = interval
+				}
+			} else if r.kind != rowStream {
+				r.reveal = nil
+			}
 		}
-		due = due || r.reveal.shown < len(r.text)
+		if r.kind == rowStream || r.reveal != nil {
+			pending = append(pending, r)
+		}
 	}
-	if due {
-		fps := revealFPS
-		if !p.host.Foreground() {
-			fps = revealIdleFPS
-		}
-		c.After(time.Second / time.Duration(fps))
+	clear(p.t.pacing[len(pending):])
+	p.t.pacing = pending
+	if delay > 0 {
+		c.After(delay)
 	}
-	return due
+	return delay > 0
 }
 
 // shownText is as much of r's text as shows now.

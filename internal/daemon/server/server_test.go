@@ -654,12 +654,12 @@ func checkAnInterruptedCreationKeepsItsKeyUnknown(t *testing.T, cause error) {
 
 type transcriptFixture struct{ *pig.Runtime }
 
-func (*transcriptFixture) Messages(context.Context, string) ([]protocol.Message, error) {
+func (*transcriptFixture) MessageSnapshot(context.Context, string) ([]protocol.Message, string, error) {
 	return []protocol.Message{
 		{ID: "first", Text: "hello"},
 		{ID: "large", Text: strings.Repeat("🦉", 2<<20)},
 		{ID: "last", Text: "goodbye"},
-	}, nil
+	}, "fixture-epoch", nil
 }
 
 func TestLargeTranscriptIsReadWithoutDisconnecting(t *testing.T) {
@@ -672,13 +672,30 @@ func TestLargeTranscriptIsReadWithoutDisconnecting(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer c.Close()
-	msgs, err := c.Messages(t.Context(), "fixture")
+	msgs, epoch, err := c.MessagesSince(t.Context(), "fixture", "obsolete", 2)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want, _ := (&transcriptFixture{}).Messages(t.Context(), "fixture")
+	want, _, _ := (&transcriptFixture{}).MessageSnapshot(t.Context(), "fixture")
 	if len(msgs) != len(want) || msgs[0].Text != want[0].Text || msgs[1].Text != want[1].Text || msgs[2].Text != want[2].Text {
 		t.Fatalf("incomplete transcript with %d messages", len(msgs))
+	}
+	if epoch != "fixture-epoch" {
+		t.Fatal(epoch)
+	}
+	for _, prefix := range []int{1, 2, 3} {
+		suffix, got, err := c.MessagesSince(t.Context(), "fixture", epoch, prefix)
+		if err != nil || got != epoch || len(suffix) != len(want)-prefix {
+			t.Fatalf("prefix %d: %d messages, epoch %q, error %v", prefix, len(suffix), got, err)
+		}
+		for i, msg := range suffix {
+			if msg.Text != want[prefix+i].Text {
+				t.Fatalf("prefix %d: wrong message %d", prefix, i)
+			}
+		}
+	}
+	if _, _, err := c.MessagesSince(t.Context(), "fixture", epoch, 4); err == nil {
+		t.Fatal("accepted oversized prefix")
 	}
 	if _, err := c.Status(t.Context()); err != nil {
 		t.Fatal(err)

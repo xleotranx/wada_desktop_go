@@ -10,6 +10,12 @@ import (
 	"wada-desktop-go/internal/contract/agent"
 )
 
+func (t *transcript) fold() []item {
+	f := folding{items: make([]item, 0, len(t.rows))}
+	t.foldInto(&f)
+	return f.items
+}
+
 // The folded items are built again only when what folding reads changes:
 // words streaming into a row reuse them, a row added, a row changing kind,
 // a row removed or the turn settling builds them anew.
@@ -181,4 +187,26 @@ func TestToolAndStopTransitions(t *testing.T) {
 			}
 		}
 	}
+}
+
+func BenchmarkTranscriptTurnLayout(b *testing.B) {
+	var tr transcript
+	tr.reset()
+	for range 2500 {
+		tr.addUser("question", nil)
+		tr.add(&row{kind: rowText, text: "answer"})
+	}
+	tr.items()
+	b.Run("full", func(b *testing.B) {
+		for b.Loop() {
+			tr.busy = !tr.busy
+			tr.fold()
+		}
+	})
+	b.Run("incremental", func(b *testing.B) {
+		for b.Loop() {
+			tr.busy = !tr.busy
+			tr.items()
+		}
+	})
 }

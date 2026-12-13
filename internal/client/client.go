@@ -598,22 +598,40 @@ func (c *Client) SessionMode(ctx context.Context, id string) (string, error) {
 }
 
 func (c *Client) Messages(ctx context.Context, id string) ([]protocol.Message, error) {
+	messages, _, err := c.MessagesSince(ctx, id, "", 0)
+	return messages, err
+}
+
+// MessagesSince returns only the suffix when the returned nonempty epoch
+// matches known. A different or empty epoch means complete replacement.
+func (c *Client) MessagesSince(ctx context.Context, id, known string, prefix int) ([]protocol.Message, string, error) {
 	var out []protocol.Message
 	var fragments []byte
-	req := protocol.MessagesRequest{Session: id}
+	var epoch string
+	req := protocol.MessagesRequest{Session: id, Epoch: known, Prefix: prefix}
 	for {
 		var page protocol.MessagesPage
 		if err := c.Call(ctx, protocol.MethodSessionMessagesPage, req, &page); err != nil {
 			var rpcErr *protocol.RPCError
 			if req.Index == 0 && req.Offset == 0 && errors.As(err, &rpcErr) && rpcErr.Code == protocol.ErrCodeNotFound {
-				return out, c.Call(ctx, protocol.MethodSessionMessages, protocol.SessionIDRequest{Session: id}, &out)
+				err = c.Call(ctx, protocol.MethodSessionMessages, protocol.SessionIDRequest{Session: id}, &out)
+				return out, "", err
 			}
-			return nil, err
+			return nil, "", err
+		}
+		if req.Index == 0 && req.Offset == 0 {
+			epoch = page.Epoch
+			if epoch != "" && epoch == known {
+				req.Index = prefix
+			}
+			req.Epoch, req.Prefix = "", 0
+		} else if page.Epoch != epoch {
+			return nil, "", errors.New("client: transcript changed while paging")
 		}
 		for _, raw := range page.Messages {
 			var msg protocol.Message
 			if err := json.Unmarshal(raw, &msg); err != nil {
-				return nil, err
+				return nil, "", err
 			}
 			out = append(out, msg)
 		}
@@ -622,17 +640,17 @@ func (c *Client) Messages(ctx context.Context, id string) ([]protocol.Message, e
 			if page.NextOffset == 0 {
 				var msg protocol.Message
 				if err := json.Unmarshal(fragments, &msg); err != nil {
-					return nil, err
+					return nil, "", err
 				}
 				out = append(out, msg)
 				fragments = nil
 			}
 		}
 		if !page.More {
-			return out, nil
+			return out, epoch, nil
 		}
 		if page.NextIndex < req.Index || page.NextIndex == req.Index && page.NextOffset <= req.Offset {
-			return nil, errors.New("client: transcript cursor did not advance")
+			return nil, "", errors.New("client: transcript cursor did not advance")
 		}
 		req.Index, req.Offset, req.Revision = page.NextIndex, page.NextOffset, page.Revision
 	}

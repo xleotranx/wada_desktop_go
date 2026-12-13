@@ -76,6 +76,8 @@ export class WadaClient {
   private eventListeners = new Set<(ev: DaemonEvent) => void>();
   private statusListeners = new Set<(state: "connected" | "disconnected", err?: string) => void>();
   private termListeners = new Map<number, (chunk: Uint8Array) => void>();
+  private readonly reads = new Map<string, symbol>();
+  private readonly transcripts = new Map<string, { epoch: string; messages: SessionMessage[] }>();
   private pingTimer: number | null = null;
   private probeTimer: number | null = null;
   private closed = false;
@@ -231,6 +233,8 @@ export class WadaClient {
     this.ws = null;
     this.noise = null;
     this.termListeners.clear();
+    this.transcripts.clear();
+    this.reads.clear();
     for (const [id, p] of this.pending) {
       window.clearTimeout(p.timer);
       p.reject(new Error(reason));
@@ -586,8 +590,25 @@ export class WadaClient {
     return this.call("agent.harnesses.delete", { id });
   }
 
+  cachedMessages(session: string): SessionMessage[] | undefined {
+    return this.transcripts.get(session)?.messages;
+  }
+
   async getMessages(session: string): Promise<SessionMessage[]> {
+    const read = Symbol();
+    this.reads.set(session, read);
+    try {
+      return await this.readTranscript(session, read);
+    } finally {
+      if (this.reads.get(session) === read) this.reads.delete(session);
+    }
+  }
+
+  private async readTranscript(session: string, read: symbol): Promise<SessionMessage[]> {
+    const previous = this.transcripts.get(session);
+    let epoch: string | undefined;
     type TranscriptPage = {
+      epoch?: string;
       messages?: SessionMessage[];
       fragment?: string;
       nextIndex?: number;
@@ -604,12 +625,19 @@ export class WadaClient {
     for (;;) {
       const page = await this.call<TranscriptPage>("agent.session.messages.page", {
         session, index, offset, ...(revision && { revision }),
+        ...(index === 0 && offset === 0 && previous && { epoch: previous.epoch, prefix: previous.messages.length }),
       }).catch(async (err: unknown): Promise<TranscriptPage> => {
         if (index === 0 && offset === 0 && err instanceof Error && err.message.startsWith("not_found:")) {
           return this.call<SessionMessage[]>("agent.session.messages", { session }).then((messages) => ({ messages }));
         }
         throw err;
       });
+      if (index === 0 && offset === 0) {
+        epoch = page.epoch;
+        if (previous && previous.epoch === epoch) index = previous.messages.length;
+      } else if (epoch !== page.epoch) {
+        throw new Error("Transcript changed while paging");
+      }
       if (page.messages) messages.push(...page.messages);
       if (page.fragment) {
         fragment += decoder.decode(decodeBase64Url(page.fragment), { stream: !!page.nextOffset });
@@ -618,7 +646,16 @@ export class WadaClient {
           fragment = "";
         }
       }
-      if (!page.more) return messages;
+      if (!page.more) {
+        const prefix = previous && previous.epoch === epoch ? previous.messages : undefined;
+        const result = prefix ? (messages.length ? prefix.concat(messages) : prefix) : messages;
+        if (this.reads.get(session) === read && !this.closed) {
+          this.transcripts.delete(session);
+          if (epoch) this.transcripts.set(session, { epoch, messages: result });
+          if (this.transcripts.size > 8) this.transcripts.delete(this.transcripts.keys().next().value!);
+        }
+        return result;
+      }
       const nextIndex = page.nextIndex ?? 0;
       const nextOffset = page.nextOffset ?? 0;
       if (nextIndex < index || (nextIndex === index && nextOffset <= offset)) {

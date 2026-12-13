@@ -83,6 +83,38 @@ describe("WadaClient", () => {
     expect(second.sessions.map((session) => session.id)).toEqual(["old"]);
   });
 
+  it("appends only confirmed prefixes, replaces stale epochs and forgets closed hosts", async () => {
+    const cli = new WadaClient({ endpoint: "ws://host:6767" });
+    const call = vi.spyOn(cli, "call")
+      .mockResolvedValueOnce({ epoch: "a", messages: [{ id: "first" }] })
+      .mockResolvedValueOnce({ epoch: "a" })
+      .mockResolvedValueOnce({ epoch: "a", messages: [{ id: "next" }] })
+      .mockResolvedValueOnce({ epoch: "b", messages: [{ id: "replaced" }] });
+    const first = await cli.getMessages("chat");
+    expect(await cli.getMessages("chat")).toBe(first);
+    expect(call).toHaveBeenLastCalledWith("agent.session.messages.page", { session: "chat", index: 0, offset: 0, epoch: "a", prefix: 1 });
+    expect(await cli.getMessages("chat")).toEqual([{ id: "first" }, { id: "next" }]);
+    expect(first).toHaveLength(1);
+    expect(await cli.getMessages("chat")).toEqual([{ id: "replaced" }]);
+    expect(cli.cachedMessages("chat")).toEqual([{ id: "replaced" }]);
+    cli.close();
+    expect(cli.cachedMessages("chat")).toBeUndefined();
+  });
+
+  it("keeps the newest refresh when an older one finishes later", async () => {
+    const cli = new WadaClient({ endpoint: "ws://host:6767" });
+    let finish!: (value: unknown) => void;
+    vi.spyOn(cli, "call")
+      .mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }))
+      .mockResolvedValueOnce({ epoch: "new", messages: [{ id: "current" }] });
+    const older = cli.getMessages("chat");
+    await cli.getMessages("chat");
+    finish({ epoch: "old", messages: [{ id: "prior" }] });
+    await older;
+    expect(cli.cachedMessages("chat")).toEqual([{ id: "current" }]);
+    cli.close();
+  });
+
   it("reassembles a transcript fragment across every byte boundary", async () => {
     const cli = new WadaClient({ endpoint: "ws://host:6767" });
     const message = { id: "large", role: "assistant", text: "é漢🦉" };

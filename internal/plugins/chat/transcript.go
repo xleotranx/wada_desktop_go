@@ -391,10 +391,11 @@ func (t *transcript) invalidateEarlier(r *row) {
 	}
 }
 
-// items folds each finished turn's work, from its first answer or tool call
-// through its last tool call, under one entry, so the answer that follows
-// stands alone as the answer. The turn in flight stays unfolded, so its
-// steps show as they happen, and has no answer yet.
+// items folds each turn's work, from its first answer or tool call through
+// its last tool call, under one entry, so the answer that follows stands
+// alone as the answer. The turn in flight folds the same way, so a busy turn
+// is one line and not a row per call; the Working… shimmer at the foot of the
+// transcript says it is still going, and opening the fold shows the calls.
 //
 // Folding depends only on the rows' order, ids and kinds and on busy, so the
 // items are built again only when those change; between changes, as while
@@ -426,14 +427,12 @@ func (t *transcript) foldInto(f *folding) {
 			end++
 		}
 		last := -1 // the turn's last tool call
-		settled := !t.busy || end < len(t.rows)
-		if settled {
-			for i := end - 1; i >= start && last < 0; i-- {
-				if t.rows[i].kind == rowTool {
-					last = i
-				}
+		for i := end - 1; i >= start && last < 0; i-- {
+			if t.rows[i].kind == rowTool {
+				last = i
 			}
 		}
+		settled := !t.busy || end < len(t.rows)
 		fold := -1 // where the turn's fold stands in out
 		for i := start; i < end; i++ {
 			r := t.rows[i]
@@ -459,16 +458,52 @@ func (t *transcript) foldInto(f *folding) {
 	f.items, f.rows, f.busy, f.dirty = out, len(t.rows), t.busy, false
 }
 
-// workLabel heads a fold: how many tool calls the turn made.
+// workLabel heads a fold with what the turn changed or broke; a turn that
+// only looked around is counted in steps.
 func workLabel(work []*row) string {
-	calls := 0
+	var edits, commands, failed, calls int
 	for _, r := range work {
-		if r.kind == rowTool {
-			calls++
+		if r.kind != rowTool {
+			continue
+		}
+		calls++
+		if r.tool.kind == agent.ToolEdit {
+			edits++
+		}
+		if r.tool.kind == agent.ToolShell {
+			commands++
+		}
+		if r.tool.failed {
+			failed++
 		}
 	}
-	if calls == 1 {
-		return "Worked · 1 step"
+	var parts []string
+	if edits > 0 {
+		parts = append(parts, counted(edits, "edit"))
 	}
-	return fmt.Sprintf("Worked · %d steps", calls)
+	if commands > 0 {
+		parts = append(parts, counted(commands, "command"))
+	}
+	if failed > 0 {
+		parts = append(parts, counted(failed, "failure"))
+	}
+	if len(parts) == 0 {
+		parts = append(parts, counted(calls, "step"))
+	}
+	return strings.Join(parts, " · ")
+}
+
+// workFailed reports that one of the turn's calls ended in an error or was
+// refused.
+func workFailed(work []*row) bool {
+	return slices.ContainsFunc(work, func(r *row) bool {
+		return r.kind == rowTool && r.tool.failed
+	})
+}
+
+func counted(n int, noun string) string {
+	if n == 1 {
+		return "1 " + noun
+	}
+	return fmt.Sprintf("%d %ss", n, noun)
 }

@@ -842,8 +842,8 @@ func TestFinishedTurnFoldsItsWorkAboveTheAnswer(t *testing.T) {
 	tr.apply(textEvent(agent.TextEnded, "s", "", "Let me look."))
 	tr.apply(agent.Event{Kind: agent.ToolFinished, Session: "s", Tool: tool("a")})
 	tr.apply(agent.Event{Kind: agent.ToolFinished, Session: "s", Tool: tool("b")})
-	if items := tr.items(); len(items) != 4 || slices.ContainsFunc(items, func(it item) bool { return it.work != nil || it.answer }) {
-		t.Fatalf("turn in flight folded: %+v", items)
+	if items := tr.items(); len(items) != 2 || items[0].row.kind != rowUser || len(items[1].work) != 3 {
+		t.Fatalf("turn in flight: %+v", items)
 	}
 	tr.apply(agent.Event{Kind: agent.TextEnded, Session: "s", Text: &agent.TextEvent{Message: "m", Ordinal: 1, Text: "The answer."}})
 	tr.apply(agent.Event{Kind: agent.TurnSucceeded, Session: "s"})
@@ -852,7 +852,7 @@ func TestFinishedTurnFoldsItsWorkAboveTheAnswer(t *testing.T) {
 		items[2].row.text != "The answer." || !items[2].answer {
 		t.Fatalf("items %+v", items)
 	}
-	if label := workLabel(items[1].work); label != "Worked · 2 steps" {
+	if label := workLabel(items[1].work); label != "2 steps" {
 		t.Fatalf("label %q", label)
 	}
 }

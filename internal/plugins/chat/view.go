@@ -299,6 +299,10 @@ func (p *Plugin) workView(c *ui.Context, pal native.Palette, work []*row) {
 	open := p.worked[id]
 	column(c).Gap(6).Children(func() {
 		label := workLabel(work)
+		color := pal.Muted
+		if workFailed(work) {
+			color = pal.Danger
+		}
 		head := ui.ButtonBase(c).Label(label).Height(28).Radius(6).Padding(0, 6).
 			Justify(ui.Start).AlignItems(ui.Center).Gap(5).Cursor(ui.CursorPointer)
 		if head.Hovered() {
@@ -306,7 +310,7 @@ func (p *Plugin) workView(c *ui.Context, pal native.Palette, work []*row) {
 		}
 		head.OnClick(func() { p.worked[id] = !p.worked[id] })
 		head.Children(func() {
-			ui.Text(c, label).FontSize(12.5).TextColor(pal.Muted).SingleLine()
+			ui.Text(c, label).FontSize(12.5).TextColor(color).SingleLine()
 			chev := lucide.ChevronRight()
 			if open {
 				chev = lucide.ChevronDown()

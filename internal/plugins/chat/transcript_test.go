@@ -10,6 +10,32 @@ import (
 	"wada-desktop-go/internal/contract/agent"
 )
 
+func TestWorkLabelNamesWhatTheTurnChanged(t *testing.T) {
+	tool := func(kind agent.ToolKind, failed bool) *row {
+		return &row{kind: rowTool, tool: &toolRow{kind: kind, failed: failed}}
+	}
+	for _, tc := range []struct {
+		name string
+		work []*row
+		want string
+	}{
+		{"edits and commands", []*row{tool(agent.ToolEdit, false), tool(agent.ToolShell, false), tool(agent.ToolRead, false)}, "1 edit · 1 command"},
+		{"failures", []*row{tool(agent.ToolShell, true), tool(agent.ToolShell, true)}, "2 commands · 2 failures"},
+		{"only looking", []*row{tool(agent.ToolRead, false), tool(agent.ToolSearch, false)}, "2 steps"},
+		{"a call still running", []*row{tool(agent.ToolEdit, false), {kind: rowTool, tool: &toolRow{kind: agent.ToolShell, running: true}}}, "1 edit · 1 command"},
+	} {
+		if got := workLabel(tc.work); got != tc.want {
+			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
+		}
+	}
+	if !workFailed([]*row{tool(agent.ToolRead, false), tool(agent.ToolEdit, true)}) {
+		t.Error("a failed edit does not mark the work failed")
+	}
+	if workFailed([]*row{tool(agent.ToolRead, false)}) {
+		t.Error("work without failures marks the work failed")
+	}
+}
+
 func (t *transcript) fold() []item {
 	f := folding{items: make([]item, 0, len(t.rows))}
 	t.foldInto(&f)
@@ -41,7 +67,7 @@ func TestItemsAreReusedUntilTheShapeChanges(t *testing.T) {
 		change func()
 		folded bool // the turn's work is folded after it
 	}{
-		{"the words end", func() { tr.apply(textEvent(agent.TextEnded, "", "", "Here it is")) }, false},
+		{"the words end", func() { tr.apply(textEvent(agent.TextEnded, "", "", "Here it is")) }, true},
 		{"the turn settles", func() { tr.apply(agent.Event{Kind: agent.TurnSucceeded}) }, true},
 		{"a note is added", func() { tr.note("noted") }, true},
 		{"the turn is dropped", func() { tr.dropLastTurn() }, false},

@@ -13,6 +13,7 @@ require (
 	github.com/egoist/mygo v0.11.1
 	github.com/google/uuid v1.6.0
 	github.com/gorilla/websocket v1.5.4-0.20240701034025-d67f41855da4
+	github.com/xleotranx/hako v0.0.0-20261217085717-1c52aa9c0728
 	github.com/xleotranx/wada-kit v0.6.0
 	go.yaml.in/yaml/v3 v3.0.6
 	golang.org/x/crypto v0.61.0
@@ -47,6 +48,7 @@ require (
 	github.com/mattn/go-runewidth v0.0.33 // indirect
 	github.com/ncruces/go-strftime v1.2.1 // indirect
 	github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec // indirect
+	github.com/tetratelabs/wazero v1.12.0 // indirect
 	github.com/ulikunitz/xz v0.5.15 // indirect
 	go.digitalxero.dev/rpm v0.3.4 // indirect
 	golang.org/x/image v0.49.0 // indirect

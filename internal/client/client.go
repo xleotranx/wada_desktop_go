@@ -69,6 +69,7 @@ type Client struct {
 	onResponse map[string]func(protocol.Envelope)
 	subs       map[string]*subStream
 	termSubs   map[uint8]*termStream
+	proxyConns map[uint32]*clientProxyStream
 	closed     bool
 	closeOnce  sync.Once
 	done       chan struct{}
@@ -876,6 +877,9 @@ func (c *Client) handleBinary(raw []byte) {
 		return
 	}
 	switch op {
+	case protocol.OpProxyData, protocol.OpProxyClose, protocol.OpProxyError:
+		c.handleProxyBinary(op, payload)
+		return
 	case protocol.OpTermOutput:
 	case protocol.OpTermExit:
 		// The server released the channel after the terminal's last output.
@@ -1144,6 +1148,58 @@ func (c *Client) SaveWorkspaceFile(ctx context.Context, workspace, path, text, r
 func (c *Client) PendingPreview(ctx context.Context, workspace string) (*protocol.PreviewRequest, error) {
 	var out *protocol.PreviewRequest
 	return out, c.Call(ctx, protocol.MethodPreviewPending, protocol.WorkspaceIDRequest{Workspace: workspace}, &out)
+}
+
+func (c *Client) ListMiniApps(ctx context.Context, workspace string) ([]protocol.MiniApp, error) {
+	var out []protocol.MiniApp
+	return out, c.Call(ctx, protocol.MethodAppsList, protocol.AppListRequest{Workspace: workspace}, &out)
+}
+
+func (c *Client) GetMiniApp(ctx context.Context, id string) (protocol.MiniApp, error) {
+	var out protocol.MiniApp
+	return out, c.Call(ctx, protocol.MethodAppGet, protocol.AppIDRequest{ID: id}, &out)
+}
+
+func (c *Client) UpsertMiniApp(ctx context.Context, req protocol.AppUpsertRequest) (protocol.AppUpsertResponse, error) {
+	var out protocol.AppUpsertResponse
+	return out, c.Call(ctx, protocol.MethodAppUpsert, req, &out)
+}
+
+func (c *Client) SetMiniAppState(ctx context.Context, id string, state json.RawMessage) (protocol.MiniApp, error) {
+	var out protocol.MiniApp
+	return out, c.Call(ctx, protocol.MethodAppSetState, protocol.AppSetStateRequest{ID: id, State: state}, &out)
+}
+
+func (c *Client) DeleteMiniApp(ctx context.Context, id string) error {
+	return c.Call(ctx, protocol.MethodAppDelete, protocol.AppIDRequest{ID: id}, nil)
+}
+
+func (c *Client) QueryMiniApp(ctx context.Context, req protocol.AppQueryRequest) (protocol.AppQueryResponse, error) {
+	var out protocol.AppQueryResponse
+	return out, c.Call(ctx, protocol.MethodAppQuery, req, &out)
+}
+
+func (c *Client) SearchMessages(ctx context.Context, req protocol.SearchMessagesRequest) ([]protocol.SearchHit, error) {
+	var out []protocol.SearchHit
+	return out, c.Call(ctx, protocol.MethodSearchMessages, req, &out)
+}
+
+func (c *Client) InspectSession(ctx context.Context, sessionID string) (protocol.SessionInspection, error) {
+	var out protocol.SessionInspection
+	return out, c.Call(ctx, protocol.MethodSessionInspect, protocol.SessionInspectRequest{Session: sessionID}, &out)
+}
+
+func (c *Client) EffectiveConfig(ctx context.Context, req protocol.ConfigScopeRequest) (protocol.EffectiveConfig, error) {
+	var out protocol.EffectiveConfig
+	return out, c.Call(ctx, protocol.MethodConfigEffective, req, &out)
+}
+
+func (c *Client) SetScopedConfig(ctx context.Context, req protocol.ConfigSetRequest) error {
+	return c.Call(ctx, protocol.MethodConfigSet, req, nil)
+}
+
+func (c *Client) ClearScopedConfig(ctx context.Context, req protocol.ConfigClearRequest) error {
+	return c.Call(ctx, protocol.MethodConfigClear, req, nil)
 }
 
 func (c *Client) ClaimPreview(ctx context.Context, id string, allow bool) (*protocol.PreviewRequest, error) {

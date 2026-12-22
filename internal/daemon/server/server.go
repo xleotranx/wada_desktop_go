@@ -26,9 +26,12 @@ import (
 	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
 	"golang.org/x/crypto/bcrypt"
+	"wada-desktop-go/internal/daemon/config"
 	"wada-desktop-go/internal/daemon/pig"
+	"wada-desktop-go/internal/daemon/ports"
 	"wada-desktop-go/internal/daemon/preview"
 	"wada-desktop-go/internal/daemon/schedules"
+	"wada-desktop-go/internal/daemon/search"
 	"wada-desktop-go/internal/daemon/store"
 	"wada-desktop-go/internal/daemon/workspaces"
 	"wada-desktop-go/internal/daemon/worktree"
@@ -132,6 +135,9 @@ type Config struct {
 	// server opens its own over DataDir.
 	Store          *store.Store
 	Workspaces     *workspaces.Service
+	Search         *search.Index
+	Config         *config.Service
+	Ports          *ports.Manager
 	DesktopManaged bool
 	Preview        *preview.Broker
 	Backend        Backend
@@ -157,6 +163,7 @@ type clientConn struct {
 	subs         map[string][]string // subscriptionID -> session filter (empty = all)
 	termChannels map[uint8]termBinding
 	termToChan   map[string]uint8
+	proxyStreams map[uint32]*proxyStream
 	nextChan     uint8
 	queue        []queuedFrame
 	queuedByte   int
@@ -194,14 +201,21 @@ type Server struct {
 
 	editorMu  sync.Mutex
 	schedules *schedules.Service
+	search    *search.Index
+	config    *config.Service
+	ports     *ports.Manager
+	ownSearch bool
 	turnsMu   sync.Mutex
 	turns     map[string]bool // conversations with a turn going
 
-	clientsMu sync.Mutex
-	shutting  bool
-	clients   map[*clientConn]struct{}
-	seqBySess map[string]uint64
-	wg        sync.WaitGroup
+	clientsMu    sync.Mutex
+	shutting     bool
+	clients      map[*clientConn]struct{}
+	seqBySess    map[string]uint64
+	indexMu      sync.Mutex
+	indexActive  map[string]bool
+	indexPending map[string]bool
+	wg           sync.WaitGroup
 }
 
 // New initializes a wadad server backed by cfg.DataDir and cfg.Backend.
@@ -304,6 +318,27 @@ func New(ctx context.Context, cfg Config) (*Server, error) {
 		return nil, err
 	}
 	s.schedules = sched
+	s.search = cfg.Search
+	if s.search == nil {
+		if idx, serr := search.Open(ctx, cfg.DataDir); serr == nil {
+			s.search = idx
+			s.ownSearch = true
+		}
+	}
+	s.config = cfg.Config
+	if s.config == nil {
+		s.config = config.NewService(st)
+	}
+	s.ports = cfg.Ports
+	if s.ports == nil {
+		s.ports = ports.NewManager(cfg.Listen)
+	}
+	s.ports.SetOnChanged(func(list []protocol.PortForward) {
+		if list == nil {
+			list = []protocol.PortForward{}
+		}
+		s.emitSystemEvent(protocol.Event{Kind: protocol.EventPortsChanged, Ports: &list})
+	})
 	return s, nil
 }
 
@@ -328,6 +363,7 @@ func (s *Server) Start() (string, error) {
 	}
 	s.ln = ln
 	addr := ln.Addr().String()
+	s.ports.SetListenAddr(addr)
 	rec := PIDRecord{
 		PID:            os.Getpid(),
 		StartedAt:      time.Now().UnixMilli(),
@@ -376,6 +412,32 @@ func (s *Server) Start() (string, error) {
 		}
 		s.relayConn = rc
 	}
+	if s.search != nil {
+		s.wg.Add(1)
+		go func() {
+			defer s.wg.Done()
+			cursor := ""
+			for {
+				if s.ctx.Err() != nil {
+					return
+				}
+				page, err := s.cfg.Backend.Sessions(s.ctx, protocol.SessionQuery{Cursor: cursor})
+				if err != nil {
+					return
+				}
+				for _, sess := range page.Sessions {
+					if s.ctx.Err() != nil {
+						return
+					}
+					s.indexSessionAsync(sess.ID)
+				}
+				if page.Next == "" || page.Next == cursor {
+					break
+				}
+				cursor = page.Next
+			}
+		}()
+	}
 	return addr, nil
 }
 
@@ -406,6 +468,9 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	CleanupRuntimeFiles(s.cfg.DataDir)
 	if cerr := s.cfg.Backend.Close(); err == nil {
 		err = cerr
+	}
+	if s.ownSearch && s.search != nil {
+		_ = s.search.Close()
 	}
 	if serr := s.store.Close(); err == nil {
 		err = serr
@@ -641,18 +706,23 @@ func (s *Server) recordEvent(ev protocol.Event) {
 	if ev.Kind == protocol.EventSessionDeleted {
 		_ = s.store.DeleteSessionTimeline(s.ctx, ev.Session)
 		delete(s.seqBySess, ev.Session)
+		s.purgeSessionIndex(ev.Session)
 		return
 	}
 	_ = s.store.AppendEvent(s.ctx, ev)
 	switch ev.Kind {
 	case protocol.EventTurnSucceeded, protocol.EventTurnFailed, protocol.EventTurnInterrupted:
 		_ = s.store.TrimSessionTimeline(s.ctx, ev.Session, ev.Epoch, ev.Seq)
+		s.indexSessionAsync(ev.Session)
+	case protocol.EventSessionRenamed:
+		s.indexSessionAsync(ev.Session)
 	case protocol.EventTextStarted, protocol.EventTextDelta, protocol.EventTextEnded,
 		protocol.EventToolStarted, protocol.EventToolCalled, protocol.EventToolFinished,
 		protocol.EventApprovalRequested, protocol.EventInteractionRequested, protocol.EventTurnStarted,
-		protocol.EventModelChanged, protocol.EventSessionRenamed, protocol.EventSessionDeleted,
+		protocol.EventModelChanged, protocol.EventSessionDeleted,
 		protocol.EventModelsChanged, protocol.EventProviderAuth, protocol.EventWorkerUpdated,
-		protocol.EventTerminalUpdated, protocol.EventWorkspaceUpdated, protocol.EventScheduleUpdated:
+		protocol.EventTerminalUpdated, protocol.EventWorkspaceUpdated, protocol.EventScheduleUpdated,
+		protocol.EventAppUpdated, protocol.EventAppOpen, protocol.EventPortsChanged:
 	}
 }
 
@@ -817,6 +887,7 @@ func (c *clientConn) closeNow() {
 	}
 	clear(c.termToChan)
 	c.mu.Unlock()
+	c.closeProxyConns()
 	for _, b := range bindings {
 		if b.cancel != nil {
 			b.cancel()
@@ -940,6 +1011,18 @@ func (c *clientConn) handleRPC(req protocol.Envelope) {
 
 func (s *Server) dispatchRPC(ctx context.Context, c *clientConn, method string, payload json.RawMessage) (any, *protocol.RPCError) {
 	if v, rerr, ok := s.handleSchedules(ctx, method, payload); ok {
+		return v, rerr
+	}
+	if v, rerr, ok := s.handleMiniApps(ctx, method, payload); ok {
+		return v, rerr
+	}
+	if v, rerr, ok := s.handleMemory(ctx, method, payload); ok {
+		return v, rerr
+	}
+	if v, rerr, ok := s.handleConfig(ctx, method, payload); ok {
+		return v, rerr
+	}
+	if v, rerr, ok := s.handlePorts(ctx, method, payload); ok {
 		return v, rerr
 	}
 	switch method {
@@ -1984,6 +2067,10 @@ func (c *clientConn) unbindTerminalChannel(termID string) {
 func (c *clientConn) handleBinaryFrame(raw []byte) {
 	op, chID, payload, err := protocol.DecodeBinaryFrame(raw)
 	if err != nil {
+		return
+	}
+	if op == protocol.OpProxyOpen || op == protocol.OpProxyData || op == protocol.OpProxyClose {
+		c.handleProxyFrame(op, payload)
 		return
 	}
 	tb, ok := c.server.cfg.Backend.(TerminalBackend)

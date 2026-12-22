@@ -31,6 +31,29 @@ func codexMCPArgs(m MCPServer) []string {
 	return []string{"-c", key + ".url=" + string(url), "-c", key + `.bearer_token_env_var="` + mcpTokenEnv + `"`}
 }
 
+func codexMCPConfig(opts SessionOptions) (args []string, env []string) {
+	servers := opts.allMCPServers()
+	if len(servers) == 0 {
+		return nil, nil
+	}
+	extraIdx := 1
+	for _, m := range servers {
+		key := "mcp_servers." + m.Name
+		url, _ := json.Marshal(m.URL)
+		args = append(args, "-c", key+".url="+string(url))
+		if opts.MCP != nil && m.Name == opts.MCP.Name {
+			args = append(args, "-c", key+`.bearer_token_env_var="`+mcpTokenEnv+`"`)
+			env = append(env, mcpTokenEnv+"="+m.Token)
+		} else if m.Token != "" {
+			envName := fmt.Sprintf("%s_%d", mcpTokenEnv, extraIdx)
+			extraIdx++
+			args = append(args, "-c", key+`.bearer_token_env_var="`+envName+`"`)
+			env = append(env, envName+"="+m.Token)
+		}
+	}
+	return args, env
+}
+
 type CodexProvider struct {
 	cfg CodexConfig
 }
@@ -77,9 +100,11 @@ func (p *CodexProvider) Start(_ context.Context, opts SessionOptions) (Session, 
 	if len(opts.Args) > 0 {
 		baseArgs = slices.Clone(opts.Args)
 	}
-	if opts.MCP != nil {
-		baseArgs = append(baseArgs, codexMCPArgs(*opts.MCP)...)
-		opts.Env = append(slices.Clone(opts.Env), mcpTokenEnv+"="+opts.MCP.Token)
+	if mcpArgs, mcpEnv := codexMCPConfig(opts); len(mcpArgs) > 0 {
+		baseArgs = append(baseArgs, mcpArgs...)
+		if len(mcpEnv) > 0 {
+			opts.Env = append(slices.Clone(opts.Env), mcpEnv...)
+		}
 	}
 	sctx, cancel := context.WithCancel(context.Background())
 	return &codexSession{

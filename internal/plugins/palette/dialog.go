@@ -33,6 +33,7 @@ type commandOptions struct {
 	SearchLabel, Placeholder string
 	ResultsLabel, EmptyText  string
 	OnActivate               func(id string)
+	OnQueryChange            func(query string)
 }
 
 func filterCommands(items []commandItem, query string) []commandItem {
@@ -159,7 +160,9 @@ func commandDialog(c *ui.Context, open *bool, s *commandState, items []commandIt
 				size := t.Space(5)
 				p.Icon(icons.Search(), ui.Rect{X: r.X + t.Space(4.5), Y: r.Y + (r.H-size)/2, W: size, H: size}, t.TextMuted)
 			})
-			input.Changed()
+			if input.Changed() && options.OnQueryChange != nil {
+				options.OnQueryChange(s.Query)
+			}
 			s.composing = input.Composing()
 			if s.refocus {
 				input.Focus()

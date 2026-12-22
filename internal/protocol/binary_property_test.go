@@ -5,6 +5,22 @@ import (
 	"testing"
 )
 
+func TestProxyFrameRoundTrip(t *testing.T) {
+	want := []byte("GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")
+	frame := EncodeProxyFrame(OpProxyData, 42, want)
+	op, _, body, err := DecodeBinaryFrame(frame)
+	if err != nil || op != OpProxyData {
+		t.Fatalf("DecodeBinaryFrame op=%v err=%v", op, err)
+	}
+	sid, payload, err := DecodeProxyFrame(body)
+	if err != nil || sid != 42 || string(payload) != string(want) {
+		t.Fatalf("DecodeProxyFrame sid=%d payload=%q err=%v", sid, payload, err)
+	}
+	if _, _, err := DecodeProxyFrame(body[:3]); err == nil {
+		t.Fatal("expected error for truncated proxy frame")
+	}
+}
+
 func FuzzTerminalFrames(f *testing.F) {
 	f.Add(byte(3), byte(255), -1, 65536, []byte("hello"))
 	f.Add(byte(1), byte(0), 80, 24, []byte{})

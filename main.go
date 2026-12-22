@@ -16,11 +16,13 @@ import (
 	"wada-desktop-go/internal/plugins/folderpicker"
 	"wada-desktop-go/internal/plugins/markup"
 	"wada-desktop-go/internal/plugins/mentions"
+	"wada-desktop-go/internal/plugins/miniapps"
 	"wada-desktop-go/internal/plugins/models"
 	"wada-desktop-go/internal/plugins/modes"
 	"wada-desktop-go/internal/plugins/notifications"
 	"wada-desktop-go/internal/plugins/palette"
 	"wada-desktop-go/internal/plugins/schedules"
+	"wada-desktop-go/internal/plugins/sessiondebug"
 	"wada-desktop-go/internal/plugins/skills"
 	"wada-desktop-go/internal/plugins/starters"
 	"wada-desktop-go/internal/plugins/tabs"
@@ -76,7 +78,9 @@ func desktopPlugins(backend kernel.Factory) []kernel.Factory {
 		filechanges.New, // session or local Git changes, below Context in the work panel
 		workers.New,     // harness picker and supervised CLI workers
 		schedules.New,   // heartbeats in the work panel and the Schedules tab
+		sessiondebug.New, // read-only Session Info debugger beside chat
 		browser.New,     // web pages as tabs, such as a workspace's service
+		miniapps.New,    // native Hako OpenUI Lang mini-apps beside chat
 		voice.New,       // dictate into the composer
 		terminalplugin.New,
 		attachments.New,

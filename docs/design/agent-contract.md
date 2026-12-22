@@ -30,8 +30,9 @@ plugins have no PiG dependency.
 | `WorktreesKey` | Authenticated `gh` PR status of a directory's branch (`PRStatus`) |
 | `WorkspacesKey` | The daemon's projects and their workspaces: list, add (restoring an archived one), rename and archive; create, archive and restore worktree workspaces; a project's refs; a workspace's changes against its base; its `wada.json` (`Config`, `TrustConfig`, `RunSetup`, `StartService`, `StopService`). An archive refused for unsaved work fails with `ErrWorkUnsaved`, and running an untrusted `wada.json` with `ErrUntrusted`. |
 
-The daemon plugin also provides `terminal.ServiceKey` for detached PTY streams
-and `browser.PreviewKey` for [local agent preview requests](#agent-preview-requests).
+The daemon plugin also provides `terminal.ServiceKey` for detached PTY streams,
+`ports.ServiceKey` for authorized localhost port forwarding, and
+`browser.PreviewKey` for [local agent preview requests](#agent-preview-requests).
 
 `Events` carries immutable ordered batches on the UI thread. Batches containing
 only text starts, deltas and ends use `Scope.PostBackground`. Every listener
@@ -556,3 +557,62 @@ tracking, not filesystem isolation. Session and worktree diffs share
 including content that resembles a file header. The worker reads at most
 256 KiB plus one byte of an untracked file for a preview. A NUL in the
 preview marks it as binary.
+
+## Code Mode
+
+The embedded PiG runtime installs `durable/codemode` over a shared QuickJS-in-WASM
+`codemode.Sandbox` cached under `<DataDir>/pig/codemode-cache` (set
+`WADA_CODEMODE_INTERPRETER=1` to run on wazero's interpreter when Hardened
+Runtime lacks unsigned executable memory). `codemode` itself is classified as
+`ToolRead` because the VM has no host I/O; every nested tool call runs as a
+durable tool task and is gated individually by `beforeTool`.
+
+## Mini-Apps
+
+Workspace mini-apps are stored in `wadad.db`'s `mini_apps` table (schema 8).
+Headless validation and patch merging live in `internal/daemon/miniapps` using
+pure-Go `github.com/xleotranx/hako/openui`, keeping `cmd/wadad` free of `mygo`.
+RPCs are `app.list`, `app.get`, `app.upsert`, `app.set_state`, `app.delete`, and
+`app.query`. Agent tools `app_list` and `app_get` are read-only; `app_create`
+and `app_update` emit `app_updated` (and `app_create` with `open` or `app_open`
+emits `app_open`). The built-in `/miniapp`
+skill documents Hako OpenUI Lang syntax and components.
+
+## Message Search and Session Inspection
+
+`<DataDir>/search.sqlite` is a derived, rebuildable SQLite FTS5 index opened via
+`internal/store`. Committed user and assistant text is indexed asynchronously
+after turns finish and on rename, and purged on session deletion. `search.messages` serves
+human queries (sanitized into quoted prefix tokens). Agent tool `history_search`
+provides `session`, `workspace`, and `all` recall, while `history_read` reads
+entries from a session by entry ID and limit.
+`session.inspect` returns a read-only diagnostic snapshot of assembled context
+messages, per-message token estimates, direct and Code Mode tools, resolved
+config provenance, live durable tasks, and pending approvals.
+
+## Scoped Configuration Cascade
+
+`wadad.db`'s `scoped_config` table (schema 9) stores overrides resolved by
+`internal/daemon/config` across `global → project → workspace → session` with
+`override`, `append`, and `disable` modes. RPCs are `config.effective`,
+`config.set`, and `config.clear` (CLI: `wada config get|set|clear`). PiG reads
+resolved instructions dynamically in the `wada.system` prompt section, applies
+default model and mode on conversation creation, and enforces `disabled_tools`,
+`tool_policy`, and `codemode` toggles in `beforeTool`. When spawning external
+CLI workers (Claude Code, Codex, Pi), the orchestrator also resolves effective
+`mcp_servers` and forwards them as extra MCP server entries alongside Wada's
+own Chief MCP server.
+
+## Tunneled Service Previews
+
+`internal/daemon/ports` tracks authorized localhost port forwards (at most 50,
+refusing `wadad`'s own listening port). RPCs are `ports.list`, `ports.open`,
+`ports.close`, and `ports.http_proxy` (CLI: `wada ports ls|open|close|forward`;
+agent tools: `ports_list`, `ports_open`, `ports_close`). Binary proxy frames
+(`OpProxyOpen`, `OpProxyData`, `OpProxyClose`, `OpProxyError`, chunked at 64 KiB)
+multiplex TCP streams over the authenticated Noise/WS connection while keeping
+`wada-relay` stateless and zero-knowledge. `client.StartLocalForward` binds a local loopback listener (`127.0.0.1`) that
+pumps connections through those frames. In the Web/PWA client, the service
+worker (`web/sw/sw.js`) intercepts `/_preview/<forwardId>/*` requests and
+forwards them through the active tab to `ports.http_proxy` over the E2EE
+connection.

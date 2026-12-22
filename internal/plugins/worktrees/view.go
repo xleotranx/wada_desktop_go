@@ -386,7 +386,7 @@ func (p *Plugin) serviceRow(c *ui.Context, pal native.Palette, w agent.Workspace
 		if running {
 			url := "http://localhost:" + strconv.Itoa(svc.Port)
 			c.Key("open")
-			link(c, pal, "Open", "Open "+url, func() { p.openService(w, url) })
+			link(c, pal, "Open", "Open "+url, func() { p.openService(w, svc.Name, svc.Port, url) })
 		}
 		if svc.Run != nil && p.canShowTerminal(svc.Run.Terminal) {
 			c.Key("show")

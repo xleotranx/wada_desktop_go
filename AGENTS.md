@@ -85,7 +85,7 @@ checkout. Do not edit cached dependencies or add a permanent local `replace`.
   `--new-worktree`, and `--profile`), `logs`, `abort`, `delete`, `project`,
   `workspace` (including `config|trust|setup|start|stop` for `wada.json`, and
   `commit|pr` with model-written text), `providers`, `profiles`, `schedule`,
-  `workers`, `pr`, `terminal`, `daemon status|pair|set-password|stop`, and
+  `workers`, `pr`, `terminal`, `config`, `ports`, `daemon status|pair|set-password|stop`, and
   `host`.
 
 ### Wire and transport
@@ -114,7 +114,11 @@ checkout. Do not edit cached dependencies or add a permanent local `replace`.
 - `preview`: the local desktop approval broker for workspace browser requests.
 - `profiles`: agent profiles.
 - `schedules`: schedules and heartbeats.
-- `pig`: the embedded PiG runtime.
+- `miniapps`: headless Hako OpenUI Lang validation and merging.
+- `search`: derived SQLite FTS5 message search index (`search.sqlite`).
+- `config`: 4-level scoped config cascade (`global` → `project` → `workspace` → `session`).
+- `ports`: authorized localhost port-forward manager for E2EE previews.
+- `pig`: the embedded PiG runtime (with QuickJS-WASM `durable/codemode`, session inspection, and dynamic scoped config).
 
 ### Contracts (`internal/contract/*`)
 
@@ -133,15 +137,21 @@ pipelines and points. No implementation and no state.
 - `terminal`: detached PTY terminal management and stream lifecycle.
 - `browser`: the in-app browser's tab kind and the local preview request
   service.
+- `miniapps`: native Hako OpenUI Lang mini-apps persisted in `wadad` and shown
+  beside chat.
+- `sessiondebug`: read-only session inspection and FTS5 message search.
+- `ports`: authorized localhost port-forward management and local loopback
+  forwarding for remote workspace service previews.
 
 ### Plugins (`internal/plugins/*`)
 
 Every feature lives here.
 
 - `daemon`: connects to a local or remote `wadad` over WebSocket RPC via
-  `hosts.json`, auto-spawns a local `wadad`, provides `agent.*` and
-  `terminal.ServiceKey`, and hosts Settings → Daemon (pairing, password, host
-  switcher) and first-run and settings provider auth.
+  `hosts.json`, auto-spawns a local `wadad`, provides `agent.*`,
+  `terminal.ServiceKey`, and `ports.ServiceKey`, and hosts Settings → Daemon
+  (pairing, password, host switcher), Settings → Agent Defaults (scoped config
+  cascade), and first-run and settings provider auth.
 - `chat`: the conversation page, which asks for a project before the composer.
 - `starters`: the new chat's folder starters.
 - `models`: the composer's model and effort.
@@ -175,6 +185,10 @@ Every feature lives here.
 - `editor`: the workspace Files tab with revision-checked saves (⇧⌘E).
 - `browser`: web pages as tabs (⇧⌘L), and desktop approval for agent actions in
   local workspace previews.
+- `miniapps`: native Hako OpenUI Lang mini-apps authored by agents and opened
+  beside chat, with persisted state and `@ToAssistant` replies.
+- `sessiondebug`: read-only Session Info pane (⇧⌘I) showing prompt, context
+  breakdown, tools, config provenance, and live durable tasks.
 - `voice`: dictation into the composer (⇧⌘M).
 - `notifications`: desktop notices for background conversations.
 - `replay`: synthetic agent events for measurements. Only builds tagged
@@ -191,11 +205,14 @@ Every feature lives here.
   and workspace, project registration with host folder suggestions, a Workspace
   tab (create, adopt, archive and restore worktrees, trust `wada.json`, run
   setup, start and stop services), a Files editor that can show chat alongside
-  it, an editable Schedules tab, agent profiles on new chats,
-  steer/queue/interrupt during a turn, dictation where the browser has speech
-  recognition, and chat, approvals, diffs and terminal views. It ships a
-  build-generated service worker (`web/sw/sw.js`, emitted by `vite.config.ts`)
-  with an update banner, and `wadad --web-dir` serves it statically.
+  it, read-only Mini-Apps (`Apps`), Session Info (`Info`), and E2EE service
+  preview (`Previews`) tabs, sidebar message search, an editable Schedules tab,
+  agent profiles on new chats, steer/queue/interrupt during a turn, dictation
+  where the browser has speech recognition, and chat, approvals, diffs and
+  terminal views. It ships a build-generated service worker (`web/sw/sw.js`,
+  emitted by `vite.config.ts`) with an update banner and a
+  `/_preview/<forwardId>/*` E2EE proxy bridge, and `wadad --web-dir` serves it
+  statically.
 - `docker/`: the self-hosted `wada-relay` + Caddy TLS and `wadad` Dockerfiles
   and Compose stack (see [self-hosting](docs/self-hosting.md)).
 
@@ -238,8 +255,10 @@ The data directory is `$WADA_DATA_DIR`, or else
 - `settings.db`: settings (schema 1, via `wada-kit`).
 - `wadad.db`: daemon server identity, epoch counters, idempotent creation and
   delivery receipts, sequenced timeline events, projects and their workspaces,
-  and schedules. Pure-Go SQLite with numbered schema migrations, now at
-  schema 7. Future unsupported schemas are refused.
+  schedules, `mini_apps`, and `scoped_config`. Pure-Go SQLite with numbered
+  schema migrations, now at schema 9. Future unsupported schemas are refused.
+- `search.sqlite`: derived, rebuildable SQLite FTS5 index of committed user and
+  assistant messages.
 - `pig/durable.sqlite`: conversations' transcripts, metadata, and durable
   approval and task state (via `PiG/durable`).
 - `pig/baselines/`: lazy session diff baselines.

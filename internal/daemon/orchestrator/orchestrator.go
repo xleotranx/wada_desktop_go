@@ -15,11 +15,15 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"wada-desktop-go/internal/daemon/config"
 	"wada-desktop-go/internal/daemon/harness"
 	"wada-desktop-go/internal/daemon/mcp"
 	"wada-desktop-go/internal/daemon/pig"
+	"wada-desktop-go/internal/daemon/ports"
 	"wada-desktop-go/internal/daemon/preview"
 	"wada-desktop-go/internal/daemon/profiles"
+	"wada-desktop-go/internal/daemon/search"
+	"wada-desktop-go/internal/daemon/store"
 	"wada-desktop-go/internal/daemon/terminal"
 	"wada-desktop-go/internal/daemon/workspaces"
 	"wada-desktop-go/internal/daemon/worktree"
@@ -29,6 +33,10 @@ import (
 // Options configures a multi-provider Orchestrator.
 type Options struct {
 	DataDir    string
+	Store      *store.Store
+	Config     *config.Service
+	Search     *search.Index
+	Ports      *ports.Manager
 	PiG        *pig.Runtime
 	Worktrees  *worktree.Manager
 	Preview    *preview.Broker
@@ -64,6 +72,10 @@ type managedWorker struct {
 // embedded PiG sessions and supervised external CLI harness workers.
 type Orchestrator struct {
 	dataDir    string
+	store      *store.Store
+	config     *config.Service
+	search     *search.Index
+	ports      *ports.Manager
 	pig        *pig.Runtime
 	worktrees  *worktree.Manager
 	workspaces *workspaces.Service
@@ -103,6 +115,10 @@ func New(ctx context.Context, opts Options) (*Orchestrator, error) {
 	octx, cancel := context.WithCancel(ctx)
 	o := &Orchestrator{
 		dataDir:    opts.DataDir,
+		store:      opts.Store,
+		config:     opts.Config,
+		search:     opts.Search,
+		ports:      opts.Ports,
 		pig:        opts.PiG,
 		worktrees:  opts.Worktrees,
 		workspaces: opts.Workspaces,
@@ -141,6 +157,14 @@ func New(ctx context.Context, opts Options) (*Orchestrator, error) {
 }
 
 func (o *Orchestrator) Origin() string { return o.pig.Origin() }
+
+func (o *Orchestrator) InspectSession(ctx context.Context, id string) (protocol.SessionInspection, error) {
+	return o.pig.InspectSession(ctx, id)
+}
+
+func (o *Orchestrator) SearchableEntries(ctx context.Context, id string) ([]protocol.SearchEntry, error) {
+	return o.pig.SearchableEntries(ctx, id)
+}
 
 // rehydratePiGWorkers restores durable PiG child conversations into o.workers
 // after a daemon restart so list_agents, read_agent_output, and the Agents UI
@@ -315,7 +339,7 @@ func (o *Orchestrator) handlePiGWorkerEvent(ev protocol.Event) {
 		protocol.EventInteractionRequested, protocol.EventModelChanged, protocol.EventSessionRenamed,
 		protocol.EventSessionDeleted, protocol.EventModelsChanged, protocol.EventProviderAuth,
 		protocol.EventWorkerUpdated, protocol.EventTerminalUpdated, protocol.EventWorkspaceUpdated,
-		protocol.EventScheduleUpdated:
+		protocol.EventScheduleUpdated, protocol.EventAppUpdated, protocol.EventAppOpen, protocol.EventPortsChanged:
 	}
 	w.mu.Unlock()
 	if workerUpdate != nil {
@@ -452,7 +476,8 @@ func (o *Orchestrator) pumpWorker(w *managedWorker) {
 		case protocol.EventTextStarted, protocol.EventTextEnded, protocol.EventToolStarted,
 			protocol.EventInteractionRequested, protocol.EventModelChanged, protocol.EventSessionRenamed,
 			protocol.EventSessionDeleted, protocol.EventModelsChanged, protocol.EventProviderAuth,
-			protocol.EventWorkerUpdated, protocol.EventTerminalUpdated, protocol.EventWorkspaceUpdated, protocol.EventScheduleUpdated:
+			protocol.EventWorkerUpdated, protocol.EventTerminalUpdated, protocol.EventWorkspaceUpdated, protocol.EventScheduleUpdated,
+			protocol.EventAppUpdated, protocol.EventAppOpen, protocol.EventPortsChanged:
 			forward = append(forward, ev)
 		}
 		w.mu.Unlock()
@@ -689,6 +714,26 @@ func (o *Orchestrator) spawnWorker(ctx context.Context, args spawnWorkerArgs) (p
 		Command:   args.Command,
 		Args:      extraArgs,
 		Env:       extraEnv,
+	}
+	if o.config != nil {
+		chain := config.Scopes{Session: workerID}
+		if o.workspaces != nil {
+			if w, ok := o.workspaces.At(dir); ok {
+				chain.Workspace = w.ID
+				chain.Project = w.Project
+			}
+		}
+		eff, err := o.config.Effective(ctx, chain)
+		if err != nil {
+			return protocol.WorkerInfo{}, fmt.Errorf("load scoped config: %w", err)
+		}
+		for _, m := range eff.MCPServers {
+			opts.ExtraMCP = append(opts.ExtraMCP, harness.MCPServer{
+				Name:  m.Name,
+				URL:   m.URL,
+				Token: m.Token,
+			})
+		}
 	}
 	var token string
 	if o.mcp != nil {

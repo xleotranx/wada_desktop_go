@@ -937,7 +937,9 @@ backend is ready and updated from `agent.ScheduleUpdated`.
 (`internal/contract/browser`), whose tab's `Ref` is the address it opened, and
 **Open Address…** (⇧⌘L), which opens one in the space on show. The worktrees
 plugin opens a running service's **Open** in such a tab of its workspace's
-space, or in the system browser if the browser pane is unavailable.
+space, or in the system browser if the browser pane is unavailable. When
+connected to a remote host, it first calls `ports.Service.ForwardService` to
+open and reuse a local loopback forward on `127.0.0.1`.
 
 - Each tab gets a web page from `Host.NewWebView` the first time it shows, which
   loads the tab's address with `LoadURL`, and the page closes once its tab has
@@ -981,3 +983,30 @@ relay its relay token (`client.IsUnauthorized`), the plugin stops redialing,
 reports the refusal and asks for the active host's password in Settings →
 Daemon. Starting another provider login sends the cancel of the previous one on
 a task of its own.
+
+## Agent Defaults settings
+
+Settings → Agent Defaults (`internal/plugins/daemon`) edits the scoped config
+cascade for `global`, `project`, or `workspace` scopes: instructions (override,
+append, or clear), default mode, Code Mode toggle, disabled tools, external
+`mcp_servers` entries (with masked bearer tokens), and effective provenance.
+
+## Mini-Apps
+
+`internal/plugins/miniapps` renders agent-authored native Hako OpenUI Lang
+mini-apps (`github.com/xleotranx/hako/miniapp`) in companion tabs
+(`tabs.Service.OpenBeside`, pane kind `miniapps.view`). It lists workspace
+mini-apps in the work panel, persists user state with debounced
+`app.set_state` writes, routes `Query`/`Mutation` fetches through `app.query`,
+and sends `@ToAssistant` events back to the active conversation (or sets the
+draft when no session is open).
+
+## Session Info
+
+`internal/plugins/sessiondebug` provides the read-only Session Info companion
+pane (pane kind `sessiondebug.view`, **View → Session Info**, ⇧⌘I, and the
+**Diagnostics** link in the work panel). It displays session metadata, system
+prompt with **Copy Prompt**, direct vs. Code Mode tools, config provenance, live
+durable tasks, and per-message context token estimates. `internal/plugins/palette`
+(`⌘K`) queries `search.messages` when the user types two or more characters and
+displays matching snippets under a **Messages** group.

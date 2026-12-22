@@ -66,10 +66,32 @@ func (e *engine) beforeTool(ctx context.Context, call durableharness.ToolHookCal
 	key := actionKey(call.Name, argsJSON)
 
 	c.mu.Lock()
-	choice := permissionFor(c.rec.Mode, c.rec.Policy, kind)
+	mode := c.rec.Mode
+	policy := c.rec.Policy
 	allowed := c.rec.Allowed[key]
 	sid := c.rec.Session.ID
+	dir := c.rec.Session.Directory
 	c.mu.Unlock()
+
+	if e.configResolver != nil {
+		eff, err := e.configResolver(ctx, sid, dir)
+		if err != nil {
+			msg := "Configuration could not be loaded; tool execution is blocked."
+			return &durableharness.BeforeToolResult{Block: &msg}, nil
+		}
+		if slices.Contains(eff.DisabledTools, call.Name) {
+			msg := "This tool is disabled by configuration."
+			return &durableharness.BeforeToolResult{Block: &msg}, nil
+		}
+		if call.Name == "codemode" && eff.Codemode != nil && !*eff.Codemode {
+			msg := "Code Mode is disabled by configuration."
+			return &durableharness.BeforeToolResult{Block: &msg}, nil
+		}
+		if policy == nil && eff.ToolPolicy != nil {
+			policy = eff.ToolPolicy
+		}
+	}
+	choice := permissionFor(mode, policy, kind)
 
 	if choice == deny {
 		msg := "This tool is denied by the conversation policy."

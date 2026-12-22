@@ -40,6 +40,11 @@ func TestChiefToolKinds(t *testing.T) {
 		"create_workspace":   protocol.ToolEdit,
 		"archive_workspace":  protocol.ToolEdit,
 		"list_workspaces":    protocol.ToolRead,
+		"app_list":           protocol.ToolRead,
+		"app_get":            protocol.ToolRead,
+		"app_open":           protocol.ToolRead,
+		"app_create":         protocol.ToolEdit,
+		"app_update":         protocol.ToolEdit,
 	} {
 		if got := toolKind(name); got != want {
 			t.Errorf("toolKind(%q) = %v, want %v", name, got, want)
@@ -47,6 +52,12 @@ func TestChiefToolKinds(t *testing.T) {
 	}
 	if got := permissionFor(modeAsk, nil, toolKind("stop_agent")); got != ask {
 		t.Fatalf("stop_agent permission in ask mode = %v, want ask", got)
+	}
+	if got := permissionFor(modeAsk, nil, toolKind("app_create")); got != ask {
+		t.Fatalf("app_create permission in ask mode = %v, want ask", got)
+	}
+	if got := permissionFor(modeAsk, nil, toolKind("app_update")); got != ask {
+		t.Fatalf("app_update permission in ask mode = %v, want ask", got)
 	}
 }
 

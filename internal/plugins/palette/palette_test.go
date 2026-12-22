@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"wada-desktop-go/internal/contract/agent"
+	"wada-desktop-go/internal/contract/sessiondebug"
 	"wada-desktop-go/internal/contract/tabs"
 	"wada-desktop-go/internal/contract/workspace"
 	"wada-desktop-go/internal/plugintest"
@@ -279,5 +280,31 @@ func TestAWorktreeNamesItsProject(t *testing.T) {
 				t.Fatalf("the project reads %q", d)
 			}
 		})
+	}
+}
+
+func TestMessageHitsSurviveFilterAndHaveUniqueIDs(t *testing.T) {
+	_, p, _, _, _, _ := start(t)
+	p.msgHits = []sessiondebug.SearchHit{
+		{SessionID: "s1", EntryID: "e1", Title: "Fix the parser", Snippet: "needle in body"},
+		{SessionID: "s1", EntryID: "e2", Title: "Fix the parser", Snippet: "second needle match"},
+	}
+	items := p.items()
+	seen := map[string]bool{}
+	for _, it := range items {
+		if seen[it.ID] {
+			t.Fatalf("duplicate item ID %q", it.ID)
+		}
+		seen[it.ID] = true
+	}
+	got := filter(items, "needle")
+	var msgCount int
+	for _, it := range got {
+		if it.Group == groupMsgs {
+			msgCount++
+		}
+	}
+	if msgCount != 2 {
+		t.Fatalf("expected 2 message hits to survive filter, got %d (%+v)", msgCount, got)
 	}
 }

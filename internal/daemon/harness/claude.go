@@ -54,23 +54,29 @@ func claudeArgs(mode string) []string {
 	return append(args, "--permission-prompt-tool", "stdio")
 }
 
-// claudeMCPConfig is --mcp-config's JSON for one HTTP server.
-func claudeMCPConfig(m MCPServer) string {
-	b, _ := json.Marshal(map[string]any{"mcpServers": map[string]any{m.Name: map[string]any{
-		"type": "http", "url": m.URL, "headers": map[string]string{"Authorization": "Bearer " + m.Token},
-	}}})
+// claudeMCPConfig is --mcp-config's JSON for one or more HTTP servers.
+func claudeMCPConfig(servers ...MCPServer) string {
+	entries := make(map[string]any, len(servers))
+	for _, m := range servers {
+		entry := map[string]any{"type": "http", "url": m.URL}
+		if m.Token != "" {
+			entry["headers"] = map[string]string{"Authorization": "Bearer " + m.Token}
+		}
+		entries[m.Name] = entry
+	}
+	b, _ := json.Marshal(map[string]any{"mcpServers": entries})
 	return string(b)
 }
 
 // writeClaudeMCPConfig writes claudeMCPConfig to a new file only the user can
-// read and returns its path. The token goes in the file rather than on the
-// command line, where any process on the machine could read it.
-func writeClaudeMCPConfig(m MCPServer) (string, error) {
+// read and returns its path. Tokens go in the file rather than on the
+// command line, where any process on the machine could read them.
+func writeClaudeMCPConfig(servers ...MCPServer) (string, error) {
 	f, err := os.CreateTemp("", "wada-mcp-*.json")
 	if err != nil {
 		return "", err
 	}
-	_, err = f.WriteString(claudeMCPConfig(m))
+	_, err = f.WriteString(claudeMCPConfig(servers...))
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
@@ -122,9 +128,9 @@ func (p *ClaudeProvider) Start(_ context.Context, opts SessionOptions) (Session,
 		args = claudeArgs(opts.Mode)
 	}
 	var mcpFile string
-	if opts.MCP != nil {
+	if servers := opts.allMCPServers(); len(servers) > 0 {
 		var err error
-		if mcpFile, err = writeClaudeMCPConfig(*opts.MCP); err != nil {
+		if mcpFile, err = writeClaudeMCPConfig(servers...); err != nil {
 			return nil, err
 		}
 		args = append(args, "--mcp-config", mcpFile)

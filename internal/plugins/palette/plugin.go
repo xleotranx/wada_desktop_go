@@ -8,12 +8,14 @@ package palette
 
 import (
 	"cmp"
+	"context"
 	"slices"
 	"strconv"
 	"strings"
 
 	"wada-desktop-go/internal/contract/agent"
 	"wada-desktop-go/internal/contract/chat"
+	"wada-desktop-go/internal/contract/sessiondebug"
 	"wada-desktop-go/internal/contract/tabs"
 	"wada-desktop-go/internal/contract/workspace"
 	lucide "wada-desktop-go/internal/icons"
@@ -29,8 +31,10 @@ const (
 	groupOpen    = "Open in tabs"
 	groupEarlier = "Earlier"
 	groupFolders = "Projects"
+	groupMsgs    = "Messages"
 	groupCmds    = "Commands"
 	sessionID    = "session:" // prefixes the item ID of a conversation
+	msgHitID     = "msghit:"  // prefixes the item ID of an FTS5 message search hit
 	folderID     = "folder:"  // prefixes the item ID of a folder
 	recentShown  = 5          // earlier conversations listed before anything is typed
 	foldersShown = 5          // folders listed before anything is typed
@@ -46,6 +50,11 @@ type Plugin struct {
 
 	open  bool
 	state commandState
+
+	scope     *kernel.Scope
+	msgJob    kernel.Task
+	msgQuery  string
+	msgHits   []sessiondebug.SearchHit
 }
 
 // New makes the plugin; the kernel makes one for each activation.
@@ -60,6 +69,7 @@ func (*Plugin) Manifest() kernel.Manifest {
 
 func (p *Plugin) Setup(c *kernel.Context) error {
 	p.ctx = c
+	p.scope = c.NewScope()
 	kernel.Contribute(c, shell.Overlays, "palette.dialog", 10, shell.View{Render: p.view})
 	kernel.Contribute(c, kernel.Commands, openID, 0, kernel.Command{
 		Title: "All Chats…", Menu: "View", Keys: []string{"cmd+k"}, Run: p.toggle})
@@ -77,6 +87,8 @@ func (p *Plugin) toggle() {
 	}
 	p.open = true
 	p.state.Query, p.state.ActiveID = "", ""
+	p.msgQuery, p.msgHits = "", nil
+	p.msgJob.Cancel()
 }
 
 // ---- Activation
@@ -93,6 +105,18 @@ func (p *Plugin) run(id string) {
 	if folder, ok := strings.CutPrefix(id, folderID); ok {
 		if ctl, ok := kernel.Use(p.ctx, chat.ControllerKey); ok {
 			ctl.NewChat(folder)
+		}
+		return
+	}
+	if rest, ok := strings.CutPrefix(id, msgHitID); ok {
+		sid, _, _ := strings.Cut(rest, ":")
+		ctl, ok := kernel.Use(p.ctx, chat.ControllerKey)
+		ws, known := kernel.Use(p.ctx, workspace.ServiceKey)
+		if !ok || !known {
+			return
+		}
+		if conv, ok := ws.Lookup(agent.SessionID(sid)); ok {
+			ctl.Open(conv.Session())
 		}
 		return
 	}
@@ -129,17 +153,59 @@ func (p *Plugin) view(c *ui.Context) {
 		items = p.items()
 	}
 	commandDialog(c, &p.open, &p.state, items, commandOptions{
-		Filter:      filter,
-		SearchLabel: "Search commands and conversations", Placeholder: "Search chats, projects and commands",
-		ResultsLabel: "Results", EmptyText: "No matching chats, projects or commands",
-		OnActivate: p.activate,
+		Filter:        filter,
+		SearchLabel:   "Search commands and conversations", Placeholder: "Search chats, projects and commands",
+		ResultsLabel:  "Results", EmptyText: "No matching chats, projects or commands",
+		OnActivate:    p.activate,
+		OnQueryChange: p.updateMessageSearch,
 	}, native.DialogOptions{Label: "All chats"})
+}
+
+func (p *Plugin) updateMessageSearch(raw string) {
+	q := strings.TrimSpace(raw)
+	if q == p.msgQuery {
+		return
+	}
+	p.msgQuery = q
+	p.msgHits = nil
+	if len(q) < 2 {
+		p.msgJob.Cancel()
+		return
+	}
+	svc, ok := kernel.Use(p.ctx, sessiondebug.ServiceKey)
+	if !ok {
+		return
+	}
+	kernel.Go(p.scope, &p.msgJob, func(ctx context.Context) ([]sessiondebug.SearchHit, error) {
+		return svc.SearchMessages(ctx, q, "", "", 10)
+	}, func(hits []sessiondebug.SearchHit, err error) {
+		if p.msgQuery != q {
+			return
+		}
+		if err != nil {
+			p.msgHits = nil
+			p.ctx.Invalidate()
+			return
+		}
+		p.msgHits = hits
+		p.ctx.Invalidate()
+	})
 }
 
 // items lists the conversations open in tabs, the other conversations, the
 // folders, then the commands.
 func (p *Plugin) items() []commandItem {
 	var items []commandItem
+	for _, h := range p.msgHits {
+		desc := strings.ReplaceAll(strings.ReplaceAll(h.Snippet, "[", ""), "]", "")
+		items = append(items, commandItem{
+			ID:          msgHitID + h.SessionID + ":" + h.EntryID,
+			Title:       cmp.Or(h.Title, "Untitled chat"),
+			Description: desc,
+			Group:       groupMsgs,
+			Icon:        lucide.Search(),
+		})
+	}
 	if ws, ok := kernel.Use(p.ctx, workspace.ServiceKey); ok {
 		inTabs := map[agent.SessionID]bool{}
 		if t, ok := kernel.Use(p.ctx, tabs.ServiceKey); ok {
@@ -217,7 +283,15 @@ func chatsLabel(n int) string {
 // the folders.
 func filter(items []commandItem, query string) []commandItem {
 	if strings.TrimSpace(query) != "" {
-		return filterCommands(items, query)
+		var msgs, rest []commandItem
+		for _, it := range items {
+			if it.Group == groupMsgs {
+				msgs = append(msgs, it)
+			} else {
+				rest = append(rest, it)
+			}
+		}
+		return append(msgs, filterCommands(rest, query)...)
 	}
 	out := make([]commandItem, 0, len(items))
 	earlier, folders := 0, 0

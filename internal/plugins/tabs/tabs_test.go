@@ -761,3 +761,29 @@ func TestTabsCatchUpOnTurnsTheAppDidNotSeeStart(t *testing.T) {
 		})
 	}
 }
+
+func TestOpenBesidePersistsWhenFolderChatIsActive(t *testing.T) {
+	store := kerneltest.NewStore()
+	panes := &panesPlugin{}
+	f := start(t, store, record(), panes.New)
+	f.open("s1")
+	f.h.Flush()
+
+	if !f.p.OpenBeside("panes.term", "app-1", "/w/app") {
+		t.Fatal("OpenBeside returned false")
+	}
+	f.h.Flush()
+
+	// Reopen a fresh plugin instance backed by the same store and verify the tab survived.
+	f2 := start(t, store, record(), panes.New)
+	found := false
+	for _, tab := range f2.p.Tabs() {
+		if tab.Kind == tabs.Pane && tab.Pane == "panes.term" && tab.Ref == "app-1" {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("OpenBeside tab did not persist across restart: %+v", f2.p.Tabs())
+	}
+}

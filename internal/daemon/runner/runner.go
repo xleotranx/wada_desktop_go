@@ -16,15 +16,19 @@ import (
 	"time"
 
 	"golang.org/x/crypto/bcrypt"
+	"wada-desktop-go/internal/daemon/config"
 	"wada-desktop-go/internal/daemon/harness"
 	"wada-desktop-go/internal/daemon/orchestrator"
 	"wada-desktop-go/internal/daemon/pig"
+	"wada-desktop-go/internal/daemon/ports"
 	"wada-desktop-go/internal/daemon/preview"
+	"wada-desktop-go/internal/daemon/search"
 	"wada-desktop-go/internal/daemon/server"
 	"wada-desktop-go/internal/daemon/store"
 	"wada-desktop-go/internal/daemon/terminal"
 	"wada-desktop-go/internal/daemon/workspaces"
 	"wada-desktop-go/internal/daemon/worktree"
+	"wada-desktop-go/internal/protocol"
 )
 
 // Version identifies this wadad build to attaching clients.
@@ -117,6 +121,14 @@ func Run(args []string) error {
 		return fmt.Errorf("wadad: read projects: %w", err)
 	}
 	spaces := workspaces.NewService(reg, wtMgr)
+	cfgSvc := config.NewService(st)
+	portsMgr := ports.NewManager(listenAddr)
+	searchIdx, err := search.Open(ctx, *dataDir)
+	if err != nil {
+		log.Printf("wadad: search index unavailable: %v", err)
+	} else {
+		defer searchIdx.Close()
+	}
 	harnesses := harness.DefaultRegistry()
 	termSup := terminal.NewSupervisor(terminal.SupervisorOptions{
 		DataDir:     *dataDir,
@@ -127,6 +139,33 @@ func Run(args []string) error {
 	var orch *orchestrator.Orchestrator
 	rt, err := pig.New(ctx, pig.Options{
 		Root: filepath.Join(*dataDir, "pig"),
+		ConfigResolver: func(rctx context.Context, sessionID, dir string) (protocol.EffectiveConfig, error) {
+			chain := config.Scopes{Session: sessionID}
+			if dir != "" {
+				if w, ok := spaces.At(dir); ok {
+					chain.Workspace = w.ID
+					chain.Project = w.Project
+				}
+			}
+			eff, err := cfgSvc.Effective(rctx, chain)
+			if err != nil {
+				return protocol.EffectiveConfig{}, err
+			}
+			mcp := make([]protocol.MCPServerConfig, len(eff.MCPServers))
+			for i, m := range eff.MCPServers {
+				mcp[i] = protocol.MCPServerConfig(m)
+			}
+			return protocol.EffectiveConfig{
+				Instructions:  eff.Instructions,
+				ModelDefault:  eff.ModelDefault,
+				ModeDefault:   eff.ModeDefault,
+				ToolPolicy:    eff.ToolPolicy,
+				MCPServers:    mcp,
+				DisabledTools: eff.DisabledTools,
+				Codemode:      eff.Codemode,
+				Provenance:    eff.Provenance,
+			}, nil
+		},
 		ChiefTools: func(getCtx func() pig.ChiefContext) []pig.Tool {
 			if orch == nil {
 				return nil
@@ -142,6 +181,10 @@ func Run(args []string) error {
 
 	orch, err = orchestrator.New(ctx, orchestrator.Options{
 		DataDir:    *dataDir,
+		Store:      st,
+		Config:     cfgSvc,
+		Search:     searchIdx,
+		Ports:      portsMgr,
 		PiG:        rt,
 		Worktrees:  wtMgr,
 		Workspaces: spaces,
@@ -184,6 +227,9 @@ func Run(args []string) error {
 		DesktopManaged: *desktopManaged,
 		Store:          st,
 		Workspaces:     spaces,
+		Search:         searchIdx,
+		Config:         cfgSvc,
+		Ports:          portsMgr,
 		Preview:        broker,
 		Backend:        orch,
 		OnShutdown:     stop,

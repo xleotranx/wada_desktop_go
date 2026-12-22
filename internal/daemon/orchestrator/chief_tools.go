@@ -562,6 +562,15 @@ func (o *Orchestrator) ChiefTools(getCtx func() pig.ChiefContext) []pig.Tool {
 	if o.preview != nil {
 		tools = append(tools, o.previewTool(getCtx))
 	}
+	if o.store != nil && o.workspaces != nil {
+		tools = append(tools, o.miniAppTools(getCtx)...)
+	}
+	if o.search != nil {
+		tools = append(tools, o.memoryTools(getCtx)...)
+	}
+	if o.ports != nil {
+		tools = append(tools, o.portTools(getCtx)...)
+	}
 	return tools
 }
 

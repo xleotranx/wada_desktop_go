@@ -13,7 +13,34 @@ const (
 	// OpTermExit (server → client, empty payload) ends a channel: the
 	// terminal exited and the server released the channel after its output.
 	OpTermExit byte = 0x05
+
+	// Zero-knowledge E2EE port-proxy stream opcodes (payload starts with a
+	// 4-byte big-endian stream ID; data chunks stay <= ProxyMaxChunkBytes so
+	// frames remain far below wada-relay's 4 MiB ceiling).
+	OpProxyOpen  byte = 0x10
+	OpProxyData  byte = 0x11
+	OpProxyClose byte = 0x12
+	OpProxyError byte = 0x13
+
+	ProxyMaxChunkBytes = 64 << 10
 )
+
+// EncodeProxyFrame encodes a proxy stream frame: [1B op][1B 0][4B streamID][payload].
+func EncodeProxyFrame(op byte, streamID uint32, payload []byte) []byte {
+	body := make([]byte, 4+len(payload))
+	binary.BigEndian.PutUint32(body[0:4], streamID)
+	copy(body[4:], payload)
+	return EncodeBinaryFrame(op, 0, body)
+}
+
+// DecodeProxyFrame extracts the streamID and payload from a proxy frame body
+// (the payload returned by DecodeBinaryFrame).
+func DecodeProxyFrame(body []byte) (streamID uint32, payload []byte, err error) {
+	if len(body) < 4 {
+		return 0, nil, errInvalidBinaryFrame
+	}
+	return binary.BigEndian.Uint32(body[0:4]), body[4:], nil
+}
 
 var errInvalidBinaryFrame = errors.New("protocol: invalid binary frame")
 

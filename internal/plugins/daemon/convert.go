@@ -493,7 +493,7 @@ func fromProtoEvent(ev protocol.Event) agent.Event {
 		out.Kind = agent.SessionRenamed
 	case protocol.EventSessionDeleted, protocol.EventModelsChanged, protocol.EventProviderAuth,
 		protocol.EventWorkerUpdated, protocol.EventTerminalUpdated, protocol.EventWorkspaceUpdated,
-		protocol.EventScheduleUpdated:
+		protocol.EventScheduleUpdated, protocol.EventAppUpdated, protocol.EventAppOpen, protocol.EventPortsChanged:
 	}
 	return out
 }

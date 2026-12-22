@@ -103,15 +103,26 @@ func (p piProvider) Start(ctx context.Context, opts SessionOptions) (Session, er
 	return s, nil
 }
 
-// Keep the worker's MCP token in a private config file. Pi may cache the
-// compiled extension, and commands it runs may inherit its environment.
+// Keep MCP tokens in a private config file. Pi may cache the compiled
+// extension, and commands it runs may inherit its environment.
 func writePiBridge(opts SessionOptions) (string, error) {
 	cfg := struct {
-		Ask bool              `json:"ask"`
-		MCP map[string]string `json:"mcp,omitempty"`
+		Ask      bool                `json:"ask"`
+		MCP      map[string]string   `json:"mcp,omitempty"`
+		ExtraMCP []map[string]string `json:"extraMcp,omitempty"`
 	}{Ask: opts.Mode != "full"}
 	if opts.MCP != nil {
 		cfg.MCP = map[string]string{"name": opts.MCP.Name, "url": opts.MCP.URL, "token": opts.MCP.Token}
+	}
+	for _, m := range opts.ExtraMCP {
+		if strings.TrimSpace(m.Name) == "" || strings.TrimSpace(m.URL) == "" {
+			continue
+		}
+		entry := map[string]string{"name": m.Name, "url": m.URL}
+		if m.Token != "" {
+			entry["token"] = m.Token
+		}
+		cfg.ExtraMCP = append(cfg.ExtraMCP, entry)
 	}
 	data, err := json.Marshal(cfg)
 	if err != nil {

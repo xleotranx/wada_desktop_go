@@ -26,6 +26,9 @@ export const EV_WORKER_UPDATED = "worker_updated";
 export const EV_TERMINAL_UPDATED = "terminal_updated";
 export const EV_WORKSPACE_UPDATED = "workspace_updated";
 export const EV_SCHEDULE_UPDATED = "schedule_updated";
+export const EV_APP_UPDATED = "app_updated";
+export const EV_APP_OPEN = "app_open";
+export const EV_PORTS_CHANGED = "ports_changed";
 
 export interface Envelope<T = unknown> {
   type:
@@ -259,8 +262,124 @@ export interface DaemonEvent {
   project?: ProjectInfo;
   workspace?: WorkspaceInfo;
   schedule?: Schedule;
+  app?: MiniApp;
+  ports?: PortForward[];
   error?: string;
   title?: string;
+}
+
+export interface MiniApp {
+  id: string;
+  workspace: string;
+  session?: string;
+  title: string;
+  source: string;
+  state?: Record<string, unknown>;
+  revision: number;
+  updatedAt: number;
+  archived?: boolean;
+}
+
+export interface SearchHit {
+  sessionId: string;
+  workspace?: string;
+  title?: string;
+  entryId: string;
+  role: string;
+  timestamp?: number;
+  snippet: string;
+}
+
+export interface InspectedMessage {
+  index: number;
+  role: string;
+  estimatedTokens: number;
+  chars: number;
+  preview: string;
+}
+
+export interface InspectedTask {
+  id: string;
+  kind: string;
+  status: string;
+}
+
+export interface ConfigProvenance {
+  key: string;
+  scopeKind: string;
+  scopeId?: string;
+  mode: string;
+  summary?: string;
+}
+
+export interface ToolPolicy {
+  allow?: string[];
+  deny?: string[];
+}
+
+export interface SessionInspection {
+  session: string;
+  title?: string;
+  directory?: string;
+  model: { provider?: string; id?: string; variant?: string };
+  mode: string;
+  policy?: ToolPolicy;
+  cost?: number;
+  systemPrompt?: string;
+  systemPromptTokens?: number;
+  estimatedTokens?: number;
+  entryCount?: number;
+  messageCount?: number;
+  directTools?: string[];
+  callableTools?: string[];
+  messages?: InspectedMessage[];
+  tasks?: InspectedTask[];
+  scheduling?: string;
+  pendingApprovals?: ApprovalItem[];
+  config?: ConfigProvenance[];
+  metaJson?: string;
+}
+
+export interface MCPServerConfig {
+  name: string;
+  url: string;
+  token?: string;
+}
+
+export interface EffectiveConfig {
+  instructions?: string;
+  modelDefault: { provider?: string; id?: string; variant?: string };
+  modeDefault?: string;
+  toolPolicy?: ToolPolicy;
+  mcpServers?: MCPServerConfig[];
+  disabledTools?: string[];
+  codemode?: boolean;
+  provenance?: ConfigProvenance[];
+}
+
+export interface PortForward {
+  id: string;
+  workspace?: string;
+  service?: string;
+  port: number;
+  name: string;
+  openedBy?: string;
+  trustedService?: boolean;
+  createdAt: number;
+}
+
+export interface PortHTTPProxyRequest {
+  id: string;
+  method: string;
+  path: string;
+  headers?: Record<string, string>;
+  body?: string;
+}
+
+export interface PortHTTPProxyResponse {
+  status: number;
+  headers?: Record<string, string>;
+  body?: string;
 }
 
 export interface HarnessInfo {

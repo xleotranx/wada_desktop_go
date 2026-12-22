@@ -77,6 +77,10 @@ func main() {
 		err = runProjectCmd(ctx, c, remote, args[1:])
 	case "workspace":
 		err = runWorkspaceCmd(ctx, c, remote, args[1:])
+	case "config":
+		err = runConfigCmd(ctx, c, args[1:])
+	case "ports":
+		err = runPortsCmd(ctx, c, args[1:])
 	case "ls":
 		err = runList(ctx, c, os.Stdout, args[1:])
 	case "run":
@@ -124,6 +128,9 @@ Commands:
   pr <status|create>     Inspect or create GitHub pull requests via gh
   terminal <ls|create|attach|capture|kill>
                          Manage detached interactive PTY terminals
+  config <get|set|clear> Manage 4-level scoped configuration defaults
+  ports <ls|open|close|forward>
+                         Manage authorized localhost port forwards
   project <ls|add|rename|rm>
                          List, add, rename or remove projects
   workspace <ls|create|rename|archive|restore|config|trust|setup|start|stop|commit|pr>
@@ -850,7 +857,8 @@ func runPrompt(ctx context.Context, c *client.Client, remote bool, args []string
 		case protocol.EventTextStarted, protocol.EventToolStarted, protocol.EventToolFinished,
 			protocol.EventTurnStarted, protocol.EventModelChanged,
 			protocol.EventSessionRenamed, protocol.EventSessionDeleted, protocol.EventModelsChanged,
-			protocol.EventProviderAuth, protocol.EventWorkerUpdated, protocol.EventTerminalUpdated, protocol.EventWorkspaceUpdated, protocol.EventScheduleUpdated:
+			protocol.EventProviderAuth, protocol.EventWorkerUpdated, protocol.EventTerminalUpdated, protocol.EventWorkspaceUpdated, protocol.EventScheduleUpdated,
+			protocol.EventAppUpdated, protocol.EventAppOpen, protocol.EventPortsChanged:
 		}
 	}
 	// The event stream ends only when the connection does; the turn may still

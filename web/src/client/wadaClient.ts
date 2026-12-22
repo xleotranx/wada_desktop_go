@@ -12,6 +12,7 @@ import {
 } from "../crypto/offer";
 import {
   type AgentProfile,
+  type EffectiveConfig,
   type HarnessSaveRequest,
   type DaemonEvent,
   type Delivery,
@@ -26,15 +27,21 @@ import {
   type FileChange,
   type HarnessInfo,
   type InteractionItem,
+  type MiniApp,
   OP_TERM_INPUT,
   type PendingApproval,
+  type PortForward,
+  type PortHTTPProxyRequest,
+  type PortHTTPProxyResponse,
   OP_TERM_OUTPUT,
   PROTOCOL_VERSION,
   type Schedule,
   type ScheduleSpec,
+  type SearchHit,
   type ServerInfo,
   type ProjectInfo,
   type SessionInfo,
+  type SessionInspection,
   type WorkspaceConfig,
   type WorkspaceCreate,
   type WorkspaceFile,
@@ -588,6 +595,90 @@ export class WadaClient {
 
   deleteHarness(id: string): Promise<{ ok: boolean }> {
     return this.call("agent.harnesses.delete", { id });
+  }
+
+  listMiniApps(workspace: string): Promise<MiniApp[]> {
+    return this.call("app.list", { workspace });
+  }
+
+  getMiniApp(id: string): Promise<MiniApp> {
+    return this.call("app.get", { id });
+  }
+
+  deleteMiniApp(id: string): Promise<void> {
+    return this.call("app.delete", { id });
+  }
+
+  searchMessages(
+    query: string,
+    opts: { workspace?: string; session?: string; limit?: number } = {}
+  ): Promise<SearchHit[]> {
+    return this.call("search.messages", {
+      query,
+      workspace: opts.workspace || undefined,
+      session: opts.session || undefined,
+      limit: opts.limit || undefined,
+    });
+  }
+
+  inspectSession(session: string): Promise<SessionInspection> {
+    return this.call("session.inspect", { session });
+  }
+
+  getEffectiveConfig(
+    scope: { project?: string; workspace?: string; session?: string } = {}
+  ): Promise<EffectiveConfig> {
+    return this.call("config.effective", {
+      project: scope.project || undefined,
+      workspace: scope.workspace || undefined,
+      session: scope.session || undefined,
+    });
+  }
+
+  setScopedConfig(
+    scopeKind: string,
+    scopeId: string,
+    key: string,
+    mode: string,
+    value: unknown
+  ): Promise<void> {
+    return this.call("config.set", {
+      scopeKind,
+      scopeId: scopeId || undefined,
+      key,
+      mode,
+      value,
+    });
+  }
+
+  clearScopedConfig(scopeKind: string, scopeId: string, key: string): Promise<void> {
+    return this.call("config.clear", {
+      scopeKind,
+      scopeId: scopeId || undefined,
+      key,
+    });
+  }
+
+  listPorts(): Promise<PortForward[]> {
+    return this.call("ports.list", {});
+  }
+
+  openPort(req: {
+    port: number;
+    name?: string;
+    workspace?: string;
+    service?: string;
+    trustedService?: boolean;
+  }): Promise<PortForward> {
+    return this.call("ports.open", req);
+  }
+
+  closePort(req: { id?: string; port?: number }): Promise<void> {
+    return this.call("ports.close", req);
+  }
+
+  proxyPortHTTP(req: PortHTTPProxyRequest): Promise<PortHTTPProxyResponse> {
+    return this.call("ports.http_proxy", req);
   }
 
   cachedMessages(session: string): SessionMessage[] | undefined {

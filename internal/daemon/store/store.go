@@ -134,6 +134,41 @@ var daemonMigrations = []dbstore.Migration{{
 		_, err := tx.ExecContext(ctx, `ALTER TABLE workspaces ADD COLUMN trusted_config TEXT NOT NULL DEFAULT ''`)
 		return err
 	},
+}, {
+	Version: 8,
+	Up: func(ctx context.Context, tx *sql.Tx) error {
+		for _, stmt := range []string{
+			`CREATE TABLE mini_apps (
+				id           TEXT PRIMARY KEY,
+				workspace_id TEXT NOT NULL,
+				session_id   TEXT NOT NULL DEFAULT '',
+				title        TEXT NOT NULL,
+				source       TEXT NOT NULL,
+				state_json   TEXT NOT NULL DEFAULT '{}',
+				revision     INTEGER NOT NULL DEFAULT 1,
+				updated_at   INTEGER NOT NULL,
+				archived     INTEGER NOT NULL DEFAULT 0)`,
+			`CREATE INDEX mini_apps_workspace ON mini_apps(workspace_id, archived, updated_at DESC)`,
+		} {
+			if _, err := tx.ExecContext(ctx, stmt); err != nil {
+				return err
+			}
+		}
+		return nil
+	},
+}, {
+	Version: 9,
+	Up: func(ctx context.Context, tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `CREATE TABLE scoped_config (
+			scope_kind TEXT NOT NULL,
+			scope_id   TEXT NOT NULL,
+			key        TEXT NOT NULL,
+			mode       TEXT NOT NULL,
+			value_json TEXT NOT NULL,
+			updated_at INTEGER NOT NULL,
+			PRIMARY KEY (scope_kind, scope_id, key))`)
+		return err
+	},
 }}
 
 type CreationReceipt struct {

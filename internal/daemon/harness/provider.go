@@ -24,6 +24,28 @@ type SessionOptions struct {
 	// MCP, when set, is an MCP server the session's agent may call, given to
 	// the CLI in its own way.
 	MCP *MCPServer
+	// ExtraMCP lists additional HTTP MCP servers resolved from scoped_config.
+	ExtraMCP []MCPServer
+}
+
+// allMCPServers returns MCP (if set) followed by ExtraMCP, skipping entries
+// missing a Name or URL.
+func (o SessionOptions) allMCPServers() []MCPServer {
+	var out []MCPServer
+	seen := map[string]bool{}
+	if o.MCP != nil && strings.TrimSpace(o.MCP.Name) != "" && strings.TrimSpace(o.MCP.URL) != "" {
+		out = append(out, *o.MCP)
+		seen[o.MCP.Name] = true
+	}
+	for _, m := range o.ExtraMCP {
+		name := strings.TrimSpace(m.Name)
+		if name == "" || strings.TrimSpace(m.URL) == "" || seen[name] {
+			continue
+		}
+		seen[name] = true
+		out = append(out, m)
+	}
+	return out
 }
 
 // MCPServer is a streamable-HTTP MCP server and the bearer token it takes.

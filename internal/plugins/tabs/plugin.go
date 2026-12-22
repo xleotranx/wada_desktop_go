@@ -230,6 +230,33 @@ func (p *Plugin) Open(pane, ref, folder string) bool {
 	return true
 }
 
+func (p *Plugin) OpenBeside(pane, ref, folder string) bool {
+	if !p.HasPane(pane) {
+		return false
+	}
+	folder = p.spaceOf(folder)
+	id := paneTabID(pane, ref, folder)
+	i := p.find(id)
+	added := i < 0
+	if added {
+		p.ensureColor(folder)
+		t := tabs.Tab{ID: id, Kind: tabs.Pane, Pane: pane, Ref: ref, Folder: folder}
+		t.Title = p.titled(t).Title
+		p.tabs = slices.Insert(p.tabs, p.slot(folder, -1), t)
+		i = p.find(id)
+	}
+	if chatID := p.chatFor(folder); chatID != "" && i >= 0 {
+		wasActive := p.active == chatID
+		p.showBeside(p.tabs[i])
+		if added && wasActive {
+			p.changed()
+		}
+		return true
+	}
+	p.Select(id)
+	return true
+}
+
 func (p *Plugin) Close(id string) {
 	i := p.find(id)
 	if i < 0 {

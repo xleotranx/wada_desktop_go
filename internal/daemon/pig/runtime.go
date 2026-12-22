@@ -27,6 +27,10 @@ type Options struct {
 	// ChiefTools gives a top-level conversation's extra tools; contextFn
 	// reports that conversation's session, folder and mode at call time.
 	ChiefTools func(contextFn func() ChiefContext) []Tool
+	// ConfigResolver optionally resolves the 4-level scoped config cascade
+	// (global -> project -> workspace -> session) for instructions, defaults,
+	// disabled tools, and codemode.
+	ConfigResolver func(ctx context.Context, sessionID, dir string) (protocol.EffectiveConfig, error)
 }
 
 // ChiefContext is the conversation a Chief tool call runs in.
@@ -70,6 +74,7 @@ func New(ctx context.Context, opts Options) (*Runtime, error) {
 		cancel()
 		return nil, err
 	}
+	e.configResolver = opts.ConfigResolver
 	e.modelsChanged = func() {
 		e.emit(protocol.Event{Kind: protocol.EventModelsChanged})
 	}

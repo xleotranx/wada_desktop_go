@@ -104,4 +104,8 @@ type Service interface {
 	// beside the active tab when there is none. It returns false without
 	// changing tabs when the pane kind is unavailable.
 	Open(pane, ref, folder string) bool
+	// OpenBeside ensures a pane tab exists for (pane, ref, folder) and shows it
+	// in the companion split beside a chat in folder when one exists, falling
+	// back to Open otherwise.
+	OpenBeside(pane, ref, folder string) bool
 }

@@ -358,7 +358,8 @@ func TestLiveStreamingApprovalAndTimelineCatchup(t *testing.T) {
 				protocol.EventInteractionRequested, protocol.EventTurnStarted, protocol.EventTurnInterrupted,
 				protocol.EventModelChanged, protocol.EventSessionRenamed, protocol.EventSessionDeleted,
 				protocol.EventModelsChanged, protocol.EventProviderAuth, protocol.EventWorkerUpdated,
-				protocol.EventTerminalUpdated, protocol.EventWorkspaceUpdated, protocol.EventScheduleUpdated:
+				protocol.EventTerminalUpdated, protocol.EventWorkspaceUpdated, protocol.EventScheduleUpdated,
+				protocol.EventAppUpdated, protocol.EventAppOpen, protocol.EventPortsChanged:
 			}
 		case <-deadline:
 			t.Fatal("timed out waiting for WS turn")

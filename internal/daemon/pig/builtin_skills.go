@@ -60,6 +60,21 @@ Follow these steps:
 4. Call ` + "`wait_agent`" + ` and retrieve the advisor's analysis with ` + "`read_agent_output`" + `.
 5. Present the advisor's critique alongside your own assessment and stop the advisor with ` + "`stop_agent`" + ` once done.`,
 	},
+	{
+		id:          "wada-builtin:miniapp",
+		name:        "miniapp",
+		description: "Build interactive native Hako OpenUI Lang mini-apps displayed beside the chat.",
+		body: `Build interactive native desktop mini-apps with **OpenUI Lang** via ` + "`app_create`" + `, ` + "`app_update`" + `, ` + "`app_get`" + `, ` + "`app_list`" + `, and ` + "`app_open`" + `.
+
+# Syntax
+- One statement per line: ` + "`name = expression`" + `. Always start with ` + "`root = App(\"Title\", [...])`" + `.
+- No prose, no code fences, no HTML, no JavaScript.
+- State: ` + "`$items = []`" + ` declares user-editable reactive state preserved across ` + "`app_update`" + `.
+- Functions: ` + "`@Count(list)`" + `, ` + "`@Sum`" + `, ` + "`@Avg`" + `, ` + "`@Min`" + `, ` + "`@Max`" + `, ` + "`@First`" + `, ` + "`@Last`" + `, ` + "`@Round(n, d)`" + `, ` + "`@Filter(list, \"field\", \"==\", val)`" + `, ` + "`@Sort(list, \"field\", \"desc\")`" + `, ` + "`@Search(list, query)`" + `, ` + "`@Append(list, item)`" + `, ` + "`@Update(list, id, patch)`" + `, ` + "`@Remove(list, id)`" + `, ` + "`@Each(list, \"item\", template)`" + `.
+- Actions: ` + "`@Set($x, val)`" + `, ` + "`@Reset($x)`" + `, ` + "`@Action([step1, step2])`" + `, ` + "`@ToAssistant(\"message\")`" + ` (sends a message back to this chat), ` + "`@Copy(text)`" + `, ` + "`@OpenUrl(\"https://...\")`" + `.
+- Read-only workspace queries: ` + "`data = Query(\"workspace.info\", {}, {})`" + `, ` + "`files = Query(\"workspace.files\", {query: $q}, {rows: []})`" + `, ` + "`sessions = Query(\"workspace.sessions\", {}, {rows: []})`" + `, ` + "`services = Query(\"workspace.services\", {}, {rows: []})`" + `, ` + "`file = Query(\"workspace.read_file\", {path: \"README.md\"}, {text: \"\"})`" + `.
+- Components: ` + "`App`" + `, ` + "`Column`" + `, ` + "`Row`" + `, ` + "`Grid`" + `, ` + "`Card`" + `, ` + "`Tabs`" + `, ` + "`Tab`" + `, ` + "`Section`" + `, ` + "`Dialog`" + `, ` + "`Divider`" + `, ` + "`Text`" + `, ` + "`Heading`" + `, ` + "`Markdown`" + `, ` + "`Code`" + `, ` + "`Badge`" + `, ` + "`Metric`" + `, ` + "`Stat`" + `, ` + "`Empty`" + `, ` + "`Progress`" + `, ` + "`Callout`" + `, ` + "`Table`" + `, ` + "`Button`" + `, ` + "`TextInput`" + `, ` + "`TextArea`" + `, ` + "`NumberInput`" + `, ` + "`Checkbox`" + `, ` + "`Select`" + `, ` + "`Segmented`" + `, ` + "`Slider`" + `, ` + "`DateInput`" + `, ` + "`Form`" + `, ` + "`BarChart`" + `, ` + "`LineChart`" + `, ` + "`PieChart`" + `.`,
+	},
 }
 
 // BuiltinSkills returns Wada's built-in orchestration skills.

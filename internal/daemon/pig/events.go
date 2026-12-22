@@ -290,6 +290,7 @@ func (e *engine) refreshConversationMeta(ctx context.Context, c *conversation) {
 func commandOf(args json.RawMessage) string {
 	var v struct {
 		Command string `json:"command"`
+		Code    string `json:"code"`
 		Action  string `json:"action"`
 		Input   struct {
 			Path string `json:"path"`
@@ -298,6 +299,13 @@ func commandOf(args json.RawMessage) string {
 	_ = json.Unmarshal(args, &v)
 	if v.Command != "" {
 		return v.Command
+	}
+	if v.Code != "" {
+		line, _, _ := strings.Cut(strings.TrimSpace(v.Code), "\n")
+		if len(line) > 120 {
+			line = line[:120] + "…"
+		}
+		return line
 	}
 	if v.Input.Path != "" {
 		return v.Action + " " + v.Input.Path

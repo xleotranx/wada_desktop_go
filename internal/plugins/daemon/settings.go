@@ -71,6 +71,11 @@ func (p *Plugin) contributeSettings(c *kernel.Context) {
 		Description: "Connect the model providers wadad uses. Credentials stay on the daemon.",
 		Render:      p.providersSection,
 	})
+	kernel.Contribute(c, settings.Sections, "daemon.defaults", 12, settings.Section{
+		Title:       "Agent Defaults",
+		Description: "Scoped instructions, defaults, Code Mode, and MCP servers across Global, Project, and Workspace.",
+		Render:      p.defaultsSection,
+	})
 	c.OnDispose(func() {
 		p.resetLoginState()
 		p.providers.load.Cancel()
@@ -82,6 +87,7 @@ func (p *Plugin) contributeSettings(c *kernel.Context) {
 		p.remote.removeHostTask.Cancel()
 		p.remote.pairTask.Cancel()
 		p.remote.passwordTask.Cancel()
+		p.defaults.cancel()
 	})
 }
 

@@ -52,7 +52,8 @@ func (s *Server) trackTurn(ev protocol.Event) {
 		protocol.EventToolCalled, protocol.EventToolFinished, protocol.EventApprovalRequested,
 		protocol.EventInteractionRequested, protocol.EventModelChanged, protocol.EventSessionRenamed,
 		protocol.EventModelsChanged, protocol.EventProviderAuth, protocol.EventWorkerUpdated,
-		protocol.EventTerminalUpdated, protocol.EventWorkspaceUpdated, protocol.EventScheduleUpdated:
+		protocol.EventTerminalUpdated, protocol.EventWorkspaceUpdated, protocol.EventScheduleUpdated,
+		protocol.EventAppUpdated, protocol.EventAppOpen, protocol.EventPortsChanged:
 	}
 }
 

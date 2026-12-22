@@ -97,16 +97,29 @@ func (e *engine) create(ctx context.Context, req protocol.CreateSessionRequest, 
 		return protocol.Session{}, errors.New("the conversation folder is not available")
 	}
 	mode := req.Mode
+	modelRefReq := req.Model
+	if e.configResolver != nil {
+		eff, err := e.configResolver(ctx, "", dir)
+		if err != nil {
+			return protocol.Session{}, fmt.Errorf("load scoped config: %w", err)
+		}
+		if mode == "" && validMode(eff.ModeDefault) && eff.ModeDefault != "" {
+			mode = eff.ModeDefault
+		}
+		if modelRefReq.IsZero() && !eff.ModelDefault.IsZero() {
+			modelRefReq = eff.ModelDefault
+		}
+	}
 	if mode == "" {
 		mode = modeAsk
 	}
 
-	model := e.resolveModel(req.Model)
+	model := e.resolveModel(modelRefReq)
 	var mref protocol.ModelRef
 	if model != nil {
 		mref = modelRef(model)
-		mref.Variant = req.Model.Variant
-	} else if !req.Model.IsZero() {
+		mref.Variant = modelRefReq.Variant
+	} else if !modelRefReq.IsZero() {
 		return protocol.Session{}, errors.New("the selected model is not available")
 	}
 
@@ -132,8 +145,8 @@ func (e *engine) create(ctx context.Context, req protocol.CreateSessionRequest, 
 	if model != nil {
 		agentChange.Model = durableharness.SetTo(durable.ModelRef{Provider: model.ProviderMeta.ProviderID, ModelId: model.ID})
 	}
-	if req.Model.Variant != "" {
-		agentChange.ThinkingLevel = durableharness.SetTo(ai.ModelThinkingLevel(req.Model.Variant))
+	if modelRefReq.Variant != "" {
+		agentChange.ThinkingLevel = durableharness.SetTo(ai.ModelThinkingLevel(modelRefReq.Variant))
 	}
 	if err := e.ensureChiefExtension(); err != nil {
 		return protocol.Session{}, err

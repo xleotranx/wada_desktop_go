@@ -13,8 +13,10 @@ import (
 
 	"github.com/Pi-in-Go/PiG/ai"
 	_ "github.com/Pi-in-Go/PiG/ai/all"
+	cm "github.com/Pi-in-Go/PiG/codemode"
 	"github.com/Pi-in-Go/PiG/coding"
 	"github.com/Pi-in-Go/PiG/durable"
+	durablecodemode "github.com/Pi-in-Go/PiG/durable/codemode"
 	durableenv "github.com/Pi-in-Go/PiG/durable/env"
 	envnode "github.com/Pi-in-Go/PiG/durable/env/node"
 	durableharness "github.com/Pi-in-Go/PiG/durable/harness"
@@ -114,6 +116,7 @@ type engine struct {
 	offModels      func()
 	services       *coding.AgentSessionServices
 	storage        *durablesqlite.SqliteStorage
+	sandbox        *cm.Sandbox
 	reg            durableharness.Registry
 	harness        durableharness.Harness
 	rootConv       durableharness.Conversation
@@ -126,6 +129,7 @@ type engine struct {
 	eventClosed    bool
 	eventDone      chan struct{}
 	instructions   string
+	configResolver func(ctx context.Context, sessionID, dir string) (protocol.EffectiveConfig, error)
 	modelsChanged  func()
 	chiefTools     func(contextFn func() ChiefContext) []Tool
 	// replyMu makes approval replies one at a time, so one decision is
@@ -269,6 +273,23 @@ func newEngine(ctx context.Context, root, instructions string, chiefTools func(f
 		e.cleanupFailedInit()
 		return nil, err
 	}
+	sb, err := cm.NewSandbox(cm.SandboxOptions{
+		CacheDir:    filepath.Join(root, "codemode-cache"),
+		Interpreter: os.Getenv("WADA_CODEMODE_INTERPRETER") == "1",
+	})
+	if err != nil {
+		e.cleanupFailedInit()
+		return nil, err
+	}
+	e.sandbox = sb
+	modelsOff := false
+	if err := reg.Install(durablecodemode.CreateExtension(durablecodemode.ToolOptions{
+		Sandbox: sb,
+		Models:  &modelsOff,
+	})); err != nil {
+		e.cleanupFailedInit()
+		return nil, err
+	}
 	untagged := false
 	sysPrompt := instructions
 	if sysPrompt == "" {
@@ -279,8 +300,27 @@ func newEngine(ctx context.Context, root, instructions string, chiefTools func(f
 		Sections: []*durable.PromptSection{{
 			Key: "wada-instructions",
 			Tag: &untagged,
-			Render: func(context.Context, durable.PromptInput) (*string, error) {
+			Render: func(rctx context.Context, input durable.PromptInput) (*string, error) {
+				sid, dir := "", ""
+				e.mu.Lock()
+				if c := e.byConvID[input.ConversationId]; c != nil {
+					c.mu.Lock()
+					sid = c.rec.Session.ID
+					dir = c.rec.Session.Directory
+					c.mu.Unlock()
+				}
+				resolver := e.configResolver
+				e.mu.Unlock()
 				s := sysPrompt
+				if resolver != nil {
+					eff, err := resolver(rctx, sid, dir)
+					if err != nil {
+						return nil, err
+					}
+					if eff.Instructions != "" {
+						s = sysPrompt + "\n\n" + eff.Instructions
+					}
+				}
 				return &s, nil
 			},
 		}},
@@ -342,6 +382,9 @@ func newEngine(ctx context.Context, root, instructions string, chiefTools func(f
 
 func (e *engine) cleanupFailedInit() {
 	e.stopEventPump()
+	if e.sandbox != nil {
+		_ = e.sandbox.Close()
+	}
 	if e.storage != nil {
 		_ = e.storage.Close(context.Background())
 	}
@@ -566,6 +609,9 @@ func (e *engine) close() {
 		closeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		_ = e.harness.Close(closeCtx)
 		cancel()
+	}
+	if e.sandbox != nil {
+		_ = e.sandbox.Close()
 	}
 	if e.storage != nil {
 		_ = e.storage.Close(context.Background())

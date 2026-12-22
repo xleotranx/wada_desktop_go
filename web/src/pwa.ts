@@ -54,3 +54,72 @@ export function onUpdateReady(l: Listener): () => void {
 export function applyUpdate(): void {
   waiting?.postMessage("skip-waiting");
 }
+
+export interface PreviewProxyMessage {
+  type: "wada-preview-proxy";
+  forwardId: string;
+  method: string;
+  path: string;
+  headers?: Record<string, string>;
+  bodyBase64?: string;
+}
+
+export interface PreviewProxyReply {
+  status: number;
+  headers?: Record<string, string>;
+  bodyBase64?: string;
+}
+
+/** parsePreviewPath splits /_preview/<forwardId>/<path> and preserves the query string. */
+export function parsePreviewPath(
+  pathname: string,
+  search = ""
+): { forwardId: string; path: string } | null {
+  if (!pathname.startsWith("/_preview/")) return null;
+  const rest = pathname.slice("/_preview/".length);
+  const slash = rest.indexOf("/");
+  const rawId = slash === -1 ? rest : rest.slice(0, slash);
+  if (!rawId) return null;
+  let forwardId: string;
+  try {
+    forwardId = decodeURIComponent(rawId);
+  } catch {
+    return null;
+  }
+  if (!forwardId) return null;
+  const path = (slash === -1 ? "/" : rest.slice(slash)) + search;
+  return { forwardId, path };
+}
+
+/** registerPreviewProxy answers service worker /_preview/ fetches over the E2EE RPC client. */
+export function registerPreviewProxy(
+  handler: (req: PreviewProxyMessage) => Promise<PreviewProxyReply>
+): () => void {
+  if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) {
+    return () => {};
+  }
+  const onMessage = (event: MessageEvent) => {
+    const data = event.data as PreviewProxyMessage | undefined;
+    if (!data || data.type !== "wada-preview-proxy") return;
+    const port = event.ports?.[0];
+    if (!port) return;
+    void handler(data).then(
+      (res) => {
+        port.postMessage({
+          ok: true,
+          status: res.status,
+          headers: res.headers,
+          bodyBase64: res.bodyBase64 || "",
+        });
+      },
+      (err: unknown) => {
+        port.postMessage({
+          ok: false,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    );
+  };
+  navigator.serviceWorker.addEventListener("message", onMessage);
+  return () => navigator.serviceWorker.removeEventListener("message", onMessage);
+}

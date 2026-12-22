@@ -6,8 +6,11 @@ import {
   type ApprovalItem,
   type DaemonEvent,
   type Delivery,
+  EV_APP_OPEN,
+  EV_APP_UPDATED,
   EV_APPROVAL_REQUESTED,
   EV_INTERACTION_REQUESTED,
+  EV_PORTS_CHANGED,
   EV_SESSION_RENAMED,
   EV_TERMINAL_UPDATED,
   EV_TEXT_DELTA,
@@ -21,8 +24,11 @@ import {
   type FileChange,
   type HarnessInfo,
   type InteractionItem,
+  type MiniApp,
+  type PortForward,
   type ProjectInfo,
   type Schedule,
+  type SearchHit,
   type SessionInfo,
   type SessionMessage,
   type TerminalInfo,
@@ -45,9 +51,12 @@ import { groupSessions, workspaceName } from "./client/workspaces";
 import { dictationSupported, joinDictation, startDictation } from "./dictation";
 import { type FileBuffer, FilesPanel } from "./FilesPanel";
 import { NewWorkspace } from "./NewWorkspace";
-import { applyUpdate, onUpdateReady } from "./pwa";
+import { applyUpdate, onUpdateReady, registerPreviewProxy } from "./pwa";
 import { SchedulesPanel } from "./Schedules";
 import { AgentsPanel } from "./AgentsPanel";
+import { MiniAppsPanel } from "./MiniAppsPanel";
+import { SessionInfoPanel } from "./SessionInfoPanel";
+import { PreviewsPanel } from "./PreviewsPanel";
 import { AddProject, RestoreWorkspace } from "./WorkspaceDialogs";
 import { WorkspacePanel } from "./WorkspacePanel";
 import { decodeOffer, normalizeDirectWSURL, parseHostTarget } from "./crypto/offer";
@@ -56,7 +65,17 @@ type WorkspaceAction =
   | { kind: "add" | "restore"; cli: WadaClient }
   | { kind: "create"; cli: WadaClient; project: ProjectInfo };
 
-type RightTab = "chat" | "files" | "workspace" | "schedules" | "agents" | "diffs" | "terminal";
+type RightTab =
+  | "chat"
+  | "files"
+  | "workspace"
+  | "apps"
+  | "info"
+  | "previews"
+  | "schedules"
+  | "agents"
+  | "diffs"
+  | "terminal";
 
 type InteractionAnswer = Parameters<WadaClient["answerInteraction"]>[0];
 
@@ -153,6 +172,12 @@ export function App() {
   const [shownWorkspaceId, setShownWorkspaceId] = useState("");
   const [workspaceAction, setWorkspaceAction] = useState<WorkspaceAction | null>(null);
   const [schedules, setSchedules] = useState<Schedule[]>([]);
+  const [miniApps, setMiniApps] = useState<MiniApp[]>([]);
+  const [selectedAppId, setSelectedAppId] = useState("");
+  const [ports, setPorts] = useState<PortForward[]>([]);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searchHits, setSearchHits] = useState<SearchHit[]>([]);
+  const [searching, setSearching] = useState(false);
   const [dictating, setDictating] = useState(false);
   const stopDictationRef = useRef<(() => void) | null>(null);
   const canDictate = useMemo(() => dictationSupported(), []);
@@ -184,12 +209,34 @@ export function App() {
   const refreshVersion = useRef(0);
   const selectedSessionRef = useRef(selectedSessionId);
   selectedSessionRef.current = selectedSessionId;
+  const shownWorkspaceIdRef = useRef("");
   const connStateRef = useRef(connState);
   connStateRef.current = connState;
   const [updateReady, setUpdateReady] = useState(false);
   const [online, setOnline] = useState(() => navigator.onLine);
 
   useEffect(() => onUpdateReady(setUpdateReady), []);
+
+  useEffect(() => {
+    return registerPreviewProxy(async (req) => {
+      const cli = clientRef.current;
+      if (!cli || connStateRef.current !== "connected") {
+        throw new Error("Not connected to a daemon");
+      }
+      const res = await cli.proxyPortHTTP({
+        id: req.forwardId,
+        method: req.method,
+        path: req.path,
+        headers: req.headers,
+        body: req.bodyBase64 || undefined,
+      });
+      return {
+        status: res.status,
+        headers: res.headers,
+        bodyBase64: res.body || "",
+      };
+    });
+  }, []);
 
   // Back on the network, reconnect now rather than at the end of the backoff.
   useEffect(() => {
@@ -325,6 +372,12 @@ export function App() {
     setProjects([]);
     setWorkspaces([]);
     setSchedules([]);
+    setMiniApps([]);
+    setSelectedAppId("");
+    setPorts([]);
+    setSearchQuery("");
+    setSearchHits([]);
+    setSearching(false);
     setNewWorkspaceId("");
     setShownWorkspaceId("");
     setMessages([]);
@@ -394,6 +447,12 @@ export function App() {
         .listSchedules()
         .then((list) => {
           if (current()) setSchedules(list || []);
+        })
+        .catch(() => {});
+      void cli
+        .listPorts()
+        .then((list) => {
+          if (current()) setPorts(list || []);
         })
         .catch(() => {});
       if (state.approvals) setApprovals(state.approvals);
@@ -476,6 +535,32 @@ export function App() {
       case EV_SCHEDULE_UPDATED: {
         const sc = ev.schedule;
         if (sc) applySchedule(sc);
+        return;
+      }
+      case EV_APP_UPDATED: {
+        const app = ev.app;
+        if (!app) return;
+        if (shownWorkspaceIdRef.current && app.workspace !== shownWorkspaceIdRef.current) return;
+        setMiniApps((prev) => {
+          const rest = prev.filter((x) => x.id !== app.id);
+          return app.archived ? rest : [...rest, app].sort((a, b) => b.updatedAt - a.updatedAt);
+        });
+        return;
+      }
+      case EV_APP_OPEN: {
+        const app = ev.app;
+        if (!app) return;
+        if (shownWorkspaceIdRef.current && app.workspace !== shownWorkspaceIdRef.current) return;
+        setMiniApps((prev) => {
+          const rest = prev.filter((x) => x.id !== app.id);
+          return app.archived ? rest : [app, ...rest];
+        });
+        setSelectedAppId(app.id);
+        setRightTab("apps");
+        return;
+      }
+      case EV_PORTS_CHANGED: {
+        if (Array.isArray(ev.ports)) setPorts(ev.ports);
         return;
       }
       case EV_SESSION_RENAMED: {
@@ -864,6 +949,57 @@ export function App() {
     };
   }, [connState, selectedSessionId, newChatDir]);
 
+  const shownWorkspaceIdForApps = shownWorkspace?.id || "";
+  shownWorkspaceIdRef.current = shownWorkspaceIdForApps;
+  useEffect(() => {
+    const cli = clientRef.current;
+    if (!cli || connState !== "connected" || !shownWorkspaceIdForApps) {
+      setMiniApps([]);
+      return;
+    }
+    let stale = false;
+    cli
+      .listMiniApps(shownWorkspaceIdForApps)
+      .then((list) => {
+        if (!stale && clientRef.current === cli) setMiniApps(list || []);
+      })
+      .catch(() => {
+        if (!stale && clientRef.current === cli) setMiniApps([]);
+      });
+    return () => {
+      stale = true;
+    };
+  }, [connState, shownWorkspaceIdForApps]);
+
+  useEffect(() => {
+    const cli = clientRef.current;
+    const q = searchQuery.trim();
+    if (!cli || connState !== "connected" || q.length < 2) {
+      setSearchHits([]);
+      setSearching(false);
+      return;
+    }
+    let stale = false;
+    setSearching(true);
+    const t = window.setTimeout(() => {
+      cli
+        .searchMessages(q, { limit: 12 })
+        .then((hits) => {
+          if (!stale && clientRef.current === cli) setSearchHits(hits || []);
+        })
+        .catch(() => {
+          if (!stale && clientRef.current === cli) setSearchHits([]);
+        })
+        .finally(() => {
+          if (!stale && clientRef.current === cli) setSearching(false);
+        });
+    }, 250);
+    return () => {
+      stale = true;
+      window.clearTimeout(t);
+    };
+  }, [connState, searchQuery]);
+
   return (
     <div className="shell">
       <header className="topbar">
@@ -948,6 +1084,38 @@ export function App() {
                 onClick={() => workspaceClient && setWorkspaceAction({ kind: "restore", cli: workspaceClient })}
               >Restore workspace</button>
             </div>
+            <div className="search-box">
+              <input
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search messages…"
+                disabled={connState !== "connected"}
+              />
+            </div>
+            {searchQuery.trim().length >= 2 && (
+              <div className="search-hits">
+                <div className="side-title">
+                  Messages {searching ? "…" : `(${searchHits.length})`}
+                </div>
+                {!searching && searchHits.length === 0 ? (
+                  <div className="muted search-empty">No matching messages.</div>
+                ) : (
+                  searchHits.map((hit) => (
+                    <button
+                      key={`${hit.sessionId}:${hit.entryId}`}
+                      className="session-item"
+                      onClick={() => {
+                        setSearchQuery("");
+                        void selectSession(hit.sessionId);
+                      }}
+                    >
+                      <div className="session-title">{hit.title || hit.sessionId}</div>
+                      <div className="session-dir">{hit.snippet}</div>
+                    </button>
+                  ))
+                )}
+              </div>
+            )}
             <div className="session-list">
               {groups.map((g) => (
                 <div key={g.project?.id || "other"} className="project-group">
@@ -1043,6 +1211,24 @@ export function App() {
               disabled={!shownWorkspace}
             >
               Workspace
+            </button>
+            <button
+              className={rightTab === "apps" ? "tab active" : "tab"}
+              onClick={() => setRightTab("apps")}
+            >
+              Apps ({miniApps.filter((a) => !a.archived && (!shownWorkspace?.id || a.workspace === shownWorkspace.id)).length})
+            </button>
+            <button
+              className={rightTab === "info" ? "tab active" : "tab"}
+              onClick={() => setRightTab("info")}
+            >
+              Info
+            </button>
+            <button
+              className={rightTab === "previews" ? "tab active" : "tab"}
+              onClick={() => setRightTab("previews")}
+            >
+              Previews ({ports.length})
             </button>
             <button
               className={rightTab === "schedules" ? "tab active" : "tab"}
@@ -1277,6 +1463,45 @@ export function App() {
               host={directHost}
               onTerminal={openTerminal}
               onError={setConnError}
+            />
+          )}
+
+          {rightTab === "apps" && workspaceClient && (
+            <MiniAppsPanel
+              cli={workspaceClient}
+              workspaceId={shownWorkspace?.id || ""}
+              apps={miniApps}
+              selectedId={selectedAppId}
+              onSelect={setSelectedAppId}
+              onDeleted={(id) => {
+                setMiniApps((prev) => prev.filter((a) => a.id !== id));
+                if (selectedAppId === id) setSelectedAppId("");
+              }}
+              onError={(error) => {
+                if (clientRef.current === workspaceClient) setConnError(error);
+              }}
+            />
+          )}
+
+          {rightTab === "info" && workspaceClient && (
+            <SessionInfoPanel
+              cli={workspaceClient}
+              sessionId={selectedSessionId}
+              onError={(error) => {
+                if (clientRef.current === workspaceClient) setConnError(error);
+              }}
+            />
+          )}
+
+          {rightTab === "previews" && workspaceClient && (
+            <PreviewsPanel
+              cli={workspaceClient}
+              workspace={shownWorkspace}
+              ports={ports}
+              onPortsChanged={setPorts}
+              onError={(error) => {
+                if (clientRef.current === workspaceClient) setConnError(error);
+              }}
             />
           )}
 

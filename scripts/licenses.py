@@ -17,6 +17,7 @@ VENDORED = (("Lucide Icons", "440a1e1", "internal/icons/LICENSE"),)
 EXTRA = {
     "github.com/Pi-in-Go/PiG": ("LICENSES/*", "third_party/*/LICENSE*", "third_party/*/NOTICE*"),
     "github.com/egoist/mygo": ("internal/shader/LICENSE", "plugins/*/LICENSE"),
+    "github.com/xleotranx/hako": ("openui/LICENSE",),
 }
 
 

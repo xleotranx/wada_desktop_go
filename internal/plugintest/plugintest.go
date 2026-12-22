@@ -1097,6 +1097,10 @@ func (t *Tabs) Open(pane, ref, folder string) bool {
 	return true
 }
 
+func (t *Tabs) OpenBeside(pane, ref, folder string) bool {
+	return t.Open(pane, ref, folder)
+}
+
 // show makes next the current tab, telling the pane kinds.
 func (t *Tabs) show(next tabs.Tab) {
 	prev := t.Current

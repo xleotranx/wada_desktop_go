@@ -51,6 +51,14 @@ const (
 	MethodScheduleUpdate   = "schedules.update"
 	MethodScheduleDelete   = "schedules.delete"
 	MethodScheduleRun      = "schedules.run"
+
+	MethodAppsList     = "app.list"
+	MethodAppGet       = "app.get"
+	MethodAppUpsert    = "app.upsert"
+	MethodAppSetState  = "app.set_state"
+	MethodAppDelete    = "app.delete"
+	MethodAppQuery     = "app.query"
+
 	MethodWorkersList      = "agent.workers.list"
 	MethodWorktreePR       = "worktree.pr"
 	MethodWorktreeCreatePR = "worktree.pr.create"
@@ -94,6 +102,18 @@ const (
 	MethodTimelineFetch     = "agent.timeline.fetch"
 	MethodEventsSubscribe   = "events.subscribe"
 	MethodEventsUnsubscribe = "events.unsubscribe"
+
+	MethodSearchMessages = "search.messages"
+	MethodSessionInspect = "session.inspect"
+
+	MethodConfigEffective = "config.effective"
+	MethodConfigSet       = "config.set"
+	MethodConfigClear     = "config.clear"
+
+	MethodPortsList      = "ports.list"
+	MethodPortOpen       = "ports.open"
+	MethodPortClose      = "ports.close"
+	MethodPortHTTPProxy  = "ports.http_proxy"
 )
 
 // Stable wire string enums.
@@ -176,6 +196,9 @@ const (
 	EventTerminalUpdated      EventKind = "terminal_updated"
 	EventWorkspaceUpdated     EventKind = "workspace_updated"
 	EventScheduleUpdated      EventKind = "schedule_updated"
+	EventAppUpdated           EventKind = "app_updated"
+	EventAppOpen              EventKind = "app_open"
+	EventPortsChanged         EventKind = "ports_changed"
 )
 
 const (
@@ -1080,6 +1103,8 @@ type Event struct {
 	Project      *ProjectInfo       `json:"project,omitempty"`
 	Workspace    *WorkspaceInfo     `json:"workspace,omitempty"`
 	Schedule     *Schedule          `json:"schedule,omitempty"`
+	App          *MiniApp           `json:"app,omitempty"`
+	Ports        *[]PortForward     `json:"ports,omitempty"`
 	Model        ModelRef           `json:"model"`
 	Title        string             `json:"title,omitempty"`
 	Error        string             `json:"error,omitempty"`
@@ -1111,4 +1136,210 @@ type TimelineFetchResponse struct {
 	Epoch   uint64  `json:"epoch"`
 	Events  []Event `json:"events"`
 	HasMore bool    `json:"hasMore,omitempty"`
+}
+
+// MiniApp is a persisted Hako OpenUI Lang mini-app scoped to a workspace.
+type MiniApp struct {
+	ID        string          `json:"id"`
+	Workspace string          `json:"workspace"`
+	Session   string          `json:"session,omitempty"`
+	Title     string          `json:"title"`
+	Source    string          `json:"source"`
+	State     json.RawMessage `json:"state,omitempty"`
+	Revision  int64           `json:"revision"`
+	UpdatedAt int64           `json:"updatedAt"`
+	Archived  bool            `json:"archived,omitempty"`
+}
+
+type AppListRequest struct {
+	Workspace string `json:"workspace"`
+}
+
+type AppIDRequest struct {
+	ID string `json:"id"`
+}
+
+type AppUpsertRequest struct {
+	ID        string `json:"id,omitempty"`
+	Workspace string `json:"workspace"`
+	Session   string `json:"session,omitempty"`
+	Title     string `json:"title,omitempty"`
+	Source    string `json:"source,omitempty"`
+	Patch     string `json:"patch,omitempty"`
+	Open      bool   `json:"open,omitempty"`
+}
+
+type AppUpsertResponse struct {
+	App      *MiniApp `json:"app,omitempty"`
+	Problems []string `json:"problems,omitempty"`
+}
+
+type AppSetStateRequest struct {
+	ID    string          `json:"id"`
+	State json.RawMessage `json:"state"`
+}
+
+type AppQueryRequest struct {
+	Workspace string          `json:"workspace"`
+	Tool      string          `json:"tool"`
+	Args      json.RawMessage `json:"args,omitempty"`
+}
+
+type AppQueryResponse struct {
+	Result json.RawMessage `json:"result,omitempty"`
+}
+
+// SearchEntry is one plain-text message extracted for search.sqlite indexing.
+type SearchEntry struct {
+	SessionID string `json:"sessionId"`
+	Workspace string `json:"workspace,omitempty"`
+	Directory string `json:"directory,omitempty"`
+	Title     string `json:"title,omitempty"`
+	EntryID   string `json:"entryId"`
+	Role      string `json:"role"`
+	Timestamp int64  `json:"timestamp,omitempty"`
+	Body      string `json:"body"`
+}
+
+type SearchMessagesRequest struct {
+	Query     string `json:"query"`
+	Workspace string `json:"workspace,omitempty"`
+	Session   string `json:"session,omitempty"`
+	Limit     int    `json:"limit,omitempty"`
+}
+
+type SearchHit struct {
+	SessionID string `json:"sessionId"`
+	Workspace string `json:"workspace,omitempty"`
+	Title     string `json:"title,omitempty"`
+	EntryID   string `json:"entryId"`
+	Role      string `json:"role"`
+	Timestamp int64  `json:"timestamp,omitempty"`
+	Snippet   string `json:"snippet"`
+}
+
+type SessionInspectRequest struct {
+	Session string `json:"session"`
+}
+
+type InspectedMessage struct {
+	Index           int    `json:"index"`
+	Role            string `json:"role"`
+	EstimatedTokens int    `json:"estimatedTokens"`
+	Chars           int    `json:"chars"`
+	Preview         string `json:"preview"`
+}
+
+type InspectedTask struct {
+	ID     string `json:"id"`
+	Kind   string `json:"kind"`
+	Status string `json:"status"`
+}
+
+type ConfigProvenance struct {
+	Key       string `json:"key"`
+	ScopeKind string `json:"scopeKind"`
+	ScopeID   string `json:"scopeId,omitempty"`
+	Mode      string `json:"mode"`
+	Summary   string `json:"summary,omitempty"`
+}
+
+type SessionInspection struct {
+	Session            string             `json:"session"`
+	Title              string             `json:"title,omitempty"`
+	Directory          string             `json:"directory,omitempty"`
+	Model              ModelRef           `json:"model"`
+	Mode               string             `json:"mode"`
+	Policy             *ToolPolicy        `json:"policy,omitempty"`
+	Cost               float64            `json:"cost,omitempty"`
+	SystemPrompt       string             `json:"systemPrompt,omitempty"`
+	SystemPromptTokens int                `json:"systemPromptTokens,omitempty"`
+	EstimatedTokens    int                `json:"estimatedTokens,omitempty"`
+	EntryCount         int                `json:"entryCount,omitempty"`
+	MessageCount       int                `json:"messageCount,omitempty"`
+	DirectTools        []string           `json:"directTools,omitempty"`
+	CallableTools      []string           `json:"callableTools,omitempty"`
+	Messages           []InspectedMessage `json:"messages,omitempty"`
+	Tasks              []InspectedTask    `json:"tasks,omitempty"`
+	Scheduling         string             `json:"scheduling,omitempty"`
+	PendingApprovals   []Approval         `json:"pendingApprovals,omitempty"`
+	Config             []ConfigProvenance `json:"config,omitempty"`
+	MetaJSON           string             `json:"metaJson,omitempty"`
+}
+
+type MCPServerConfig struct {
+	Name  string `json:"name"`
+	URL   string `json:"url"`
+	Token string `json:"token,omitempty"`
+}
+
+type EffectiveConfig struct {
+	Instructions  string             `json:"instructions,omitempty"`
+	ModelDefault  ModelRef           `json:"modelDefault"`
+	ModeDefault   string             `json:"modeDefault,omitempty"`
+	ToolPolicy    *ToolPolicy        `json:"toolPolicy,omitempty"`
+	MCPServers    []MCPServerConfig  `json:"mcpServers,omitempty"`
+	DisabledTools []string           `json:"disabledTools,omitempty"`
+	Codemode      *bool              `json:"codemode,omitempty"`
+	Provenance    []ConfigProvenance `json:"provenance,omitempty"`
+}
+
+type ConfigScopeRequest struct {
+	Project   string `json:"project,omitempty"`
+	Workspace string `json:"workspace,omitempty"`
+	Session   string `json:"session,omitempty"`
+}
+
+type ConfigSetRequest struct {
+	ScopeKind string          `json:"scopeKind"`
+	ScopeID   string          `json:"scopeId,omitempty"`
+	Key       string          `json:"key"`
+	Mode      string          `json:"mode"`
+	Value     json.RawMessage `json:"value"`
+}
+
+type ConfigClearRequest struct {
+	ScopeKind string `json:"scopeKind"`
+	ScopeID   string `json:"scopeId,omitempty"`
+	Key       string `json:"key"`
+}
+
+// PortForward represents an authorized localhost port forward exposed only
+// inside the authenticated E2EE tunnel.
+type PortForward struct {
+	ID             string `json:"id"`
+	Workspace      string `json:"workspace,omitempty"`
+	Service        string `json:"service,omitempty"`
+	Port           int    `json:"port"`
+	Name           string `json:"name"`
+	OpenedBy       string `json:"openedBy,omitempty"`
+	TrustedService bool   `json:"trustedService,omitempty"`
+	CreatedAt      int64  `json:"createdAt"`
+}
+
+type PortOpenRequest struct {
+	Port           int    `json:"port"`
+	Name           string `json:"name,omitempty"`
+	Workspace      string `json:"workspace,omitempty"`
+	Service        string `json:"service,omitempty"`
+	TrustedService bool   `json:"trustedService,omitempty"`
+}
+
+type PortCloseRequest struct {
+	ID   string `json:"id,omitempty"`
+	Port int    `json:"port,omitempty"`
+}
+
+type PortHTTPProxyRequest struct {
+	ID      string            `json:"id"`
+	Method  string            `json:"method"`
+	Path    string            `json:"path"`
+	Headers map[string]string `json:"headers,omitempty"`
+	Body    []byte            `json:"body,omitempty"`
+}
+
+type PortHTTPProxyResponse struct {
+	Status  int               `json:"status"`
+	Headers map[string]string `json:"headers,omitempty"`
+	Body    []byte            `json:"body,omitempty"`
 }

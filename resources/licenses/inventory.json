@@ -443,6 +443,34 @@
       ]
     },
     {
+      "module": "github.com/tetratelabs/wazero",
+      "version": "v1.12.0",
+      "notices": [
+        {
+          "file": "LICENSE",
+          "sha256": "c46f033d017a5af71a1de0105ec56c41bd47f81a0bbdf779fffe316336dc7c1f"
+        },
+        {
+          "file": "NOTICE",
+          "sha256": "e6f0c5c151a3ff1eba8f5930a31ec084ca6d7adda43c8675ab81f7d36af50b4f"
+        }
+      ]
+    },
+    {
+      "module": "github.com/xleotranx/hako",
+      "version": "v0.0.0-20261217085717-1c52aa9c0728",
+      "notices": [
+        {
+          "file": "THIRD_PARTY_NOTICES.md",
+          "sha256": "d076cbdc8e30f87fe4b389d80ce66705f52d746d65735bd8d44d05d9e80462b4"
+        },
+        {
+          "file": "openui/LICENSE",
+          "sha256": "34d0de8ee18de547cca9ec2b9b89c98edd4b7eae92cf17f0c598d6f6ab462160"
+        }
+      ]
+    },
+    {
       "module": "github.com/xleotranx/wada-kit",
       "version": "v0.6.0",
       "notices": [

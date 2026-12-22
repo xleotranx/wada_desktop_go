@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -19,6 +20,9 @@ import (
 	"wada-desktop-go/internal/contract/agent"
 	"wada-desktop-go/internal/contract/browser"
 	"wada-desktop-go/internal/contract/chat"
+	"wada-desktop-go/internal/contract/miniapps"
+	"wada-desktop-go/internal/contract/ports"
+	"wada-desktop-go/internal/contract/sessiondebug"
 	"wada-desktop-go/internal/contract/terminal"
 	"wada-desktop-go/internal/protocol"
 )
@@ -36,8 +40,10 @@ type Plugin struct {
 	managed    bool
 	mu         sync.Mutex
 	cli        *client.Client
+	forwards   map[string]localForward
 	history    []cachedMessages // protected by mu, newest first
 	providers  providerForm
+	defaults   defaultsForm
 	activeHost *kernel.Setting[string]
 	remote     remoteForm
 
@@ -76,6 +82,9 @@ func (*Plugin) Manifest() kernel.Manifest {
 			agent.WorkersKey,
 			agent.WorktreesKey,
 			agent.WorkspacesKey,
+			miniapps.ServiceKey,
+			ports.ServiceKey,
+			sessiondebug.ServiceKey,
 			terminal.ServiceKey,
 		},
 	}
@@ -104,6 +113,9 @@ func (p *Plugin) Setup(c *kernel.Context) error {
 	kernel.Provide[agent.Workers](c, agent.WorkersKey, p)
 	kernel.Provide[agent.Worktrees](c, agent.WorktreesKey, p)
 	kernel.Provide[agent.Workspaces](c, agent.WorkspacesKey, p)
+	kernel.Provide[miniapps.Service](c, miniapps.ServiceKey, p)
+	kernel.Provide[ports.Service](c, ports.ServiceKey, p)
+	kernel.Provide[sessiondebug.Service](c, sessiondebug.ServiceKey, p)
 	kernel.Provide[terminal.Service](c, terminal.ServiceKey, terminalService{p: p})
 	c.OnDispose(p.drop)
 	kernel.Contribute(c, kernel.Commands, "daemon.restart", 0, kernel.Command{
@@ -138,7 +150,9 @@ func (p *Plugin) takeClient() *client.Client {
 }
 
 func (p *Plugin) drop() {
-	if cli := p.takeClient(); cli != nil {
+	cli := p.takeClient()
+	p.closeForwards()
+	if cli != nil {
 		_ = cli.Close()
 	}
 }
@@ -162,6 +176,7 @@ func (p *Plugin) Reconnect() { p.connect(false) }
 
 func (p *Plugin) connect(restartManaged bool) {
 	p.resetLoginState()
+	p.resetDefaults()
 	p.providers.load.Cancel()
 	p.providers.list = nil
 	p.providers.loaded = false
@@ -318,6 +333,7 @@ func (p *Plugin) connect(restartManaged bool) {
 				p.managed = managed
 				p.setStatus(readySt)
 				p.loadProviders()
+				p.loadDefaults(false)
 			})
 
 			p.pump(ctx, run, subCh)
@@ -328,6 +344,7 @@ func (p *Plugin) connect(restartManaged bool) {
 				p.history = nil
 			}
 			p.mu.Unlock()
+			p.closeForwards()
 			if subID != "" {
 				uc, ucancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 				_ = cli.Unsubscribe(uc, subID)
@@ -445,6 +462,21 @@ func (p *Plugin) pump(ctx context.Context, run *kernel.Scope, queue <-chan proto
 				sc := fromProtoSchedule(*ev.Schedule)
 				run.Post(func() { kernel.Emit(p.ctx, agent.ScheduleUpdated, sc) })
 			}
+		case protocol.EventAppUpdated:
+			if ev.App != nil {
+				app := *ev.App
+				run.Post(func() { p.emitAppUpdated(app) })
+			}
+		case protocol.EventAppOpen:
+			if ev.App != nil {
+				app := *ev.App
+				run.Post(func() { p.emitAppOpen(app) })
+			}
+		case protocol.EventPortsChanged:
+			if ev.Ports != nil {
+				active := slices.Clone(*ev.Ports)
+				run.Post(func() { p.reconcileForwards(active) })
+			}
 		case protocol.EventTextStarted, protocol.EventTextDelta, protocol.EventTextEnded,
 			protocol.EventToolStarted, protocol.EventToolCalled, protocol.EventToolFinished,
 			protocol.EventApprovalRequested, protocol.EventInteractionRequested,
@@ -458,7 +490,7 @@ func (p *Plugin) pump(ctx context.Context, run *kernel.Scope, queue <-chan proto
 		switch kind {
 		case protocol.EventModelsChanged, protocol.EventSessionDeleted, protocol.EventProviderAuth,
 			protocol.EventWorkerUpdated, protocol.EventTerminalUpdated, protocol.EventWorkspaceUpdated,
-			protocol.EventScheduleUpdated:
+			protocol.EventScheduleUpdated, protocol.EventAppUpdated, protocol.EventAppOpen, protocol.EventPortsChanged:
 			return true
 		case protocol.EventTextStarted, protocol.EventTextDelta, protocol.EventTextEnded,
 			protocol.EventToolStarted, protocol.EventToolCalled, protocol.EventToolFinished,

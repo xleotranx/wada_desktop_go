@@ -52,7 +52,7 @@
     },
     {
       "module": "github.com/Pi-in-Go/PiG",
-      "version": "v0.9.5",
+      "version": "v0.9.6",
       "notices": [
         {
           "file": "LICENSE",
@@ -128,7 +128,7 @@
         },
         {
           "file": "THIRD_PARTY_NOTICES.md",
-          "sha256": "7381b7145f931eb2fa49f65d7c8948352732fd7b6246697ec81a42bf8ab51310"
+          "sha256": "197af39615f58550ae155bd16275bd7a85b699849112ef079d6a5ce9e445fa90"
         },
         {
           "file": "third_party/awssdk/LICENSE.txt",
@@ -162,7 +162,7 @@
     },
     {
       "module": "github.com/Pi-in-Go/PiG/extensions/sdk",
-      "version": "v0.9.5",
+      "version": "v0.9.6",
       "notices": [
         {
           "file": "LICENSE",
@@ -172,7 +172,7 @@
     },
     {
       "module": "github.com/aws/aws-sdk-go-v2",
-      "version": "v1.49.1",
+      "version": "v1.51.2",
       "notices": [
         {
           "file": "LICENSE.txt",
@@ -186,7 +186,7 @@
     },
     {
       "module": "github.com/aws/aws-sdk-go-v2/aws/protocol/eventstream",
-      "version": "v1.7.30",
+      "version": "v1.8.2",
       "notices": [
         {
           "file": "LICENSE.txt",
@@ -196,7 +196,7 @@
     },
     {
       "module": "github.com/aws/aws-sdk-go-v2/credentials",
-      "version": "v1.21.11",
+      "version": "v1.22.3",
       "notices": [
         {
           "file": "LICENSE.txt",
@@ -206,7 +206,7 @@
     },
     {
       "module": "github.com/aws/aws-sdk-go-v2/feature/ec2/imds",
-      "version": "v1.20.13",
+      "version": "v1.20.17",
       "notices": [
         {
           "file": "LICENSE.txt",
@@ -216,7 +216,7 @@
     },
     {
       "module": "github.com/aws/smithy-go",
-      "version": "v1.29.0",
+      "version": "v1.32.1",
       "notices": [
         {
           "file": "LICENSE",
@@ -230,7 +230,7 @@
     },
     {
       "module": "github.com/charmbracelet/x/ansi",
-      "version": "v0.12.0",
+      "version": "v0.12.2",
       "notices": [
         {
           "file": "LICENSE",
@@ -384,7 +384,7 @@
     },
     {
       "module": "github.com/klauspost/compress",
-      "version": "v1.20.5",
+      "version": "v1.21.0",
       "notices": [
         {
           "file": "LICENSE",
@@ -394,7 +394,7 @@
     },
     {
       "module": "github.com/lucasb-eyer/go-colorful",
-      "version": "v1.4.1",
+      "version": "v1.5.0",
       "notices": [
         {
           "file": "LICENSE",
@@ -414,7 +414,7 @@
     },
     {
       "module": "github.com/mattn/go-runewidth",
-      "version": "v0.0.33",
+      "version": "v0.0.34",
       "notices": [
         {
           "file": "LICENSE",
@@ -424,7 +424,7 @@
     },
     {
       "module": "github.com/ncruces/go-strftime",
-      "version": "v1.2.1",
+      "version": "v1.2.2",
       "notices": [
         {
           "file": "LICENSE",
@@ -500,7 +500,7 @@
     },
     {
       "module": "golang.org/x/crypto",
-      "version": "v0.61.0",
+      "version": "v0.62.0",
       "notices": [
         {
           "file": "LICENSE",
@@ -608,7 +608,7 @@
     },
     {
       "module": "modernc.org/libc",
-      "version": "v1.83.1",
+      "version": "v1.83.5",
       "notices": [
         {
           "file": "AUTHORS",
@@ -620,7 +620,7 @@
         },
         {
           "file": "LICENSE-3RD-PARTY.md",
-          "sha256": "f597097efe3d97021f89170746bd3a0fb9a8b6fb26b82043ed68a4e0283bee6c"
+          "sha256": "9a2ea3af774499223da54a469b2226e6a905a94a729be2f47ca8a1d27a70eef7"
         }
       ]
     },

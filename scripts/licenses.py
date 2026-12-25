@@ -44,7 +44,7 @@ def generate():
         patterns = (*LEGAL, *EXTRA.get(module, ()))
         if module == "Go standard library":
             patterns = ("LICENSE", "PATENTS")
-        files = sorted({path for pattern in patterns for path in directory.glob(pattern) if path.is_file()})
+        files = sorted({path for pattern in patterns for path in directory.glob(pattern) if path.is_file()}, key=lambda path: path.relative_to(directory).parts)
         if not any(path.name.startswith(("LICENSE", "COPYING", "OFL")) for path in files):
             raise SystemExit(f"No license found for {module}@{version}; resolve before distribution")
         notices = []
@@ -57,7 +57,7 @@ def generate():
         records.append({"module": module, "version": version, "notices": notices})
     for name, version, relative in VENDORED:
         path = Path(relative)
-        data = (ROOT / relative).read_bytes()
+        data = (ROOT / relative).read_bytes().replace(b"\r\n", b"\n")
         text.append(f"\n{'=' * 72}\n{name} {version}\n\n--- {path.name} ---\n{data.decode('utf-8').rstrip()}\n")
         records.append({"module": name, "version": version,
                         "notices": [{"file": path.name, "sha256": hashlib.sha256(data).hexdigest()}]})
@@ -65,7 +65,7 @@ def generate():
     generated = {"DEPENDENCIES.txt": "".join(text), "inventory.json": json.dumps(inventory, indent=2) + "\n"}
     pig = modules["github.com/Pi-in-Go/PiG"][1]
     for name in ("LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md"):
-        generated[f"pig/{name}"] = (pig / name).read_text()
+        generated[f"pig/{name}"] = (pig / name).read_text(encoding="utf-8")
     return generated
 
 
@@ -75,7 +75,7 @@ def main():
     args = parser.parse_args()
     generated = generate()
     if args.check:
-        stale = [name for name, content in generated.items() if not (OUTPUT / name).is_file() or (OUTPUT / name).read_text() != content]
+        stale = [name for name, content in generated.items() if not (OUTPUT / name).is_file() or (OUTPUT / name).read_text(encoding="utf-8") != content]
         if stale:
             raise SystemExit("Stale license inventory: " + ", ".join(stale) + "; run make licenses")
         print("License inventory matches pinned macOS/Windows dependencies.")
@@ -83,7 +83,7 @@ def main():
         OUTPUT.mkdir(parents=True, exist_ok=True)
         for name, content in generated.items():
             (OUTPUT / name).parent.mkdir(parents=True, exist_ok=True)
-            (OUTPUT / name).write_text(content)
+            (OUTPUT / name).write_text(content, encoding="utf-8", newline="\n")
         print("Updated dependency notices and inventory.")
 
 

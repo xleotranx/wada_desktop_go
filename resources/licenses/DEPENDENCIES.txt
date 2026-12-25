@@ -5531,7 +5531,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ========================================================================
-github.com/xleotranx/wada-kit v0.6.0
+github.com/xleotranx/wada-kit v0.6.1
 
 --- LICENSE ---
 MIT License

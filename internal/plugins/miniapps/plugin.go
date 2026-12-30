@@ -5,9 +5,11 @@ package miniapps
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -24,7 +26,8 @@ import (
 	lucide "wada-desktop-go/internal/icons"
 )
 
-// Plugin hosts Hako mini-app panes and the workspace Mini-Apps work section.
+// Plugin hosts Hako mini-app panes, the workspace Mini-Apps browser tab, and
+// the workspace Mini-Apps work section.
 type Plugin struct {
 	ctx   *kernel.Context
 	svc   contract.Service
@@ -33,10 +36,17 @@ type Plugin struct {
 	agent agent.Service
 
 	scope   *kernel.Scope
-	wsID    string
-	list    []contract.App
-	listJob kernel.Task
+	attempt uint64
+	lists   map[string]*wsList
 	apps    map[string]*appEntry
+}
+
+type wsList struct {
+	apps    []contract.App
+	loading bool
+	loaded  bool
+	err     string
+	job     kernel.Task
 }
 
 type appEntry struct {
@@ -211,15 +221,18 @@ func (p *Plugin) Setup(c *kernel.Context) error {
 	p.chat = kernel.Require(c, chat.ControllerKey)
 	p.agent = kernel.Require(c, agent.ServiceKey)
 	p.scope = c.NewScope()
+	p.lists = map[string]*wsList{}
 	p.apps = map[string]*appEntry{}
 
 	kernel.On(c, contract.Updated, p.onUpdated)
 	kernel.On(c, contract.OpenRequested, p.onOpen)
-	kernel.On(c, chat.Changed, func(chat.Conversation) { p.refreshList() })
-	kernel.On(c, workspace.Changed, func(struct{}) { p.refreshList() })
+	kernel.On(c, chat.Changed, func(chat.Conversation) { p.reloadActiveLists(false) })
+	kernel.On(c, workspace.Changed, func(struct{}) { p.reloadActiveLists(false) })
+	kernel.On(c, tabs.Changed, func(struct{}) { p.reloadActiveLists(false) })
 	kernel.On(c, agent.StatusChanged, func(st agent.Status) {
-		if st.State == agent.Ready {
-			p.refreshList()
+		if st.State == agent.Ready && st.Attempt != p.attempt {
+			p.attempt = st.Attempt
+			p.reloadActiveLists(true)
 		}
 	})
 
@@ -229,22 +242,52 @@ func (p *Plugin) Setup(c *kernel.Context) error {
 		Render: p.renderPane,
 		Show:   p.showTab,
 	})
+	kernel.Contribute(c, kernel.Commands, "miniapps.show", 0, kernel.Command{
+		Title: "Mini-Apps",
+		Menu:  "View",
+		Keys:  []string{"shift+cmd+u"},
+		Enabled: func() bool {
+			_, ok := kernel.Use(c, tabs.ServiceKey)
+			return ok
+		},
+		Run: p.openList,
+	})
+	kernel.Contribute(c, tabs.EndActions, "miniapps.show", 8, tabs.EndAction{
+		Label:   "Mini-Apps",
+		Tooltip: "Mini-Apps  ⇧⌘U",
+		Icon:    lucide.Sparkles,
+		Run:     p.openList,
+	})
 	kernel.Contribute(c, chat.Work, "miniapps.list", 45, chat.WorkSection{
 		Title:  "Mini-Apps",
-		Shown:  func() bool { return len(p.list) > 0 },
+		Shown:  func() bool { return len(p.workApps()) > 0 },
 		Render: p.renderWorkSection,
 	})
-	p.refreshList()
+	if st := p.agent.Status(); st.State == agent.Ready {
+		p.attempt = st.Attempt
+		p.reloadActiveLists(true)
+	}
 	return nil
 }
 
+func (p *Plugin) openList() {
+	if t, ok := kernel.Use(p.ctx, tabs.ServiceKey); ok {
+		t.Open(contract.PaneKind, "", t.Space())
+	}
+}
+
 func (p *Plugin) tabTitle(ref string) string {
+	if ref == "" {
+		return "Mini-Apps"
+	}
 	if entry := p.apps[ref]; entry != nil && entry.meta.Title != "" {
 		return entry.meta.Title
 	}
-	for _, a := range p.list {
-		if a.ID == ref && a.Title != "" {
-			return a.Title
+	for _, st := range p.lists {
+		for _, a := range st.apps {
+			if a.ID == ref && a.Title != "" {
+				return a.Title
+			}
 		}
 	}
 	return "Mini-App"
@@ -277,12 +320,15 @@ func (p *Plugin) ensureEntry(meta contract.App) *appEntry {
 }
 
 func (p *Plugin) showTab(t tabs.Tab) {
-	id := t.Ref
-	if id == "" {
+	if t.Ref == "" {
+		if wsID := p.workspaceIDForDir(t.Folder); wsID != "" {
+			p.ensureList(wsID, true)
+		}
 		return
 	}
+	id := t.Ref
 	entry := p.apps[id]
-	if entry != nil && entry.meta.Source != "" {
+	if entry != nil && !entry.meta.Archived && entry.meta.Source != "" {
 		return
 	}
 	if entry == nil {
@@ -311,18 +357,29 @@ func (p *Plugin) showTab(t tabs.Tab) {
 
 func (p *Plugin) onUpdated(a contract.App) {
 	if a.Archived {
-		delete(p.apps, a.ID)
+		if entry := p.apps[a.ID]; entry != nil {
+			entry.meta.Archived = true
+			entry.app = nil
+			entry.loading = false
+			entry.dirty = false
+			entry.saving = false
+			entry.saveErr = ""
+			entry.sendErr = ""
+			entry.problem = "Mini-app was deleted."
+		}
 	} else {
-		p.ensureEntry(a)
+		entry := p.ensureEntry(a)
+		entry.problem = ""
 	}
-	if a.Workspace == p.wsID {
-		p.reloadList()
+	if a.Workspace != "" {
+		p.ensureList(a.Workspace, true)
 	}
 	p.ctx.Invalidate()
 }
 
 func (p *Plugin) onOpen(a contract.App) {
-	p.ensureEntry(a)
+	entry := p.ensureEntry(a)
+	entry.problem = ""
 	folder := ""
 	if w, ok := p.ws.Workspace(agent.WorkspaceID(a.Workspace)); ok {
 		folder = w.Directory
@@ -334,43 +391,93 @@ func (p *Plugin) onOpen(a contract.App) {
 	}
 }
 
-func (p *Plugin) currentWorkspaceID() string {
-	dir := p.chat.Current().Directory
+func (p *Plugin) workspaceIDForDir(dir string) string {
 	if w, ok := p.ws.At(dir); ok {
 		return string(w.ID)
 	}
 	return ""
 }
 
-func (p *Plugin) refreshList() {
-	id := p.currentWorkspaceID()
-	if id == p.wsID {
+func (p *Plugin) ensureList(wsID string, force bool) {
+	if wsID == "" || p.scope == nil {
 		return
 	}
-	p.wsID = id
-	p.list = nil
-	if id != "" {
-		p.reloadList()
+	st := p.lists[wsID]
+	if st == nil {
+		st = &wsList{}
+		p.lists[wsID] = st
 	}
-}
-
-func (p *Plugin) reloadList() {
-	wsID := p.wsID
-	if wsID == "" {
+	if !force && (st.loaded || st.loading) {
 		return
 	}
-	kernel.Go(p.scope, &p.listJob, func(ctx context.Context) ([]contract.App, error) {
+	st.loading = true
+	kernel.Go(p.scope, &st.job, func(ctx context.Context) ([]contract.App, error) {
 		return p.svc.ListMiniApps(ctx, wsID)
 	}, func(apps []contract.App, err error) {
-		if err != nil || p.wsID != wsID {
+		st.loading = false
+		if err != nil {
+			st.err = err.Error()
+			p.ctx.Invalidate()
 			return
 		}
-		p.list = apps
+		st.loaded = true
+		st.err = ""
+		st.apps = apps
 		p.ctx.Invalidate()
 	})
 }
 
+func (p *Plugin) reloadActiveLists(force bool) {
+	if wsID := p.workspaceIDForDir(p.chat.Current().Directory); wsID != "" {
+		p.ensureList(wsID, force)
+	}
+	if t, ok := kernel.Use(p.ctx, tabs.ServiceKey); ok {
+		if wsID := p.workspaceIDForDir(t.Space()); wsID != "" {
+			p.ensureList(wsID, force)
+		}
+	}
+	if force {
+		for wsID := range p.lists {
+			p.ensureList(wsID, true)
+		}
+	}
+}
+
+func (p *Plugin) workApps() []contract.App {
+	wsID := p.workspaceIDForDir(p.chat.Current().Directory)
+	if st := p.lists[wsID]; st != nil {
+		return st.apps
+	}
+	return nil
+}
+
+func (p *Plugin) deleteApp(wsID, id string) {
+	if p.scope == nil || id == "" {
+		return
+	}
+	p.scope.Spawn(func(ctx context.Context) {
+		err := p.svc.DeleteMiniApp(ctx, id)
+		p.ctx.Post(func() {
+			if err != nil {
+				if st := p.lists[wsID]; st != nil {
+					st.err = err.Error()
+				}
+				p.ctx.Invalidate()
+				return
+			}
+			if wsID != "" {
+				p.ensureList(wsID, true)
+			}
+			p.ctx.Invalidate()
+		})
+	})
+}
+
 func (p *Plugin) renderPane(c *ui.Context, t tabs.Tab) {
+	if t.Ref == "" {
+		p.renderListPane(c, t)
+		return
+	}
 	pal := native.PaletteFor(c)
 	c.Key("miniapp-" + t.Ref)
 	entry := p.apps[t.Ref]
@@ -407,19 +514,90 @@ func (p *Plugin) renderPane(c *ui.Context, t tabs.Tab) {
 	entry.app.View(c, nil)
 }
 
+func (p *Plugin) renderListPane(c *ui.Context, t tabs.Tab) {
+	pal := native.PaletteFor(c)
+	wsID := p.workspaceIDForDir(t.Folder)
+	st := p.lists[wsID]
+	ui.Column(c.Key("miniapps-list-"+t.Folder)).Fill().Padding(20, 24).Gap(12).Background(pal.Bg).Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(12).Children(func() {
+			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+				ui.Text(c, "Mini-Apps").FontSize(16).FontWeight(600).TextColor(pal.Text)
+				ui.Text(c, cmp.Or(p.ws.Name(t.Folder), "Workspace")).FontSize(12).TextColor(pal.Muted).SingleLine().Ellipsis("…")
+			})
+			c.Key("refresh")
+			native.Button(c, "Refresh", native.ButtonSecondary).Disabled(wsID == "" || (st != nil && st.loading)).OnClick(func() {
+				p.ensureList(wsID, true)
+			})
+		})
+		if wsID == "" {
+			ui.Text(c, "Select a workspace to view its mini-apps.").FontSize(12.5).TextColor(pal.Muted)
+			return
+		}
+		if st == nil || (!st.loaded && st.loading) {
+			ui.Text(c, "Loading mini-apps…").FontSize(12.5).TextColor(pal.Muted)
+			return
+		}
+		if st.err != "" {
+			ui.Row(c.Key("err")).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+				ui.Text(c, st.err).FontSize(12.5).TextColor(pal.Danger).Grow(1).MinWidth(0)
+				c.Key("retry")
+				native.Button(c, "Retry", native.ButtonSecondary).OnClick(func() {
+					p.ensureList(wsID, true)
+				})
+			})
+		}
+		if len(st.apps) == 0 {
+			ui.Text(c, "No mini-apps in this workspace yet. Ask the agent to create one, or use /miniapp in chat.").
+				FontSize(12.5).TextColor(pal.Muted)
+			return
+		}
+		c.Key("miniapps-list-scroll")
+		ui.Scroll(c).FillWidth().Grow(1).MinHeight(0).Children(func() {
+			ui.Column(c).FillWidth().Gap(8).Children(func() {
+				for _, a := range st.apps {
+					app := a
+					c.Key(app.ID)
+					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Padding(10, 12).Radius(8).Background(pal.Raised).Children(func() {
+						ui.Icon(c, lucide.Sparkles()).FontSize(14).TextColor(pal.Muted).Shrink(0)
+						ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+							ui.Text(c, cmp.Or(app.Title, "Mini-App")).FontSize(13).FontWeight(500).TextColor(pal.Text).SingleLine().Ellipsis("…")
+							meta := "rev " + strconv.FormatInt(app.Revision, 10)
+							if app.UpdatedAt > 0 {
+								meta += " · updated " + time.UnixMilli(app.UpdatedAt).Local().Format("Jan 2, 15:04")
+							}
+							ui.Text(c, meta).FontSize(11.5).TextColor(pal.Faint).SingleLine().Ellipsis("…")
+						})
+						c.Key("open")
+						native.Button(c, "Open", native.ButtonSecondary).OnClick(func() {
+							p.onOpen(app)
+						})
+						c.Key("delete")
+						native.Button(c, "Delete", native.ButtonGhost).TextColor(pal.Muted).OnClick(func() {
+							p.deleteApp(wsID, app.ID)
+						})
+					})
+				}
+			})
+		})
+	})
+}
+
 func (p *Plugin) renderWorkSection(c *ui.Context) {
 	pal := native.PaletteFor(c)
+	wsID := p.workspaceIDForDir(p.chat.Current().Directory)
+	apps := p.workApps()
 	ui.Column(c).FillWidth().Gap(4).Children(func() {
-		for _, a := range p.list {
+		for _, a := range apps {
 			app := a
-			ui.Row(c.Key("miniapp-row-" + app.ID)).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(4).Children(func() {
+			c.Key("miniapp-row-" + app.ID)
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(4).Children(func() {
+				c.Key("open")
 				native.Button(c, app.Title, native.ButtonGhost).OnClick(func() {
 					p.onOpen(app)
 				})
+				c.Key("delete")
 				native.Button(c, "Delete", native.ButtonGhost).TextColor(pal.Muted).OnClick(func() {
-					p.scope.Spawn(func(ctx context.Context) {
-						_ = p.svc.DeleteMiniApp(ctx, app.ID)
-					})
+					p.deleteApp(wsID, app.ID)
 				})
 			})
 		}

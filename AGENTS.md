@@ -193,7 +193,8 @@ Every feature lives here.
 - `browser`: web pages as tabs (⇧⌘L), and desktop approval for agent actions in
   local workspace previews.
 - `miniapps`: native Hako OpenUI Lang mini-apps authored by agents and opened
-  beside chat, with persisted state and `@ToAssistant` replies.
+  beside chat, with the workspace Mini-Apps tab (⇧⌘U) and tab-strip button,
+  persisted state, and `@ToAssistant` replies.
 - `sessiondebug`: read-only Session Info pane (⇧⌘I) showing prompt, context
   breakdown, tools, config provenance, and live durable tasks.
 - `voice`: dictation into the composer (⇧⌘M) through a hidden web view's speech

@@ -1067,8 +1067,12 @@ and closing markers), and `workspaces/inbox/`. The voice plugin writes
 `workspace.ServiceKey`, `chat.ControllerKey` and `agent.ServiceKey`, and uses
 optional `tabs.ServiceKey`. It renders agent-authored native Hako OpenUI Lang
 mini-apps (`github.com/xleotranx/hako/miniapp`) in companion tabs
-(`tabs.Service.OpenBeside`, pane kind `miniapps.view`) and lists the active
-workspace's mini-apps in the work panel with open and delete actions. It loads
+(`tabs.Service.OpenBeside`, pane kind `miniapps.view`). It also provides a
+workspace Mini-Apps browser tab (empty `Ref`, opened via **View → Mini-Apps**,
+⇧⌘U, or the Mini-Apps button in `tabs.EndActions`) and lists the active
+workspace's mini-apps in the work panel, each with open, refresh (in the tab)
+and delete actions. Lists are cached per workspace and refreshed on backend
+readiness, active chat/space changes, and mini-app update events. It loads
 and saves mini-app state through the mini-app service (writes debounced 300 ms,
 with retry after a failed save), routes `Query`/`Mutation` fetches through
 `QueryMiniApp`, and handles `@ToAssistant` events by sending

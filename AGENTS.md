@@ -9,8 +9,8 @@ conversation.
 - PiG is the embedded agent and runs in-process. Use PiG's pinned public Go SDK
   and keep its types inside `internal/backend/pig`.
 - Wada is a standalone desktop app: it has no separate daemon, CLI, web client,
-  relay, SSH transport, or external CLI harness support. Workers are embedded
-  PiG children.
+  relay, SSH transport, MCP support, or external CLI harness support. Workers
+  are embedded PiG children.
 - This is development software with no users: replace internal APIs directly and
   remove obsolete paths.
 
@@ -80,42 +80,53 @@ checkout. Do not edit cached dependencies or add a permanent local `replace`.
 
 - `main.go`: composition only. Wada's `shell.App`, `--terminal-worker`
   subprocess dispatch for the detached PTY worker, and the plugins this build
-  installs.
+  installs. `measured.go` / `replay.go` add `internal/plugins/replay` only when
+  built with the `wadareplay` tag.
 
 ### Backend (`internal/backend/*`)
 
 The in-process backend runs inside the desktop app. `internal/plugins/backend`
 opens `internal/backend/host` over the data directory.
 
-- `host`: starts and owns the embedded PiG runtime, local services, background
-  indexing and schedules for one data directory.
-- `pig`: the embedded PiG runtime (with QuickJS-WASM `durable/codemode`, session
-  inspection, and dynamic scoped config). PiG types stay in this package.
-- `orchestrator`: embedded PiG session operations, Chief Agent tools, worker
-  orchestration, profiles, file changes, worktree and preview tools.
+- `host`: opens the embedded PiG runtime and owns the local services for one
+  data directory: workspace registry, worktrees, store, scoped config, search
+  index and background indexing, schedules, mini-apps, workspace editor, ports,
+  previews, and the terminal supervisor.
+- `pig`: the embedded PiG runtime and durable sessions (tools, policy, providers
+  and login, images, file index, event translation, inspection, built-in skills,
+  and QuickJS-WASM `durable/codemode`). PiG SDK types stay in this package.
+- `orchestrator`: PiG-only orchestration over embedded sessions: Chief Agent
+  tools, PiG child workers, profiles, file changes, worktrees, terminals,
+  mini-apps, message memory, ports, and preview requests.
 - `store`: local SQLite store in `wada.db`: projects and workspaces, schedules,
-  mini-apps, and scoped config.
-- `workspaces`: the projects and workspaces registry.
-- `worktree`: the Git worktree and Forge PR manager (`gh`).
-- `terminal`: the detached PTY/ConPTY terminal worker and supervisor, run
-  through `main.go --terminal-worker`.
+  mini-apps, and scoped config. Uses `internal/store` with numbered migrations
+  at schema 1 and refuses newer schemas.
+- `workspaces`: projects and workspaces registry and service, including
+  worktree lifecycle, `wada.json` trust/setup/services, automatic naming, commit
+  and PR drafts.
+- `worktree`: Git worktree manager and Forge PR manager (`gh`), including
+  `.worktreeinclude` copying and branch prefixes.
+- `terminal`: the detached PTY/ConPTY terminal worker, supervisor, and VT screen
+  buffer, run through `main.go --terminal-worker`.
 - `preview`: the local desktop approval broker for workspace browser requests.
-- `profiles`: agent profiles from `agents.json` and `wada.json`.
-- `schedules`: schedules and heartbeats.
+- `profiles`: user agent profiles from `agents.json` and project profiles from
+  `wada.json`.
+- `schedules`: cron and interval schedules and heartbeats persisted in `wada.db`.
 - `miniapps`: headless Hako OpenUI Lang validation and merging.
 - `search`: derived SQLite FTS5 message search index (`search.sqlite`).
 - `config`: 4-level scoped config cascade (`global` → `project` → `workspace` → `session`).
 - `ports`: authorized localhost port-forward manager for workspace service previews.
 - `patch`: line counting inside Git hunks for session and worktree diffs.
-- `dto`: backend request, response, event and binary types shared with the
-  backend plugin.
+- `dto`: backend request, response, and event types shared with the backend
+  plugin.
 
 ### Contracts (`internal/contract/*`)
 
 Wada's declarations shared between plugins: types, interfaces, keys, topics,
 pipelines and points. No implementation and no state.
 
-- `agent`: the backend seam.
+- `agent`: the backend seam: service and optional capabilities, events, agent
+  profiles, schedules, workspaces, and workspace editor.
 - `chat`: the open conversation, the outgoing pipeline, composer slots and
   strip, work panel sections and hiding the panel, drawers, selection actions,
   file drops, completions, starters and requirements.
@@ -137,20 +148,24 @@ pipelines and points. No implementation and no state.
 
 Every feature lives here.
 
-- `backend`: opens `internal/backend/host` in-process, provides `agent.*`,
-  `terminal.ServiceKey`, `ports.ServiceKey`, `browser.PreviewKey`,
-  `miniapps.ServiceKey`, and `sessiondebug.ServiceKey`, and hosts Settings →
-  Providers and Settings → Agent Defaults (scoped config cascade) plus first-run
-  provider setup.
-- `chat`: the conversation page, which asks for a project before the composer.
+- `backend`: opens `internal/backend/host` in-process, provides `agent.ServiceKey`
+  and all `agent.*` capabilities plus `terminal.ServiceKey`, `ports.ServiceKey`,
+  `browser.PreviewKey`, `miniapps.ServiceKey`, and `sessiondebug.ServiceKey`.
+  Hosts Settings → Providers (API key/OAuth login, disconnect, pending login
+  prompts), Settings → Agent Defaults (global/project/workspace scoped
+  instructions, mode, Code Mode, disabled tools, provenance), first-run provider
+  setup, and the Restart Backend command.
+- `chat`: the conversation page: transcript, composer, approvals, work panel,
+  quote reply, and retry/edit. A new chat asks for a project before the composer.
 - `starters`: the new chat's folder starters.
-- `models`: the composer's model and effort.
+- `models`: the composer's model and effort, plus Settings → Models visibility.
 - `modes`: the composer's mode.
 - `usage`: cost and context in the work panel or the composer.
 - `filechanges`: session, uncommitted and since-the-base Git changes and diffs
   below Context in the work panel, and a workspace's Changes tab.
-- `attachments`: files sent with a message.
-- `mentions`: `@file` and `@folder` in the composer.
+- `attachments`: files and images sent with a message (picker, drop, and paste).
+- `mentions`: `@file` and `@folder` in the composer; mentioned files go with the
+  message.
 - `skills`: `/skill` in the composer.
 - `markup`: screen capture, and numbered boxes, arrows, pins, lines and
   highlights with notes, and hidden areas, on a pending screenshot.
@@ -159,16 +174,20 @@ Every feature lives here.
 - `workspace`: the app's copy of the backend's projects, workspaces and their
   conversations; needs no chat.
 - `workers`: the agent profile picker, live embedded PiG workers in the work
-  panel and a strip above the composer, and the Worker Inspector drawer.
-- `worktrees`: New Workspace… in a Git worktree from a branch or pull request;
-  Archive and Restore Workspace…; the work panel's Workspace section with
-  branch, base and PR; Commit… and Create Pull Request… with model-written
-  drafts; and the workspace's trusted `wada.json` setup and services.
+  panel and a strip above the composer, the Worker Inspector drawer, and
+  Settings → Agents profile list and editing of user profiles in `agents.json`.
+- `worktrees`: New Workspace… in a new or existing Git worktree from a branch or
+  pull request; Archive and Restore Workspace…; the work panel's Workspace
+  section with branch, base and PR; Commit… and Create Pull Request… with
+  model-written drafts; and the workspace's trusted `wada.json` setup and
+  services.
 - `terminal`: interactive PTY terminals as tabs in each workspace (⌘J / ⇧⌘J).
 - `folderpicker`: Add Project… and the new chat's workspace in the composer.
-- `tabs`: open chats, terminals, changes and pages as tabs across the title
-  strip, with a workspace switcher and a chat split with one companion pane.
-- `palette`: All chats (⌘K).
+- `tabs`: open chats, pane kinds, and pages as tabs across the title strip,
+  with a workspace switcher, Tabs settings and project colors, and a chat split
+  with one companion pane.
+- `palette`: All chats (⌘K): conversations, workspace folders, commands, and
+  FTS5 message search.
 - `schedules`: a conversation's heartbeat in the work panel, and the Schedules
   tab and dialog.
 - `editor`: the workspace Files tab with revision-checked saves (⇧⌘E).
@@ -178,16 +197,38 @@ Every feature lives here.
   beside chat, with persisted state and `@ToAssistant` replies.
 - `sessiondebug`: read-only Session Info pane (⇧⌘I) showing prompt, context
   breakdown, tools, config provenance, and live durable tasks.
-- `voice`: dictation into the composer (⇧⌘M).
-- `notifications`: desktop notices for background conversations.
+- `voice`: dictation into the composer (⇧⌘M) through a hidden web view's speech
+  recognition.
+- `notifications`: desktop notices when a background conversation finishes or
+  waits for approval/answer, with a Notifications settings section.
 - `replay`: synthetic agent events for measurements. Only builds tagged
   `wadareplay` install it, through `replay.go`.
 
+### Shared internals (`internal/*`)
+
+- `agentstream`: posts ordered agent event batches to the UI thread with the
+  background or quiet redraw policy.
+- `chatui`: shared native transcript, composer, picker, and attachment widgets
+  built on MyGo and `wada-kit/native`.
+- `icons`: Lucide SVG icon wrappers.
+- `privatefile`: atomic private file replacement (0600 temporary file, sync, and
+  rename).
+- `store`: pure-Go SQLite (`modernc.org/sqlite`) opener with WAL, pragmas,
+  numbered migrations, and refusal of foreign databases or newer schemas.
+
 ### Tests
 
-- `internal/plugintest`: a fake agent (scriptable with `OnSend`, `Emit`,
-  `Respond`), chat controller, workspace, files and skills for plugin tests. The
-  host fake is `kittest.Host`.
+- Root package tests (`app_test.go`, `bench_test.go`, `colors_test.go`,
+  `composer_test.go`, `distribution_test.go`, `momentum_test.go`,
+  `momentum_more_test.go`) cover cross-plugin flows, composer and visual
+  interactions, palette/goroutine/color guards, distribution workflows, and
+  whole-app benchmarks on `ui.Tester`.
+- `internal/plugintest`: in-memory fakes for the agent (scriptable with
+  `OnSend`, `Emit`, `Respond`), chat controller, workspace and projects, files,
+  skills, tabs, images, and new-chat starters, plus `BackendCase` shared backend
+  contract checks. The host fake is `kittest.Host`.
+- Backend and plugin packages keep their own tests, property/fuzz tests, and
+  benchmarks beside the code.
 
 ## Commands
 
@@ -201,10 +242,9 @@ Every feature lives here.
 | `make audit`, `make secrets` | Vulnerability scan, and a secret scan of committed history. |
 | `make package` | Check license notices and run `go tool mygo build`. |
 | `go tool mygo build` | Production app and DMG in the gitignored `build/`. |
-| `make demo` | The app on throwaway data from `scripts/seed.py` (many folders, chats, long conversations and open tabs), loaded by the embedded PiG runtime from a temporary folder. `seed.py --heavy` adds change baselines, images, large tool outputs and a 200 MB project. |
+| `make demo` | The app on throwaway data from `scripts/seed.py` (12 folders, 56 chats, and 24 open tabs), loaded by the embedded PiG runtime from a temporary folder. `seed.py --heavy` adds change baselines, images, large tool outputs, and a 200 MB project. |
 | `go test -run NONE -bench . -benchtime 30x .` | Draw and time whole-app frames on `ui.Tester` (see [performance](docs/performance.md) for the readings and the real-window recipe). |
-| `python3 -I scripts/measure.py [--heavy] text\|working\|background` | CPU, frames and footprint of the real window under a replayed workload. |
-| `go run ./examples/notes` | The kit's reference app; run it in a separate kit checkout. |
+| `python3 -I scripts/measure.py [--heavy] [--keep] [--runs N] text\|working\|background` | CPU, frames, and footprint of the real window under a replayed workload. |
 
 ## Running and debugging
 
@@ -224,21 +264,25 @@ The data directory is `$WADA_DATA_DIR`, or else
 `~/Library/Application Support/wada-desktop-go/` for a `mygo build` app and
 `wada-desktop-go-dev/` beside it for `go run` and `mygo dev`.
 
-- `settings.db`: settings (schema 1, via `wada-kit`).
+- `settings.db`: settings (schema 1, via `wada-kit`; other schemas are refused).
 - `wada.db`: local backend store: projects and workspaces, schedules,
   `mini_apps`, and `scoped_config`. Pure-Go SQLite with numbered schema
-  migrations, now at schema 1. Future unsupported schemas are refused.
+  migrations at schema 1; future unsupported schemas are refused.
 - `search.sqlite`: derived, rebuildable SQLite FTS5 index of committed user and
   assistant messages.
 - `pig/durable.sqlite`: conversations' transcripts, metadata, and durable
   approval and task state (via `PiG/durable`).
 - `pig/baselines/`: lazy session diff baselines.
-- `pig/agent/`: provider credentials and configuration.
-- `agents.json`: the user's agent profiles.
+- `pig/agent/`: PiG configuration, provider credentials, and agent skills.
+- `pig/codemode-cache/`: QuickJS-WASM Code Mode cache.
+- `agents.json`: the user's agent profiles; project profiles live under
+  `agents` in the project folder's `wada.json`.
 - `worktrees/`: the default location for new Git worktrees.
-- `terminal-worker/`: detached PTY worker IPC descriptors.
+- `terminal-worker/`: detached PTY worker IPC endpoint (Unix socket or named
+  pipe), `worker.json` endpoint/secret record, log, and closing markers.
 - `workspaces/inbox/`: the Inbox project folder for conversations started
   without a folder.
+- `voice/dictation.html`: the generated local page used for dictation.
 
 New worktree branches use the `wada/` prefix by default. Set
 `WADA_BRANCH_PREFIX` to change it, or use an empty value to omit it.

@@ -3,6 +3,8 @@
 A native desktop coding-agent workspace: explore codebases, edit files, run
 commands, and inspect diffs beside the conversation. Built with Go and MyGo,
 with PiG embedded in-process as the agent backend. Chat and controls are native.
+Wada is a standalone desktop app: there is no separate daemon, CLI, web client,
+relay, external agent harness, or MCP support.
 
 ![Wada's native desktop chat interface](docs/images/new_dekstop.png)
 
@@ -24,8 +26,9 @@ go tool mygo dev .       # live reload; q + Enter quits, r rebuilds
 ```
 
 `go run .` also runs the app. Connect your own provider in **Settings → Providers**
-using an API key or supported browser sign-in. Tests use fake providers and need
-no API credentials. Provider usage is subject to that provider's pricing and terms.
+using an API key or supported OAuth/browser sign-in. Tests use fake or test-faux
+providers and need no API credentials. Provider usage is subject to that
+provider's pricing and terms.
 
 To build an app and disk image locally:
 
@@ -54,27 +57,29 @@ Chats stream model output and tool calls, with approvals, image attachments,
 screenshot markup, file mentions, and skill completions. Open **All chats** (⌘K)
 to find conversations in active workspaces, projects, and commands. Select
 transcript text to reply or start a read-only side chat. **Add to main chat**
-copies its answer into the original draft. **Dictate** (⇧⌘M) uses the embedded
-browser's speech recognition when available.
+copies its answer into the original draft. **Dictate** (⇧⌘M) uses web speech
+recognition in a hidden web view when available.
 
 The app embeds PiG in-process as the only agent. Chief Agent can create workspace
 worktrees and spawn embedded PiG workers, which appear in the work panel and
-Worker Inspector. Agent profiles in Settings → Agents and `wada.json` save mode,
-model and instructions for new chats. Schedules and heartbeats run inside the
-open app; closing Wada stops active turns and schedules, while detached terminals
-stay in the terminal worker process.
+Worker Inspector. Agent profiles in Settings → Agents (saved in `agents.json`) and
+a project's `wada.json` set the model, effort, mode, and opening instructions for
+new chats. Schedules and heartbeats run inside the open app; closing Wada stops
+active turns and schedules, while detached terminals stay in the terminal worker
+process.
 
 ## Architecture
 
 Desktop is composed in `main.go` from plugins under `internal/plugins`, with
 shared contracts in `internal/contract`. The
 [wada-kit](https://github.com/xleotranx/wada-kit) module supplies the kernel, shell,
-palette, and settings host.
+native palette and controls, settings page, and plugin diagnostics.
 
 `internal/plugins/backend` opens `internal/backend/host` in-process. The host owns
 the embedded PiG runtime, local SQLite stores, projects and workspaces, Git
-worktrees, schedules, previews, ports and the terminal supervisor. Detached PTY
-terminals run through the desktop binary's `--terminal-worker` subprocess.
+worktrees, schedules, mini-apps, previews, ports, and the terminal supervisor.
+Detached PTY terminals run through the desktop binary's `--terminal-worker`
+subprocess.
 
 - [Agent contract and backend behavior](docs/design/agent-contract.md)
 - [Desktop shell and plugins](docs/design/shell-and-plugins.md)
@@ -106,9 +111,9 @@ func (n *Notes) Setup(c *kernel.Context) error {
 }
 ```
 
-A new backend is a plugin that provides `agent.ServiceKey` (see the agent
-contract); the `backend` plugin is the built-in backend installed by this app,
-running embedded PiG in-process.
+A backend is a plugin that provides `agent.ServiceKey` (see the agent contract);
+the `backend` plugin is the built-in backend installed by this app, running
+embedded PiG in-process.
 
 ## Local data and permissions
 
@@ -121,13 +126,17 @@ Production settings and app records live under
 - `worktrees/`: the default location for new Git worktrees. New branches use the
   `wada/` prefix; set `WADA_BRANCH_PREFIX` to change it, or use an empty value to
   omit it. Restored workspaces use their recorded locations.
-- `terminal-worker/`: detached PTY worker IPC descriptors.
+- `terminal-worker/`: detached PTY worker IPC endpoint (Unix socket or named
+  pipe), `worker.json` endpoint/secret record, log, and closing markers.
 - `workspaces/inbox/`: the Inbox project folder for conversations started without
   a folder.
 - `pig/durable.sqlite`: durable conversation transcripts, metadata, and
   approval/task state; `pig/baselines/`: lazy on-disk session diff baselines;
-  `pig/agent/`: provider credentials and configuration.
-- `agents.json`: the user's agent profiles.
+  `pig/agent/`: provider credentials, configuration, and agent skills;
+  `pig/codemode-cache/`: QuickJS-WASM Code Mode cache.
+- `agents.json`: the user's agent profiles; project profiles live under `agents`
+  in the project folder's `wada.json`.
+- `voice/dictation.html`: the generated local page used for dictation.
 
 Treat these directories as sensitive. Messages, attachments and tool results sent
 to a model go to your chosen provider. Do not include credentials or private
@@ -140,9 +149,9 @@ For experiments and captures, isolate the app's data:
 WADA_DATA_DIR="$(mktemp -d)" WADA_CAPTURE=/tmp/wada.png go run .
 ```
 
-`settings.db` and `wada.db` use schema 1, apply numbered migrations, and
-refuse newer schemas. Back up the data directory before testing a different
-build.
+`wada.db` applies numbered SQLite migrations at schema 1, and `settings.db` uses
+schema 1; both refuse unsupported schemas. Back up the data directory before
+testing a different build.
 
 ## Verify and contribute
 
@@ -156,7 +165,8 @@ make secrets            # committed source history
 Tests run plugins in `kerneltest` harnesses with fakes from `internal/plugintest`,
 the kit's `kittest`, and native views with `ui.NewTester`. `make demo` starts the
 app with synthetic, throwaway data. See [CONTRIBUTING.md](CONTRIBUTING.md) for
-setup, focused changes and packaging, and [CHANGELOG.md](CHANGELOG.md) for scope.
+setup, focused changes and packaging, and [CHANGELOG.md](CHANGELOG.md) for recent
+changes.
 
 ## License
 

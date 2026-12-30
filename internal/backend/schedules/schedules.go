@@ -117,7 +117,7 @@ func Validate(spec dto.ScheduleSpec) (dto.ScheduleSpec, error) {
 		return spec, errors.New("a schedule needs cron or every")
 	}
 	if spec.Session != "" && (spec.Directory != "" || spec.Workspace != "" || spec.Profile != "") {
-		return spec, errors.New("a heartbeat goes to its conversation; it takes no folder, workspace, provider or profile")
+		return spec, errors.New("a heartbeat goes to its conversation; it takes no folder, workspace, or profile")
 	}
 	switch spec.Mode {
 	case "", "ask", "full":

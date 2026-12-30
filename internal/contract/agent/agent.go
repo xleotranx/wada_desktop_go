@@ -161,9 +161,8 @@ type Images interface {
 }
 
 // Files is the optional capability of finding and reading the files of a
-// conversation's folder. The backend may run on another machine than the app,
-// so these are the backend's files, not the app's. Like the rest of Service,
-// the methods block on I/O and are called off the UI thread.
+// conversation's folder. The methods block on I/O and are called off the UI
+// thread.
 type Files interface {
 	// Find returns the files and folders in directory (the backend's default
 	// folder when empty) that match query, best first, at most limit of them.
@@ -181,9 +180,8 @@ type FileEntry struct {
 }
 
 // Skills is the optional capability of naming the agent skills a conversation
-// can use. The backend may run on another machine than the app, so these are
-// its skills, discovered in its folders. Like the rest of Service, it blocks
-// on I/O and is called off the UI thread.
+// can use, discovered in its folders. The methods block on I/O and are called
+// off the UI thread.
 type Skills interface {
 	// Skills returns the skills available for directory (the backend's
 	// default folder when empty), in no particular order.

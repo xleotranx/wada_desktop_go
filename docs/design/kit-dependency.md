@@ -8,16 +8,28 @@ imports Wada.
 
 ## Runtime ownership
 
-[go.mod](../../go.mod) records the selected kit and MyGo versions.
-The shell leaves automatic plugin restart disabled. The `backend` plugin keeps it
-disabled too. Backend recovery stays explicit; failed create/send/reply/rename/delete
+[go.mod](../../go.mod) records the selected kit and MyGo versions. The shell owns
+the data folder (`shell.Host.DataDir`), the window, the settings page and
+`settings.db`. The `backend` plugin opens `internal/backend/host` in-process over
+that folder; the host owns `wada.db`, `search.sqlite`, `pig/`, `agents.json`,
+`worktrees/`, `terminal-worker/` and `workspaces/inbox/`.
+
+The shell leaves automatic plugin restart disabled, and the `backend` plugin
+declares an empty `Restart` policy to keep it disabled too. Backend recovery is
+explicit through **Restart Backend**; failed create/send/reply/rename/delete
 operations are not automatically retried.
 
-Shutdown cancels plugin lifetimes before UI disposal. The `backend` plugin closes
-the in-process host in `OnDispose`, stopping PiG, schedules, search and storage;
-UI resources close in `OnDispose`, and navigation work stays in child scopes.
-Cleanup does not depend on events or pipelines from disposed scopes. See the kit's
-[changelog](https://github.com/xleotranx/wada-kit/blob/v0.6.1/CHANGELOG.md).
+Shutdown cancels plugin lifetimes before disposal. Plugin disposal runs in
+reverse setup order, and `OnDispose` callbacks close UI resources and cancel
+tasks promptly; navigation work stays in child scopes, and cleanup does not
+depend on events or pipelines from disposed scopes. The `backend` plugin's
+`OnDispose` drops its backend scope, cancels provider and defaults tasks and
+closes port forwards; the host worker then calls `host.Backend.Close`, cancelling
+active turns and schedules and closing PiG, search and storage. The kernel waits
+for tracked workers within the shell's close timeout. Detached PTY workers
+(`terminal-worker/`) keep running in their subprocess. See the kit's
+[changelog](https://github.com/xleotranx/wada-kit/blob/v0.6.1/CHANGELOG.md) and
+[shell note](https://github.com/xleotranx/wada-kit/blob/v0.6.1/docs/shell.md).
 
 ## Reproducible builds
 

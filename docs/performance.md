@@ -1,16 +1,17 @@
 # Performance
 
-The app is a native MyGo UI: a frame rebuilds the view functions, then layout,
-paint and present run in the engine. Measure the production bundle separately
-from UI-only benchmarks and distinguish Go heap, RSS and physical footprint.
+Wada is a standalone native MyGo desktop app with the embedded PiG backend
+in-process: a frame rebuilds the view functions, then layout, paint and present
+run in the engine. Measure the production bundle separately from UI-only
+benchmarks and distinguish Go heap, RSS and physical footprint.
 
 ## Benchmarks
 
 `bench_test.go` draws the desktop's UI plugin list on `ui.Tester` with fake
 agent, project, file, editor and skill services. The window is
-1400 × 900 with thirteen tabs in three folders. The backend/PiG and native GPU
-presentation are excluded. Plugin failures panic so a failed feature cannot
-silently reduce the workload.
+1400 × 900 with thirteen tabs in three folders. The embedded PiG backend
+(`internal/backend/host`) and native GPU presentation are excluded. Plugin
+failures panic so a failed feature cannot silently reduce the workload.
 
 ```
 go test -run NONE -bench . -benchtime 128x -count 5 .
@@ -22,15 +23,16 @@ go test -run NONE -bench . -benchtime 128x -count 5 .
 | `TranscriptIdle` | One frame of a settled 120-message conversation |
 | `StreamDelta` | A text update plus one refresh of simulated time (1/60 s), including the frame the paced reveal asks for |
 | `TranscriptScroll` | One frame per wheel notch over the conversation |
-| `SwitchTab` | Opening another cached 120-message conversation and completing its background refresh |
+| `SwitchTab` | Switching to another open 120-message conversation and completing its transcript read and frame |
 
 The stream targets the visible conversation, checks that streamed text appears,
 and uses matching ordinals for start, delta and end events. Its updates are about
 52 bytes of words drawn at random with a fixed seed, so lines do not repeat as a
 repeated sentence's would, which would let text layouts be reused as real answers
-never do. Every 64 updates it starts a fresh block. At least 128 iterations exercise multiple blocks. Its
-operation can render several software frames; do not call it a native frame time.
-Absolute process-wide heap readings are excluded from these per-operation results.
+never do. Every 64 updates it starts a fresh block. At least 128 iterations
+exercise multiple blocks. Its operation can render several software frames; do
+not call it a native frame time. Absolute process-wide heap readings are excluded
+from these per-operation results.
 
 Tester uses software rasterization. Its scrolling and text-reveal costs include
 painting that the production GPU window performs differently. Allocation counts
@@ -38,8 +40,9 @@ and timings vary with the workload and Go/runtime versions; compare repeated run
 under the same conditions.
 
 The chat UI keeps the eight conversations left most recently, including their
-scroll positions. A background read rebuilds a cached transcript only when it
-changed. This cache is separate from backend SDK resources.
+scroll positions. A background read rebuilds a cached transcript only when its
+messages changed. This UI cache is separate from the backend's message cache and
+the PiG history cache.
 
 ## Focused measurements
 
@@ -52,22 +55,20 @@ WADA_DATA_DIR="$(mktemp -d)" go test -p 1 -run '^$' -bench . -benchmem -count 3 
 | Benchmark | Workload |
 |---|---|
 | TranscriptItems | Read an unchanged fold of 5,000 chat rows |
-| TranscriptTurnLayout | Toggle the running state of the last turn among 5,000 rows and compare full and incremental folding |
+| TranscriptTurnLayout | Toggle the busy state of a 5,000-row conversation and compare full and incremental folding |
 | HistoryRefresh | Read 1,000 messages from PiG after discarding the projection or with the projection warm |
 | FileSuggestions | Search 1,000 files with a forced directory refresh or within the index lease |
 | ToolPreview | Build the six-line preview of 20,000 output lines |
 | WorkspaceAt | Find the last of 2,500 desktop workspaces by directory |
 | Overflow | Fit 500 tabs in 800 pixels with the last tab active |
-| ResumeTimeline | Fetch the final event in a 20,000-event session using its predecessor as the cursor |
-| DuplicateDelivery | Reserve a message whose delivery is already pending |
 | CaptureText | Read 1, 10 or 200 lines from a 120 × 40 worker screen with full history |
 | UntrackedBinary | Preview a 32 MiB sparse file beginning with a zero byte |
 
 The turn layout benchmark measures construction of the list items only.
-It excludes Markdown shaping and presentation. Cold and warm timings
-compare two paths in the same build. The capture benchmark excludes snapshot encoding and transport. The other
-package benchmarks likewise isolate individual operations. Use the whole
-desktop benchmarks above for the cost of a frame.
+It excludes Markdown shaping and presentation. Cold and warm timings compare two
+paths in the same build. The capture benchmark excludes snapshot encoding and
+transport. The other package benchmarks likewise isolate individual operations.
+Use the whole desktop benchmarks above for the cost of a frame.
 
 ## Checking invariants
 
@@ -81,15 +82,17 @@ implementations.
 
 ## Backend retention
 
-Wada's embedded PiG runtime keeps at most eight idle SDK session owners in
-least-recently-used order. Service calls, active turns and pending extension
-dialogs protect their owner and can exceed that budget. Older idle owners release
-their session, runtime, services and event subscription together. Reopening
-restores the saved transcript, identity, model, thinking level, mode and
-attachment metadata. Extension bindings belong to the newly opened SDK owner.
-Metadata for all stored conversations remains indexed. The resource cap is
-covered by regression tests for repeated reads, least-recently-used eviction,
-restored messages and settings, active tool approvals and extension dialogs.
+Wada runs one embedded PiG runtime (`internal/backend/pig`) in the desktop
+process. It loads the metadata and handles for all stored conversations from
+`pig/durable.sqlite` at startup; transcripts stay in the durable log. Message
+projections are cached for at most eight recent conversations in
+least-recently-used order by the runtime, and up to nine message snapshots per
+backend connection are kept by `internal/plugins/backend` for incremental reads.
+The durable log is authoritative: an evicted projection is rebuilt from it on the
+next read, appends extend a cached prefix, and a late tool result replaces the
+affected prefix. File suggestions cache up to four recent directories for a
+one-second lease. Regression tests cover cold and incremental history reads,
+late tool results, and pending approvals across restart.
 
 ## The real window
 
@@ -114,11 +117,11 @@ latency in a separate run or inspect memory after the measured activity.
 
 `scripts/measure.py` measures the real window under a steady synthetic load. It
 seeds a temporary folder, builds the app with the `wadareplay` and
-`mygo_noinspector` tags, which install `internal/plugins/replay` (the app never
-links it), and reads the process's own resource accounting (`proc_pid_rusage`),
-which neither samples nor pauses it: CPU time, idle wakeups, the current footprint
-and the highest footprint of each phase. Frame times come from
-`MYGO_FRAME_STATS=all`.
+`mygo_noinspector` tags, which install `internal/plugins/replay` (production
+builds never install it), and reads the process's own resource accounting
+(`proc_pid_rusage`), which neither samples nor pauses it: CPU time, idle wakeups,
+the current footprint and the highest footprint of each phase. Frame times come
+from `MYGO_FRAME_STATS=all`.
 
 ```
 python3 -I scripts/measure.py [--heavy] [--keep] [--runs N] text|working|background
@@ -136,9 +139,9 @@ phases are startup, replay and settled. Its modes:
 The text is words drawn at random with a fixed seed. Without paragraph breaks a
 block is one paragraph that grows to 3.3 KB, which the window lays out again as
 it grows: the costliest case. Text ticks use the same background posting
-policy as text-only backend batches. The replay excludes backend processing,
-provider streaming, PiG batching, tools, images and Git diffs. Environment
-variables shape it:
+policy as text-only backend batches. The replay excludes embedded backend
+processing, provider streaming, PiG batching, tools, images and Git diffs.
+Environment variables shape it:
 
 | Variable | Effect |
 |---|---|

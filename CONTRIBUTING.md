@@ -15,20 +15,25 @@ go mod download
 go tool mygo dev .
 ```
 
-`go run .` also runs the app. Configure a provider in Settings → Providers; tests
-use a fake provider and need no paid account, API key, or developer credentials.
-For experiments, use `WADA_DATA_DIR="$(mktemp -d)" go run .` to isolate app data.
-Never reset another person's development settings to verify a change.
+`go run .` also runs the app. Configure a provider in Settings → Providers or
+through the first-run provider setup in a new chat; tests use fake agent services
+or PiG's test faux provider and need no paid account, API key, or developer
+credentials. For experiments, use `WADA_DATA_DIR="$(mktemp -d)" go run .` to
+isolate app data. Never reset another person's development settings to verify a
+change.
 
 ## Make a change
 
 Discuss significant behavior or architecture changes in an issue first. Keep a
 pull request focused on one problem and include reproduction steps and relevant
-verification. Features belong in plugins, shared declarations in
+verification. Wada is a standalone desktop app with embedded PiG as the only
+agent; there is no separate daemon, CLI, web client, relay, external agent
+harness, or MCP integration. Features belong in plugins, shared declarations in
 `internal/contract`, and composition in `main.go`. Backend services live in
 `internal/backend` and are reached through the in-process host opened by
-`internal/plugins/backend`. Read `AGENTS.md` and the design notes before changing
-these boundaries. The independently maintained
+`internal/plugins/backend`; `main.go --terminal-worker` dispatches detached PTY
+terminals to the worker subprocess. Read `AGENTS.md` and the design notes before
+changing these boundaries. The independently maintained
 [wada-kit](https://github.com/xleotranx/wada-kit) supplies the kernel and shell;
 see [kit development](docs/design/kit-dependency.md) for local workspaces.
 
@@ -46,7 +51,8 @@ make secrets
 ```
 
 `make check` runs MyGo lifetime vet, pinned lint, license inventory verification,
-race tests and no-cgo tests. `make audit` runs the pinned Go vulnerability scanner.
+race tests and no-cgo tests. `make audit` runs the pinned Go vulnerability
+scanner.
 When a dependency changes, run `make licenses` and commit the generated inventory
 and notices. License generation covers macOS and Windows on amd64 and arm64.
 

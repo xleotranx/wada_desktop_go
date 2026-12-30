@@ -19,8 +19,7 @@ var (
 // fields, or @hourly, @daily, @weekly, @monthly) or Every (a duration such as
 // "30m"), in the backend's local time. With Session it is a heartbeat, sent
 // to that conversation and skipped while its turn runs; without, each run
-// starts a new conversation in Workspace or Directory, on Provider or as
-// Profile, in Mode.
+// starts a new conversation in Workspace or Directory, as Profile, in Mode.
 type ScheduleSpec struct {
 	Name      string
 	Prompt    string
@@ -29,7 +28,6 @@ type ScheduleSpec struct {
 	Session   SessionID
 	Directory string
 	Workspace string
-	Provider  string
 	Profile   string
 	Mode      string
 	Paused    bool

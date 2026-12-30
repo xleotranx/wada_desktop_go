@@ -31,10 +31,10 @@ func (f *fakePorts) ForwardService(_ context.Context, ws, svc string, _ int) (st
 	return f.url, nil
 }
 
-func TestOpenServiceForwardsWhenRemote(t *testing.T) {
+func TestOpenServiceForwardsLocally(t *testing.T) {
 	host := &kittest.Host{Data: t.TempDir()}
 	ag := plugintest.NewAgent()
-	ag.State = agent.Status{State: agent.Ready, RemoteHost: "devbox"}
+	ag.State = agent.Status{State: agent.Ready}
 	ch := &plugintest.Chat{}
 	ws := &plugintest.Workspace{Dirs: []string{"/repo"}}
 	tb := &plugintest.Tabs{}

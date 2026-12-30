@@ -2,7 +2,6 @@ package filechanges
 
 import (
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -523,31 +522,5 @@ func TestTheChangesTabShowsAWorkspacesChanges(t *testing.T) {
 	kernel.Emit(h, agent.Events, []agent.Event{{Kind: agent.TurnSucceeded, Session: "other"}})
 	for len(p.pane.changes) != 2 {
 		h.Flush()
-	}
-}
-
-func TestUncommittedChangesOfARemoteHostAreNotReadHere(t *testing.T) {
-	for _, file := range []string{"local.txt", "go.mod", "file with spaces"} {
-		t.Run(fmt.Sprint(file), func(t *testing.T) {
-			dir := repository(t) // the same path can exist on both machines
-			writeFile(t, dir, file, "local change\n")
-			h, p, a, ctl := start(t)
-			a.State.RemoteHost = "devbox"
-			ctl.Open(agent.Session{ID: "s1", Directory: dir})
-			h.Flush()
-			tt := panel(p)
-			tt.Frame()
-			if err := tt.Click("Change source"); err != nil {
-				t.Fatal(err)
-			}
-			if err := tt.Click("Uncommitted Git changes"); err != nil {
-				t.Fatal(err)
-			}
-			h.Flush()
-			tt.Frame()
-			if tt.HasText(file) || !tt.HasText("Uncommitted changes can only be read for a folder on this computer") {
-				t.Fatalf("remote Git view: %q", tt.Texts())
-			}
-		})
 	}
 }

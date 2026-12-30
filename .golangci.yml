@@ -36,75 +36,46 @@ linters:
           allow:
             - "$gostd"
             - "modernc.org/sqlite"
-        protocol:
-          files: ["**/internal/protocol/**/*.go", "!$test"]
-          list-mode: strict
-          allow:
-            - "$gostd"
-        client:
-          files: ["**/internal/client/**/*.go", "!$test"]
-          list-mode: strict
-          allow:
-            - "$gostd"
-            - "github.com/gorilla/websocket"
-            - "github.com/google/uuid"
-            - "wada-desktop-go/internal/privatefile"
-            - "wada-desktop-go/internal/protocol"
-            - "wada-desktop-go/internal/relay"
-        relay:
-          files: ["**/internal/relay/**/*.go", "!$test"]
-          list-mode: strict
-          allow:
-            - "$gostd"
-            - "github.com/gorilla/websocket"
-            - "golang.org/x/crypto"
-            - "wada-desktop-go/internal/privatefile"
-            - "wada-desktop-go/internal/relay"
-        # PiG's types stay in internal/daemon/pig, its only importer; the
-        # rest of the daemon reaches PiG through that package's own types.
-        daemon:
-          files: ["**/internal/daemon/**/*.go", "!**/internal/daemon/pig/*.go", "!$test"]
+        # PiG's types stay in internal/backend/pig, its only importer; the
+        # rest of the backend reaches PiG through that package's own types.
+        backend:
+          files: ["**/internal/backend/**/*.go", "!**/internal/backend/pig/*.go", "!$test"]
           list-mode: strict
           allow:
             - "$gostd"
             - "github.com/creack/pty"
             - "github.com/Microsoft/go-winio"
-            - "github.com/gorilla/websocket"
             - "github.com/google/uuid"
             - "github.com/xleotranx/hako/openui"
             - "golang.org/x/crypto"
             - "golang.org/x/sys"
-            - "wada-desktop-go/internal/daemon"
+            - "wada-desktop-go/internal/backend"
             - "wada-desktop-go/internal/privatefile"
-            - "wada-desktop-go/internal/protocol"
-            - "wada-desktop-go/internal/relay"
             - "wada-desktop-go/internal/store"
-        daemon_pig:
-          files: ["**/internal/daemon/pig/*.go", "!$test"]
+        backend_pig:
+          files: ["**/internal/backend/pig/*.go", "!$test"]
           list-mode: strict
           allow:
             - "$gostd"
             - "github.com/Pi-in-Go/PiG"
             - "github.com/google/uuid"
-            - "wada-desktop-go/internal/daemon/patch"
-            - "wada-desktop-go/internal/protocol"
-        daemon_plugin:
-          files: ["**/internal/plugins/daemon/*.go", "!$test"]
+            - "wada-desktop-go/internal/backend/patch"
+            - "wada-desktop-go/internal/backend/dto"
+        backend_plugin:
+          files: ["**/internal/plugins/backend/*.go", "!$test"]
           list-mode: strict
           allow:
             - "$gostd"
             - "github.com/egoist/mygo"
             - "github.com/google/uuid"
-            - "github.com/xleotranx/wada-kit/kernel"
-            - "github.com/xleotranx/wada-kit/contract"
-            - "github.com/xleotranx/wada-kit/native"
-            - "wada-desktop-go/internal/client"
+            - "github.com/xleotranx/wada-kit"
             - "wada-desktop-go/internal/agentstream"
+            - "wada-desktop-go/internal/backend/dto"
+            - "wada-desktop-go/internal/backend/host"
             - "wada-desktop-go/internal/contract"
             - "wada-desktop-go/internal/icons"
-            - "wada-desktop-go/internal/protocol"
         plugins:
-          files: ["**/internal/plugins/**/*.go", "!**/internal/plugins/daemon/*.go", "!$test"]
+          files: ["**/internal/plugins/**/*.go", "!**/internal/plugins/backend/*.go", "!$test"]
           list-mode: strict
           allow:
             - "$gostd"

@@ -479,9 +479,9 @@ func (p *Plugin) startService(w agent.Workspace, name string) {
 	})
 }
 
-// openService shows a running service's page in a browser tab beside chat, or
-// in the system browser if the browser pane is unavailable. For a remote daemon,
-// it opens an E2EE loopback forward through ports.Service first.
+// openService opens a local forward for a running service through ports.Service
+// when available, and shows it in a browser tab beside chat or in the system
+// browser if the browser pane is unavailable.
 func (p *Plugin) openService(w agent.Workspace, name string, port int, rawURL string) {
 	show := func(targetURL string) {
 		if t, ok := kernel.Use(p.ctx, tabs.ServiceKey); ok && t.OpenBeside(browser.PaneKind, targetURL, w.Directory) {
@@ -489,22 +489,21 @@ func (p *Plugin) openService(w agent.Workspace, name string, port int, rawURL st
 		}
 		p.host.OpenURL(targetURL)
 	}
-	a, aok := kernel.Use(p.ctx, agent.ServiceKey)
-	ps, pok := kernel.Use(p.ctx, ports.ServiceKey)
-	if aok && pok && a.Status().RemoteHost != "" {
-		var fwdTask kernel.Task
-		kernel.Go(p.ctx, &fwdTask, func(ctx context.Context) (string, error) {
-			return ps.ForwardService(ctx, string(w.ID), name, port)
-		}, func(localURL string, err error) {
-			if err != nil {
-				p.host.Toast(ui.Toast{Title: "Couldn’t forward “" + name + "”", Description: err.Error(), Type: native.ToastError})
-				return
-			}
-			show(localURL)
-		})
+	ps, ok := kernel.Use(p.ctx, ports.ServiceKey)
+	if !ok {
+		show(rawURL)
 		return
 	}
-	show(rawURL)
+	var task kernel.Task
+	kernel.Go(p.ctx, &task, func(ctx context.Context) (string, error) {
+		return ps.ForwardService(ctx, string(w.ID), name, port)
+	}, func(localURL string, err error) {
+		if err != nil {
+			p.host.Toast(ui.Toast{Title: "Couldn’t forward “" + name + "”", Description: err.Error(), Type: native.ToastError})
+			return
+		}
+		show(localURL)
+	})
 }
 
 func (p *Plugin) stopService(w agent.Workspace, name string) {

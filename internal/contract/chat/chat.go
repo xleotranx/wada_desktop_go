@@ -49,7 +49,7 @@ var (
 	// widths they move into the composer options popover.
 	ComposerAccessory = kernel.NewPoint[shell.View]("chat.composer-accessory")
 	// ComposerOptions entries sit inside the composer's "Chat options" popover
-	// so secondary setup controls (such as workspace or agent harness) do not
+	// so secondary setup controls (such as workspace or agent profile) do not
 	// crowd the main footer row. When any shown option reports a non-empty
 	// Active label, the trigger surfaces it as a quiet chip.
 	ComposerOptions = kernel.NewPoint[ComposerOption]("chat.composer-options")
@@ -189,7 +189,6 @@ type Conversation struct {
 	Session   agent.SessionID
 	Title     string
 	Directory string
-	Provider  string
 	Model     agent.ModelRef // the conversation's model; zero when unknown or new
 	// Starting is set while the first message of a new chat is creating its
 	// conversation; its folder can no longer change.
@@ -209,7 +208,6 @@ type Draft struct {
 	DraftID   uint64          // the source new chat's identity; zero for stored conversations
 	Session   agent.SessionID // empty starts a new conversation
 	Directory string          // the chat's working folder
-	Provider  string          // optional agent harness ID; empty uses default embedded PiG
 	Profile   string          // for a new conversation: an agent profile's name, or empty
 	Model     agent.ModelRef  // for a new conversation; zero for the default
 	Mode      string          // mode for this message; empty keeps the backend's choice
@@ -224,14 +222,13 @@ type Starter interface {
 	Starting() Start
 }
 
-// Start is the agent a new chat will start: a harness, and an agent profile
-// that may fix its model and mode. Outgoing gives a new conversation the
-// profile's model and mode, so the composer shows those instead of its own.
+// Start is the agent a new chat will start: an agent profile that may fix its
+// model and mode. Outgoing gives a new conversation the profile's model and
+// mode, so the composer shows those instead of its own.
 type Start struct {
-	Provider string         // a harness ID; empty is the embedded agent
-	Profile  string         // an agent profile's name, or empty
-	Model    agent.ModelRef // the profile's; zero leaves the composer's choice
-	Mode     string         // the profile's; empty leaves the composer's choice
+	Profile string         // an agent profile's name, or empty
+	Model   agent.ModelRef // the profile's; zero leaves the composer's choice
+	Mode    string         // the profile's; empty leaves the composer's choice
 }
 
 // Controller navigates the chat view. Call it on the UI thread.

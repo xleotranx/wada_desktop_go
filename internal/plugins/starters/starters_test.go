@@ -1,7 +1,6 @@
 package starters
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -137,24 +136,5 @@ func TestChangingTheFolderChangesTheStarters(t *testing.T) {
 	tt.Frame()
 	if !tt.HasText("Explain this project") || tt.HasText("Scaffold a project") {
 		t.Fatalf("code: %q", tt.Texts())
-	}
-}
-
-func TestARemoteHostsFolderIsNotReadHere(t *testing.T) {
-	for _, file := range []string{"main.go", "README.md", "package.json"} {
-		t.Run(fmt.Sprint(file), func(t *testing.T) {
-			fake := plugintest.NewAgent()
-			fake.State.RemoteHost = "devbox"
-			h, p, ctl := start(t, fake.New)
-			dir := t.TempDir() // exists here too, as the same path can on two machines
-			write(t, dir, file)
-			ctl.NewChat(dir)
-			h.Flush()
-			tt := ui.NewTester(p.view, 700, 500)
-			tt.Frame()
-			if len(tt.Texts()) != 0 {
-				t.Fatalf("starters for a remote folder: %q", tt.Texts())
-			}
-		})
 	}
 }

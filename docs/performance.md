@@ -8,7 +8,7 @@ from UI-only benchmarks and distinguish Go heap, RSS and physical footprint.
 
 `bench_test.go` draws the desktop's UI plugin list on `ui.Tester` with fake
 agent, project, file, editor and skill services. The window is
-1400 × 900 with thirteen tabs in three folders. `wadad`/PiG and native GPU
+1400 × 900 with thirteen tabs in three folders. The backend/PiG and native GPU
 presentation are excluded. Plugin failures panic so a failed feature cannot
 silently reduce the workload.
 
@@ -43,12 +43,10 @@ changed. This cache is separate from backend SDK resources.
 
 ## Focused measurements
 
-Run the package benchmarks serially to limit interference. The web benchmark
-uses Node with TypeScript stripping and reports the median of 15 runs.
+Run the package benchmarks serially to limit interference.
 
 ```
 WADA_DATA_DIR="$(mktemp -d)" go test -p 1 -run '^$' -bench . -benchmem -count 3 ./internal/...
-node web/bench-workspaces.mjs
 ```
 
 | Benchmark | Workload |
@@ -64,7 +62,6 @@ node web/bench-workspaces.mjs
 | DuplicateDelivery | Reserve a message whose delivery is already pending |
 | CaptureText | Read 1, 10 or 200 lines from a 120 × 40 worker screen with full history |
 | UntrackedBinary | Preview a 32 MiB sparse file beginning with a zero byte |
-| Web grouping | Group three workspaces per project and one conversation per workspace |
 
 The turn layout benchmark measures construction of the list items only.
 It excludes Markdown shaping and presentation. Cold and warm timings
@@ -77,15 +74,14 @@ desktop benchmarks above for the cost of a frame.
 `go test ./...` runs the Go property tests with their seed cases.
 To explore generated event sequences, run
 `go test ./internal/plugins/chat -run '^$' -fuzz '^FuzzTranscriptFold$' -fuzztime 30s`.
-`make web-test` checks archive combinations and terminal chunk boundaries.
 `z3 scripts/invariants.smt2` checks seven mathematical models. Each query
 negates its property and should return `unsat`. The models assume the stated
-input domains and atomic database operations. They do not verify the Go or
-TypeScript implementations.
+input domains and atomic database operations. They do not verify the Go
+implementations.
 
 ## Backend retention
 
-`wadad`'s embedded PiG runtime keeps at most eight idle SDK session owners in
+Wada's embedded PiG runtime keeps at most eight idle SDK session owners in
 least-recently-used order. Service calls, active turns and pending extension
 dialogs protect their owner and can exceed that budget. Older idle owners release
 their session, runtime, services and event subscription together. Reopening
@@ -140,8 +136,9 @@ phases are startup, replay and settled. Its modes:
 The text is words drawn at random with a fixed seed. Without paragraph breaks a
 block is one paragraph that grows to 3.3 KB, which the window lays out again as
 it grows: the costliest case. Text ticks use the same background posting
-policy as text-only backend batches. The replay excludes daemon IPC, provider
-streaming, PiG batching, tools, images and Git diffs. Environment variables shape it:
+policy as text-only backend batches. The replay excludes backend processing,
+provider streaming, PiG batching, tools, images and Git diffs. Environment
+variables shape it:
 
 | Variable | Effect |
 |---|---|
@@ -172,7 +169,7 @@ outputs, and a 200 MB project of 5,000 files in the first folder.
 
 `go tool mygo build` writes the production `.app` and DMG into
 `build/darwin-arm64/`. MyGo applies `-s -w`, `-trimpath` and its native
-inspector exclusion. Because `main.go` handles `--daemon` and `--terminal-worker`
-subprocess dispatch, the desktop binary links the daemon/PiG runtime, providers,
-terminal worker, and resources. Icon artwork lives at `assets/icon.png` (`icon`
-in `mygo.json`).
+inspector exclusion. Because `main.go` handles `--terminal-worker` subprocess
+dispatch, the desktop binary links the embedded PiG backend, providers, terminal
+worker, and resources. Icon artwork lives at `assets/icon.png` (`icon` in
+`mygo.json`).

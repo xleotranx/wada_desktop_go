@@ -1,5 +1,5 @@
-// Package terminal declares the shared contract between backend plugins
-// (such as daemon) and UI plugins providing interactive PTY terminals.
+// Package terminal declares the shared contract between the backend and UI
+// plugins providing interactive PTY terminals.
 package terminal
 
 import (
@@ -21,7 +21,7 @@ var (
 // terminal's ID.
 const PaneKind = "terminal.shell"
 
-// Info describes a detached daemon-managed PTY terminal session.
+// Info describes a detached backend-managed PTY terminal session.
 type Info struct {
 	ID        string
 	Name      string

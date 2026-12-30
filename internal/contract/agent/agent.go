@@ -137,7 +137,7 @@ type Models interface {
 type Modes interface {
 	Modes(ctx context.Context) ([]Mode, error)
 	// SessionMode is the mode a conversation's next message runs in unless
-	// the message selects another; empty when its harness keeps its own.
+	// the message selects another; empty when the agent keeps its own.
 	SessionMode(ctx context.Context, session SessionID) (string, error)
 }
 
@@ -251,11 +251,10 @@ type Status struct {
 	// Attempt increases with every connection attempt. Consumers holding
 	// server state reload it when a new attempt becomes Ready, since events
 	// may have been missed in between.
-	Attempt    uint64
-	Endpoint   string // where the backend listens, for display
-	RemoteHost string // selected host name, empty for the local backend
-	Version    string // the backend's own version, when known
-	Err        error  // why the attempt is Down
+	Attempt  uint64
+	Endpoint string // the backend endpoint label, for display
+	Version  string // the backend's own version, when known
+	Err      error  // why the attempt is Down
 	// Origin names where the backend keeps its conversations, such as
 	// "pig /path/to/app/pig". A session ID means
 	// something only under the origin it came from. Empty while stopped.
@@ -291,7 +290,6 @@ type Session struct {
 	Title     string
 	Directory string      // where the conversation works; empty for the backend's default
 	Workspace WorkspaceID // the workspace at Directory; empty when the backend keeps none
-	Provider  string      // optional; empty for embedded PiG
 	Updated   int64       // Unix milliseconds
 	Model     ModelRef
 	Cost      float64
@@ -311,8 +309,7 @@ type SessionPage struct {
 type CreateSession struct {
 	Title     string // empty for the backend's default
 	Directory string
-	Provider  string   // optional; empty for embedded PiG, or the profile's
-	Profile   string   // optional agent profile: its harness, and instructions at the start of the first message
+	Profile   string   // optional agent profile: its instructions at the start of the first message
 	Model     ModelRef // zero for the backend's default
 	Mode      string   // empty for the backend's default, or the profile's
 }

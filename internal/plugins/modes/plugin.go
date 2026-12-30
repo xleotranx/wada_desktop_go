@@ -158,12 +158,12 @@ func (p *Plugin) selectedMode() string {
 
 // view picks the mode for outgoing messages; with fewer than two modes it shows nothing.
 //
-// A new chat's chosen agent may fix the mode: an external harness keeps its
-// own, and a profile's mode shows instead of the choice, which it overrides.
+// A new chat's chosen profile may fix the mode: its mode shows instead of the
+// choice, which it overrides.
 func (p *Plugin) view(c *ui.Context) {
 	conv := p.chat.Current()
 	start := p.starting(conv)
-	if agent.ExternalHarness(cmp.Or(conv.Provider, start.Provider)) || len(p.modes) <= 1 {
+	if len(p.modes) <= 1 {
 		return
 	}
 	c.Key("mode")

@@ -1,5 +1,5 @@
 // Package miniapps declares the contract for native Hako OpenUI Lang
-// mini-apps persisted in wadad and displayed in companion panes beside chat.
+// mini-apps persisted by the backend and displayed in companion panes beside chat.
 package miniapps
 
 import (
@@ -41,7 +41,7 @@ type UpsertResult struct {
 	Problems []string
 }
 
-// Service accesses workspace mini-apps on the connected daemon.
+// Service accesses workspace mini-apps on the backend.
 type Service interface {
 	ListMiniApps(ctx context.Context, workspace string) ([]App, error)
 	GetMiniApp(ctx context.Context, id string) (App, error)

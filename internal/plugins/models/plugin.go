@@ -224,14 +224,11 @@ func (p *Plugin) label(ref agent.ModelRef) string {
 // view is the model picker, with the effort picker beside it for a model that
 // has efforts.
 //
-// A new chat's chosen agent may fix the model: an external harness's CLI
-// chooses its own, and a profile's model shows read-only.
+// A new chat's chosen profile may fix the model: the profile's model shows
+// read-only.
 func (p *Plugin) view(c *ui.Context) {
 	conv := p.chat.Current()
 	start := p.starting(conv)
-	if agent.ExternalHarness(cmp.Or(conv.Provider, start.Provider)) {
-		return // its CLI chooses the model
-	}
 	pal := native.PaletteFor(c)
 	ref := p.current()
 	if !start.Model.IsZero() {

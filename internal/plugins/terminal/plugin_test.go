@@ -427,7 +427,7 @@ func TestATabWhoseTerminalIsGoneCloses(t *testing.T) {
 	waitCond(t, f.h, "the gone terminal's tab closed", func() bool { return len(f.tabs.List) == 0 })
 }
 
-func TestReattachesAfterDaemonReconnect(t *testing.T) {
+func TestReattachesAfterAgentReconnect(t *testing.T) {
 	f := startTerminalTest(t)
 	f.svc.list = []contractterm.Info{
 		{ID: "term_1", Name: "shell", Directory: "/repo/wada", Running: true, PID: 200},

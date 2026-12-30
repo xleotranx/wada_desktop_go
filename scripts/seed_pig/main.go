@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"os"
 
-	"wada-desktop-go/internal/daemon/pig"
+	"wada-desktop-go/internal/backend/pig"
 )
 
 func main() {

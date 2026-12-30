@@ -1123,10 +1123,10 @@ func TestComposerOptionsStayInPopoverAndSurfaceActiveBadge(t *testing.T) {
 		t.Fatalf("Chat options popover missing option: %q", tt.Texts())
 	}
 	// Non-default option surfaces its active label on the footer trigger.
-	active = "Claude Code"
+	active = "Custom Agent"
 	p.chatOptions = false
 	tt.Frame()
-	if !tt.HasText("Claude Code") {
+	if !tt.HasText("Custom Agent") {
 		t.Fatalf("active option badge missing from footer: %q", tt.Texts())
 	}
 }

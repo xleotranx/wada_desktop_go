@@ -3,19 +3,20 @@
 Wada consumes `github.com/xleotranx/wada-kit` as a tagged Go module. The kit is
 maintained in its [own repository](https://github.com/xleotranx/wada-kit), with its
 own local checks, tests, docs and releases. Wada owns its app contracts, feature
-plugins, PiG backend, storage, branding and packaging. The kit never imports Wada.
+plugins, embedded PiG backend, storage, branding and packaging. The kit never
+imports Wada.
 
 ## Runtime ownership
 
 [go.mod](../../go.mod) records the selected kit and MyGo versions.
-The shell leaves automatic plugin restart disabled. The `daemon` plugin also
-keeps it disabled if a host configures a default. Backend recovery stays explicit; failed
-create/send/reply/rename/delete operations are not automatically retried.
+The shell leaves automatic plugin restart disabled. The `backend` plugin keeps it
+disabled too. Backend recovery stays explicit; failed create/send/reply/rename/delete
+operations are not automatically retried.
 
-Shutdown cancels plugin lifetimes before UI disposal. The `daemon` plugin drops its
-WebSocket connection in `OnDispose` while `wadad` keeps running independently; UI
-resources close in `OnDispose`, and navigation work stays in child scopes. Cleanup
-does not depend on events or pipelines from disposed scopes. See the kit's
+Shutdown cancels plugin lifetimes before UI disposal. The `backend` plugin closes
+the in-process host in `OnDispose`, stopping PiG, schedules, search and storage;
+UI resources close in `OnDispose`, and navigation work stays in child scopes.
+Cleanup does not depend on events or pipelines from disposed scopes. See the kit's
 [changelog](https://github.com/xleotranx/wada-kit/blob/v0.6.1/CHANGELOG.md).
 
 ## Reproducible builds
@@ -23,7 +24,7 @@ does not depend on events or pipelines from disposed scopes. See the kit's
 `go.mod` and `go.sum` identify Wada's kit release. Normal builds require no kit
 checkout, local replacement, Git submodule or workspace. The kit is public and
 uses normal Go module downloads. Local builds and CI need no kit-specific GitHub
-credentials, deploy key, SSH URL rewrite, or `GOPRIVATE` configuration. Each app
+credentials, deploy key, or `GOPRIVATE` configuration. Each app
 owns its independently pinned dependency and CI checks.
 
 ## Coordinated local development

@@ -12,7 +12,7 @@ import (
 	"github.com/xleotranx/wada-kit/kernel/kerneltest"
 )
 
-// BackendCase adapts a protocol fixture to shared behavioral contract checks.
+// BackendCase adapts a backend fixture to shared behavioral contract checks.
 // RejectSend configures a deterministic send rejection and returns an attempt
 // counter. The backend is the harness's provider of agent.ServiceKey.
 type BackendCase struct {

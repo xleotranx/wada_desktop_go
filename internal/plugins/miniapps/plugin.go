@@ -1,5 +1,5 @@
 // Package miniapps renders agent-authored native Hako OpenUI Lang mini-apps
-// inside companion tabs beside the chat, persisting user state on wadad and
+// inside companion tabs beside the chat, persisting user state in the backend and
 // routing @ToAssistant actions back to the active conversation.
 package miniapps
 
@@ -413,7 +413,7 @@ func (p *Plugin) renderWorkSection(c *ui.Context) {
 	ui.Column(c).FillWidth().Gap(4).Children(func() {
 		for _, a := range p.list {
 			app := a
-			ui.Row(c.Key("miniapp-row-"+app.ID)).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(4).Children(func() {
+			ui.Row(c.Key("miniapp-row-" + app.ID)).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(4).Children(func() {
 				native.Button(c, app.Title, native.ButtonGhost).OnClick(func() {
 					p.onOpen(app)
 				})

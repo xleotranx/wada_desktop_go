@@ -73,7 +73,7 @@ type Inspection struct {
 	MetaJSON           string
 }
 
-// Service exposes message search and session inspection on the connected daemon.
+// Service exposes message search and session inspection on the backend.
 type Service interface {
 	SearchMessages(ctx context.Context, query, workspace, session string, limit int) ([]SearchHit, error)
 	InspectSession(ctx context.Context, sessionID string) (Inspection, error)

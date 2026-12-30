@@ -255,7 +255,7 @@ subprocess.run(
     check=True,
 )
 
-# wadad adds a project for each chat's folder the first time it lists them.
+# The backend adds a project for each chat's folder the first time it lists them.
 
 # Open tabs: the newest chats of the first eight folders, 24 in all, grouped as the strip groups them.
 open_tabs = []

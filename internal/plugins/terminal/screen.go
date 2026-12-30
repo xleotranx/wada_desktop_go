@@ -1,4 +1,4 @@
-// Package terminal shows the daemon's interactive PTY terminals as tabs.
+// Package terminal shows the backend's interactive PTY terminals as tabs.
 package terminal
 
 import (
@@ -554,8 +554,8 @@ func (s *screen) CursorRow() int {
 }
 
 // LineRuns returns styled runs for line i when it contains either the hardware
-// cursor or SGR reverse-video cells (used by TUI apps like Pi and opencode for
-// software cursors and selection highlights). Plain lines return ok=false.
+// cursor or SGR reverse-video cells (used by TUI applications for software
+// cursors and selection highlights). Plain lines return ok=false.
 func (s *screen) LineRuns(i int, showHardwareCursor, focused bool) ([]lineRun, bool) {
 	y := i - s.historyLen()
 	if y < 0 || y >= len(s.grid) {

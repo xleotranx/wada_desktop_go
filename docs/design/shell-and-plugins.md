@@ -1,9 +1,9 @@
 # Shell and the built-in plugins
 
-Declared in `internal/contract/attachments`, `internal/contract/chat`,
-`internal/contract/tabs`, `internal/contract/workspace`,
-and `internal/contract/terminal`, beside the kit's `contract/shell` and
-`contract/settings`; implemented by the plugins named below.
+Declared in `internal/contract` (`agent`, `attachments`, `browser`, `chat`,
+`miniapps`, `ports`, `sessiondebug`, `tabs`, `terminal`, `workspace`), beside
+the kit's `contract/shell` and `contract/settings`; implemented by the plugins
+named below.
 
 ## Shell
 
@@ -49,7 +49,7 @@ section with the work panel's switch.
   and **Ask in the Inbox** opens the composer in the backend's Inbox. Once the transcript has rows the composer sits at the foot of
   the page; it keeps its place in the tree, so it keeps its focus as it moves.
 - A `chat.Requirements` entry stands in front of an empty new chat while something
-  is missing. The daemon plugin contributes one while no provider is connected: its setup reuses
+  is missing. The backend plugin contributes one while no provider is connected: its setup reuses
   the provider search, list and login form from Settings → Providers and draws in
   place of the folder gate and composer. When a provider connects, the provider
   list reloads, the models catalog reloads and the folder gate appears.
@@ -110,8 +110,8 @@ section with the work panel's switch.
   ("Working · 1m 05s"), drawn once a second.
 - One message at a time: the composer is a Stop button while a message is on its way
   or a turn runs.
-- When the connection drops mid-turn, the turn is settled with a note. When a new
-  connection attempt becomes ready, the open conversation is reloaded. A backend
+- When the backend becomes unavailable mid-turn, the turn is settled with a note.
+  When the backend becomes ready, the open conversation is reloaded. A backend
   that restarts mid-turn may report the round's calls again; each call stays on
   the row its ID already has, finished or not, until the turn settles.
 - A note that history failed to load goes when a later read works; other notes
@@ -124,7 +124,7 @@ section with the work panel's switch.
   it. Opening one shows it at once as it was left, then reads it again in the
   background; a read that returns what the transcript was built from, untouched
   since, leaves it as it is, and any other replaces it. One whose turn is still
-  running is read when the turn ends instead. A dropped connection forgets the
+  running is read when the turn ends instead. A backend that stops forgets the
   kept conversations whose turns it cut off.
 - `chat.ComposerPrimary` entries stay visible in the footer below the editor,
   such as the model picker. `chat.ComposerAccessory` entries fill the leading
@@ -193,9 +193,7 @@ section with the work panel's switch.
 `chat.Starters` view. On `chat.Changed` it reads the new chat's folder off the UI
 thread; a stored conversation or a chat without a folder clears the read. Only the
 latest read lands, and only while the same new chat still shows that folder. A
-folder that cannot be read says so under the composer. With a remote backend
-(`agent.Status().RemoteHost` set) the folder is on that host, so nothing is read
-and no starters show; changing hosts reads the folder again.
+folder that cannot be read says so under the composer.
 
 The read counts the folder's top-level files, skipping hidden files, directories and
 symlinks. Code is a source extension or a project marker such as `go.mod`,
@@ -236,10 +234,10 @@ back to one. Like Chat, they still become Blocked while no backend is active. Th
 copy needs no chat: it hears `chat.Started` but requires no controller, so its
 consumers keep it when the chat fails.
 
-- Once per connection attempt it reads up to 20 pages of the backend's conversations,
+- Once per backend readiness it reads up to 20 pages of the backend's conversations,
   then the projects and the active workspaces, so the projects the listing added for
   new folders are among them; updates that land while it runs are applied again over
-  what it read. `Loaded` is false until that has worked on the current connection. A conversation is listed while an active workspace is
+  what it read. `Loaded` is false until that has worked on the current backend. A conversation is listed while an active workspace is
   at its directory, newest first. Projects are listed by name with the inbox last,
   workspaces in their projects' order, then oldest first. The plugin rebuilds
   its directory and project indexes when it orders the record. A failed read is tried
@@ -253,15 +251,14 @@ consumers keep it when the chat fails.
   turn starting, ending or interrupted is activity; `SessionRenamed` and
   `ModelChanged` update the title and model; `agent.Deleted` drops it. A turn of a
   conversation it doesn't know reads the newest page once, which finds conversations
-  started by other clients; one that page doesn't list (a side chat) is not read for
-  again.
+  started by the backend, such as by a schedule; one that page doesn't list (a
+  side chat) is not read for again.
 - `At` finds the active workspace at a directory, `""` being the inbox's; `Name` is
   its title, else its project's name, else the directory's base name.
-- `ChooseProject` opens the system folder picker for the local daemon. With a remote
-  host selected, it asks for the full folder path on that host, suggests matching
-  directories as the user types, and shows validation errors in the dialog. The daemon checks the path before adding the project.
-  The callback receives the project's workspace. `ArchiveProject` runs its callback
-  after the daemon archives the project and reports failures in a toast. Without
+- `ChooseProject` opens the system folder picker and adds the chosen folder as a
+  project. The backend checks the path before adding it. The callback receives the
+  project's workspace. `ArchiveProject` runs its callback after the backend
+  archives the project and reports failures in a toast. Without
   `agent.WorkspacesKey` nothing is listed.
 
 `internal/plugins/folderpicker` requires `chat.ControllerKey` and
@@ -283,7 +280,7 @@ tab open.
 ## Workspace files
 
 The `editor` plugin contributes a Files tab for the selected workspace through
-`tabs.Panes`. Search and direct path entry use the daemon's workspace file
+`tabs.Panes`. Search and direct path entry use the backend's workspace file
 service. Each workspace keeps its open draft in memory across tab switches.
 Save checks the opened revision. Discard draft and Reload are explicit actions.
 
@@ -391,8 +388,8 @@ the `shell.Strip` view and its dialogs (`shell.Overlays`).
 
 ## Settings
 
-The kit's settings page shows as a tab. The tabs, chat, daemon, models and
-notifications plugins contribute their own sections.
+The kit's settings page shows as a tab. The tabs, chat, backend, models,
+workers and notifications plugins contribute their own sections.
 
 ## Model picker
 
@@ -401,13 +398,13 @@ without a catalog). It adds the model and its reasoning effort (when the model h
 variants) as one group to `chat.ComposerPrimary`. A catalog with exactly one model
 chooses it for new conversations, so the composer names the model instead of
 "Default model". The group stays visible together
-in both new and existing conversations. It reads the catalog when a new connection
-attempt is ready and again on `agent.ModelsChanged`, which the backend emits for its
-own provider changes and for the server's catalog notices. A new conversation starts
+in both new and existing conversations. It reads the catalog when the backend
+becomes ready and again on `agent.ModelsChanged`, which the backend emits for its
+own provider changes. A new conversation starts
 with the chosen model, saved in settings and set as `Draft.Model` through
 `chat.Outgoing` while the backend still offers it. While the new chat's
 `chat.StarterKey` chooses a profile with a model, the picker gives way to that model
-and its effort, read-only; while it chooses an external harness, the picker is hidden.
+and its effort, read-only.
 Its Models settings section uses a compact checklist with collapsible provider groups
 and Enable all / Disable all actions for the models matching the search. Model IDs
 appear in tooltips and remain searchable. Search reveals matching models even inside
@@ -426,14 +423,13 @@ has a subtle filled background; effort uses a quieter text control.
 
 `internal/plugins/modes` requires `agent.ServiceKey` and `chat.ControllerKey`, so it
 works with a backend that has no model catalog. It reads the backend's optional
-`agent.ModesKey` when a new connection attempt is ready, and again when a provider of
+`agent.ModesKey` when the backend becomes ready, and again when a provider of
 it comes or goes. Its picker goes in `chat.ComposerAccessory`, as a quiet text control,
 when there is more than one choice across backend modes. A choice applies once the frame is done.
 In a new chat, the choice is saved in settings and goes with the first message
 through `chat.Outgoing`. With no valid saved choice, the first offered mode is used; a
 backend without modes keeps its own behavior. While a new chat's `chat.StarterKey`
-chooses a profile with a mode, the picker gives way to that mode, read-only, and while
-it chooses an external harness it is hidden.
+chooses a profile with a mode, the picker gives way to that mode, read-only.
 A stored conversation keeps its own mode: when one opens, the plugin asks
 `ModesKey.SessionMode` for it and shows nothing until the answer comes. Its messages
 leave `Draft.Mode` empty, so the backend keeps the conversation's mode, unless the user
@@ -461,8 +457,8 @@ the total cost, the share of the context window in use and a ring that fills wit
 sections.
 
 Backends report usage only with stored messages, so the plugin reads the conversation's
-`Messages` when it opens, again when one of its turns ends, and again when a new
-connection attempt becomes ready (a read before it failed). A read belongs to the
+`Messages` when it opens, again when one of its turns ends, and again when the
+backend becomes ready (a read before it failed). A read belongs to the
 conversation it was for: a later navigation drops it, and a failed read shows nothing,
 since the chat page reports the failure. A new chat, or a conversation with no usage,
 shows nothing. The model catalog is read once, for names and context windows.
@@ -480,10 +476,9 @@ while navigating conversations but is not saved across launches:
 - **Uncommitted Git changes** reads the local Git repository containing the
   conversation's absolute folder. It includes staged, unstaged and untracked
   files, excluding ignored files. Paths are relative to the repository root,
-  including changes outside a conversation's subfolder. With a remote backend
-  the folder is on that host, so it reads nothing and says the changes can only
-  be read for a folder on this computer; an absent folder, Git executable or
-  repository is reported. It does not assume the app's working directory when no folder is set.
+  including changes outside a conversation's subfolder. An absent folder, Git
+  executable or repository is reported. It does not assume the app's working
+  directory when no folder is set.
 - **Changes since the base** is offered for a conversation in a worktree workspace
   that has a base ref. It reads `agent.WorkspacesKey.BaseChanges`: the workspace's
   files against the merge base with its base, committed or not, untracked included.
@@ -517,7 +512,7 @@ previews are capped at 256 KiB per command and 4 MiB per repository; counts rema
 complete when a preview is omitted. An oversized status listing is reported.
 
 The selected source is read when a conversation opens or its folder changes,
-after each of its turns ends, when a new connection attempt becomes ready and on
+after each of its turns ends, when the backend becomes ready and on
 **Refresh file changes**. Refresh also picks up edits made outside Wada. A first
 read shows a loading state; an empty result says "No file changes" or "No
 uncommitted changes". A failed refresh reports the error and keeps the last known
@@ -770,8 +765,8 @@ image is released once the dialog closes.
 ## Terminals
 
 `internal/plugins/terminal` requires `agent.ServiceKey`, `shell.HostKey` and
-`tabs.ServiceKey`, and uses `terminal.ServiceKey` (provided by `daemon`) to show
-detached interactive PTY terminals as tabs: a `tabs.Panes` kind
+`tabs.ServiceKey`, and uses `terminal.ServiceKey` (provided by the backend
+plugin) to show detached interactive PTY terminals as tabs: a `tabs.Panes` kind
 (`terminal.shell`) whose ref is the terminal's ID, one tab per terminal in the
 space of its directory.
 
@@ -785,14 +780,13 @@ space of its directory.
   comes on show the plugin attaches via `terminal.Service.Attach`, applies the
   ANSI/VT reconnect snapshot and live `terminal.Stream.Output()` bytes in a child
   `kernel.Scope` screen buffer (`2,000`-line scrollback), and lists the terminals
-  again; leaving the tab detaches the live binary WebSocket stream without killing
+  again; leaving the tab detaches the live terminal stream without killing
   the PTY. It reattaches when `agent.StatusChanged` reports a new `agent.Ready`
-  attempt. When a stream falls behind and wadad loses some of its output (the
-  terminal supervisor's per-reader queue or a connection's 4 MiB output backlog
-  is full), wadad attaches again once the backlog halves and sends a screen
-  reset (`ESC c`) and the fresh snapshot on the same channel, so the screen
-  redraws instead of missing bytes. Closing a tab leaves its terminal running; Kill in its header ends it
-  and closes the tab. A tab whose terminal the backend no longer lists closes.
+  attempt. When a stream falls behind, the terminal supervisor drops that
+  reader's queued output rather than blocking and signals lost output, so a fresh
+  attachment redraws from a new snapshot. Closing a tab leaves its terminal
+  running; Kill in its header ends it and closes the tab. A tab whose terminal the
+  backend no longer lists closes.
 - **Worker capture.** The worker keeps 10,000 lines of history and captures
   the requested suffix of history and screen text (200 lines by default).
   Alternate-screen captures omit history. Reconnect replays up to 2,000
@@ -881,27 +875,19 @@ and `shell.HostKey`, and uses optional `agent.WorktreesKey`:
 ## Workers
 
 `internal/plugins/workers` requires `agent.ServiceKey`, `chat.ControllerKey`,
-and `shell.HostKey`, and uses optional `agent.HarnessesKey`, `agent.ProfilesKey`,
-`agent.WorkersKey` and `agent.ChangesKey`:
+and `shell.HostKey`, and uses optional `agent.ProfilesKey`, `agent.WorkersKey`
+and `agent.ChangesKey`:
 
-- **Harness picker.** Contributes a `chat.ComposerOptions` picker on new chats
-  (inside **Chat options**, surfacing a non-default harness or profile on the
-  trigger, before `Draft.Provider` is stamped at `chat.Outgoing` order `-15`) so users can
-  target embedded PiG or an external CLI harness (Claude Code, Codex, Pi, ACP), or
-  an agent profile of the new chat's folder, grouped as the user's and the
-  project's. A profile sets the harness to its own and stamps `Draft.Profile`,
+- **Agent picker.** Contributes a `chat.ComposerOptions` picker on new chats
+  (inside **Chat options**, surfacing a non-default profile on the trigger)
+  for the embedded PiG agent and the agent profiles of the new chat's folder,
+  grouped as the user's and the project's. A profile stamps `Draft.Profile`,
   and its model (with its effort) and mode, before the model and mode pickers'
   transforms, which keep what is set. The plugin provides `chat.StarterKey`, so
   those pickers show what the first message will start. When the folder changes
-  to one without the profile, the choice goes back to PiG.
-- **Text only.** An external harness's conversation (`agent.ExternalHarness`)
-  takes a message's text. At `chat.Outgoing` order `5000`, after every transform
-  that adds files or skills, the plugin refuses a draft for one that
-  carries any of them, naming what to remove. While such a conversation is open,
-  the attachments button, the `/skill` completions, the mode picker
-  and the model picker are hidden.
+  to one without the profile, the choice goes back to the embedded agent.
 - **Work panel section.** Agents, a `chat.Work` section listing the conversation's
-  supervised workers with a status pill and Stop. Each Stop runs on its own task,
+  embedded PiG workers with a status pill and Stop. Each Stop runs on its own task,
   and a failure shows a toast.
 - **Agents strip.** A `chat.ComposerStrip` row of the conversation's workers,
   one chip each with its status dot, up to six and then a count; a chip opens
@@ -909,6 +895,8 @@ and `shell.HostKey`, and uses optional `agent.HarnessesKey`, `agent.ProfilesKey`
 - **Worker Inspector drawer.** Opening a worker hides the work panel
   (`chat.HideWork`) and opens a 400 px `chat.Drawers` column with Transcript
   and per-worktree Diff tabs.
+- **Profiles settings.** Settings → Agents lists the user's and project profiles
+  and edits user profiles saved in `agents.json`.
 
 ## Schedules
 
@@ -937,9 +925,7 @@ backend is ready and updated from `agent.ScheduleUpdated`.
 (`internal/contract/browser`), whose tab's `Ref` is the address it opened, and
 **Open Address…** (⇧⌘L), which opens one in the space on show. The worktrees
 plugin opens a running service's **Open** in such a tab of its workspace's
-space, or in the system browser if the browser pane is unavailable. When
-connected to a remote host, it first calls `ports.Service.ForwardService` to
-open and reuse a local loopback forward on `127.0.0.1`.
+space, or in the system browser if the browser pane is unavailable.
 
 - Each tab gets a web page from `Host.NewWebView` the first time it shows, which
   loads the tab's address with `LoadURL`, and the page closes once its tab has
@@ -964,42 +950,31 @@ a toast. The macOS bundle carries `NSMicrophoneUsageDescription` and
 `NSSpeechRecognitionUsageDescription` (`mygo.json`), without which macOS would
 end the app when it asks for the microphone.
 
-## Daemon pairing & multi-host settings
+## Backend settings
 
-`internal/plugins/daemon` is locked and appears under Required plugins in
-Settings → Plugins. Settings → Daemon shows the connection state and hosts as
-radio rows (this Mac first) that switch on click. Reconnect is available when the
-connection is down or stopped, and Restart Daemon is available there for the
-local host. A connected daemon offers Copy Pairing Link (`daemon.pairing.offer`)
-and Password… (`daemon.password.set`) under Share this daemon.
-Add a host… and Password… open dialogs, so their fields and failures stay off
-the page.
-Add a host takes a name and an `#offer=` link, direct WebSocket endpoint,
-or `ssh://` target. Direct endpoints default to port 6767. The form also accepts
-an optional daemon credential, relay token and password. The credential and relay token are saved in the profile; a
-password is kept in memory for this run of the app only and is used each time
-that host is connected. When a daemon refuses the credential or password, or a
-relay its relay token (`client.IsUnauthorized`), the plugin stops redialing,
-reports the refusal and asks for the active host's password in Settings →
-Daemon. Starting another provider login sends the cancel of the previous one on
-a task of its own.
+`internal/plugins/backend` is locked and appears under Required plugins in
+Settings → Plugins. Settings → Providers lists the providers offered by the
+embedded PiG runtime with their configured credential source, API key or browser
+sign-in, logout, and awaited login prompts, URLs and device-code notices in
+native controls. Starting another provider login cancels the previous one on a
+task of its own.
 
 ## Agent Defaults settings
 
-Settings → Agent Defaults (`internal/plugins/daemon`) edits the scoped config
+Settings → Agent Defaults (`internal/plugins/backend`) edits the scoped config
 cascade for `global`, `project`, or `workspace` scopes: instructions (override,
-append, or clear), default mode, Code Mode toggle, disabled tools, external
-`mcp_servers` entries (with masked bearer tokens), and effective provenance.
+append, or clear), default mode, Code Mode toggle, disabled tools, and effective
+provenance.
 
 ## Mini-Apps
 
 `internal/plugins/miniapps` renders agent-authored native Hako OpenUI Lang
 mini-apps (`github.com/xleotranx/hako/miniapp`) in companion tabs
 (`tabs.Service.OpenBeside`, pane kind `miniapps.view`). It lists workspace
-mini-apps in the work panel, persists user state with debounced
-`app.set_state` writes, routes `Query`/`Mutation` fetches through `app.query`,
-and sends `@ToAssistant` events back to the active conversation (or sets the
-draft when no session is open).
+mini-apps in the work panel, persists user state with debounced state writes
+through the mini-app service, routes `Query`/`Mutation` fetches through the
+service, and sends `@ToAssistant` events back to the active conversation (or
+sets the draft when no session is open).
 
 ## Session Info
 
@@ -1008,5 +983,5 @@ pane (pane kind `sessiondebug.view`, **View → Session Info**, ⇧⌘I, and the
 **Diagnostics** link in the work panel). It displays session metadata, system
 prompt with **Copy Prompt**, direct vs. Code Mode tools, config provenance, live
 durable tasks, and per-message context token estimates. `internal/plugins/palette`
-(`⌘K`) queries `search.messages` when the user types two or more characters and
-displays matching snippets under a **Messages** group.
+(`⌘K`) queries the backend's message search when the user types two or more
+characters and displays matching snippets under a **Messages** group.

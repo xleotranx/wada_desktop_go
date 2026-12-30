@@ -17,83 +17,37 @@ const (
 	patchLimit  = 300
 )
 
-func (p *Plugin) harnessShown() bool {
-	return p.conv.Session == "" && (len(p.harnesses) > 1 || len(p.profiles) > 0)
+func (p *Plugin) profileShown() bool {
+	return p.conv.Session == "" && len(p.profiles) > 0
 }
 
-func (p *Plugin) activeAgentLabel() string {
-	if !p.harnessShown() {
+func (p *Plugin) activeProfileLabel() string {
+	if !p.profileShown() || p.selectedProfile == "" {
 		return ""
 	}
-	if prof, ok := p.profile(p.selectedProfile); ok {
-		return prof.Name
-	}
-	if agent.ExternalHarness(p.selectedProvider) {
-		return shortHarnessName(p.selectedProvider, p.harnessName(p.selectedProvider))
-	}
-	return ""
+	return p.selectedProfile
 }
 
-func shortHarnessName(id, name string) string {
-	if id == agent.EmbeddedHarness {
-		return "PiG"
-	}
-	s := cmp.Or(name, id)
-	if base, ok := strings.CutSuffix(s, " (ACP)"); ok {
-		return base
-	}
-	return s
-}
-
-func harnessOptionDescription(h agent.Harness) string {
-	if h.ID == agent.EmbeddedHarness {
-		return "Built-in coding agent"
-	}
-	return strings.TrimSuffix(strings.TrimSpace(h.Description), ".")
-}
-
-func (p *Plugin) harnessPickerView(c *ui.Context) {
-	if !p.harnessShown() {
+func (p *Plugin) profilePickerView(c *ui.Context) {
+	if !p.profileShown() {
 		return
 	}
-	c.Key("harness")
-	var available, unavailable, options []onechat.Option
-	selected := cmp.Or(p.selectedProvider, agent.EmbeddedHarness)
-	label := "PiG"
-	for _, h := range p.harnesses {
-		optLabel := shortHarnessName(h.ID, h.Name)
-		if h.ID == selected {
-			label = optLabel
-		}
-		if h.Available {
-			available = append(available, onechat.Option{
-				ID:          h.ID,
-				Label:       optLabel,
-				Description: harnessOptionDescription(h),
-				Group:       "Agent",
-			})
-		} else {
-			unavailable = append(unavailable, onechat.Option{
-				ID:     h.ID,
-				Label:  optLabel,
-				Detail: "Not installed",
-				Group:  "Not installed",
-			})
-		}
-	}
-	options = append(options, available...)
+	c.Key("agent")
+	options := []onechat.Option{{
+		ID:          defaultAgentID,
+		Label:       "PiG",
+		Description: "Built-in coding agent",
+		Group:       "Agent",
+	}}
 	for _, pr := range p.profiles {
 		desc := cmp.Or(pr.Description, "Starts with its instructions")
-		if pr.Provider != "" && pr.Provider != agent.EmbeddedHarness {
-			desc = shortHarnessName(pr.Provider, p.harnessName(pr.Provider)) + " · " + desc
-		}
 		group := "Your agents"
 		if pr.Source == agent.ProfileProject {
 			group = "This project's agents"
 		}
 		options = append(options, onechat.Option{ID: profilePrefix + pr.Name, Label: pr.Name, Description: desc, Group: group})
 	}
-	options = append(options, unavailable...)
+	selected, label := defaultAgentID, "PiG"
 	if prof, ok := p.profile(p.selectedProfile); ok {
 		selected, label = profilePrefix+prof.Name, prof.Name
 	}
@@ -123,7 +77,8 @@ func (p *Plugin) stripView(c *ui.Context) {
 		c.Key("chip:" + string(w.ID))
 		statusLabel, statusColor := workerStatusStyle(w.Status, pal)
 		id := w.ID
-		b := ui.ButtonBase(c).Label(cmp.Or(w.Name, w.Provider)+", "+statusLabel).Tooltip(w.Provider+" · "+statusLabel).
+		b := ui.ButtonBase(c).Label(cmp.Or(w.Name, string(w.ID))+", "+statusLabel).
+			Tooltip(cmp.Or(w.Name, string(w.ID))+" · "+statusLabel).
 			Radius(99).Padding(3, 9).Gap(6).AlignItems(ui.Center).Cursor(ui.CursorPointer).
 			Border(1, pal.Hairline).OnClick(func() { p.openDrawer(id) })
 		if p.inspected == id {
@@ -156,7 +111,7 @@ func (p *Plugin) workPanelView(c *ui.Context) {
 func (p *Plugin) workerRow(c *ui.Context, pal native.Palette, w agent.Worker) {
 	statusLabel, statusColor := workerStatusStyle(w.Status, pal)
 	active := p.inspected == w.ID
-	b := ui.ButtonBase(c).Label(cmp.Or(w.Name, w.Provider)).FillWidth().Radius(6).Padding(6, 8).Gap(6).
+	b := ui.ButtonBase(c).Label(cmp.Or(w.Name, string(w.ID))).FillWidth().Radius(6).Padding(6, 8).Gap(6).
 		AlignItems(ui.Center).Justify(ui.Start).Cursor(ui.CursorPointer)
 	if active {
 		b.Background(pal.Selected)
@@ -170,11 +125,7 @@ func (p *Plugin) workerRow(c *ui.Context, pal native.Palette, w agent.Worker) {
 		ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
 			ui.Text(c, cmp.Or(w.Name, string(w.ID))).FontSize(12.5).FontWeight(500).TextColor(pal.Text).
 				SingleLine().Ellipsis("…")
-			sub := w.Provider
-			if w.Branch != "" {
-				sub += " · " + w.Branch
-			}
-			ui.Text(c, sub).FontSize(11).TextColor(pal.Muted).SingleLine().Ellipsis("…")
+			ui.Text(c, cmp.Or(w.Branch, "worker")).FontSize(11).TextColor(pal.Muted).SingleLine().Ellipsis("…")
 		})
 		ui.Box(c).Padding(2, 6).Radius(99).Background(statusColor.Alpha(.15)).Shrink(0).Children(func() {
 			ui.Text(c, statusLabel).FontSize(10.5).FontWeight(500).TextColor(statusColor)
@@ -201,10 +152,7 @@ func (p *Plugin) drawerView(c *ui.Context) {
 	if !found {
 		title = string(p.inspected)
 	}
-	sub := cmp.Or(w.Provider, "worker")
-	if w.Branch != "" {
-		sub += " · " + w.Branch
-	}
+	sub := cmp.Or(w.Branch, "worker")
 
 	ui.Row(c.Key("worker-drawer")).Width(drawerWidth).FillHeight().Shrink(0).Label("Worker inspector").Children(func() {
 		ui.Box(c).Width(1).FillHeight().Background(pal.Hairline)

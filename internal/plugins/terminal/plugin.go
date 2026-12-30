@@ -37,7 +37,7 @@ type termOp struct {
 // Kind is the terminal pane's kind in tabs.Panes.
 const Kind = contractterm.PaneKind
 
-// Plugin shows the daemon's detached PTY terminals as tabs: one tab per
+// Plugin shows the backend's detached PTY terminals as tabs: one tab per
 // terminal, in the space of its directory. Only the terminal on show is
 // attached; the others keep running.
 type Plugin struct {

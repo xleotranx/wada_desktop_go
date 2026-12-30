@@ -4,12 +4,11 @@ import (
 	"log"
 	"os"
 
-	"wada-desktop-go/internal/daemon/runner"
-	"wada-desktop-go/internal/daemon/terminal"
+	"wada-desktop-go/internal/backend/terminal"
 	"wada-desktop-go/internal/plugins/attachments"
+	desktopbackend "wada-desktop-go/internal/plugins/backend"
 	"wada-desktop-go/internal/plugins/browser"
 	"wada-desktop-go/internal/plugins/chat"
-	"wada-desktop-go/internal/plugins/daemon"
 	"wada-desktop-go/internal/plugins/editor"
 	"wada-desktop-go/internal/plugins/explore"
 	"wada-desktop-go/internal/plugins/filechanges"
@@ -46,25 +45,17 @@ var wada = shell.App{
 	Menus: []string{"File", "Chat", "View", "Agent", "Help"},
 }
 
-// main launches the headless daemon subprocess (--daemon), detached PTY
-// terminal worker (--terminal-worker), or desktop shell composed of plugins in order.
+// main launches the detached PTY terminal worker (--terminal-worker), or the
+// desktop shell composed of plugins in order with embedded PiG.
 func main() {
-	if len(os.Args) > 1 {
-		switch os.Args[1] {
-		case "--daemon":
-			if err := runner.Run(os.Args[2:]); err != nil {
-				log.Fatal(err)
-			}
-			return
-		case "--terminal-worker":
-			if err := terminal.RunWorkerCLI(os.Args[2:]); err != nil {
-				log.Fatal(err)
-			}
-			return
+	if len(os.Args) > 1 && os.Args[1] == "--terminal-worker" {
+		if err := terminal.RunWorkerCLI(os.Args[2:]); err != nil {
+			log.Fatal(err)
 		}
+		return
 	}
 
-	shell.Run(wada, append(desktopPlugins(daemon.New), measured...)...)
+	shell.Run(wada, append(desktopPlugins(desktopbackend.New), measured...)...)
 }
 
 func desktopPlugins(backend kernel.Factory) []kernel.Factory {
@@ -76,7 +67,7 @@ func desktopPlugins(backend kernel.Factory) []kernel.Factory {
 		usage.New,
 		editor.New,
 		filechanges.New, // session or local Git changes, below Context in the work panel
-		workers.New,     // harness picker and supervised CLI workers
+		workers.New,     // agent profiles and embedded worker agents
 		schedules.New,   // heartbeats in the work panel and the Schedules tab
 		sessiondebug.New, // read-only Session Info debugger beside chat
 		browser.New,     // web pages as tabs, such as a workspace's service
@@ -87,7 +78,7 @@ func desktopPlugins(backend kernel.Factory) []kernel.Factory {
 		markup.New,       // annotate attached screenshots before sending
 		mentions.New,     // files from the conversation folder
 		skills.New,       // type / to attach a skill; needs a backend that has them
-		workspace.New,    // the daemon's projects and workspaces, and their conversations
+		workspace.New,    // projects and workspaces, and their conversations
 		folderpicker.New, // Add Project… and the new chat's workspace in the composer
 		worktrees.New,    // New Workspace…, Archive Workspace… and the Workspace section
 		tabs.New,         // open chats and pages as tabs across the title strip

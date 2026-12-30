@@ -39,7 +39,7 @@ func (p *Plugin) paneView(c *ui.Context) {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
 			ui.Column(c).Grow(1).Gap(2).Children(func() {
 				ui.Text(c, "Schedules").FontSize(16).FontWeight(600).TextColor(pal.Text)
-				ui.Text(c, "Run by the daemon in its local time. A run that fails is not retried.").
+				ui.Text(c, "Runs in local time. A run that fails is not retried.").
 					FontSize(12).TextColor(pal.Muted)
 			})
 			c.Key("new")
@@ -122,8 +122,6 @@ func (p *Plugin) target(sc agent.Schedule) string {
 	out := "A new conversation in " + where
 	if sc.Profile != "" {
 		out += " as " + sc.Profile
-	} else if sc.Provider != "" {
-		out += " on " + sc.Provider
 	}
 	return out
 }

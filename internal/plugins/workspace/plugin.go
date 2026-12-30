@@ -51,8 +51,6 @@ type Plugin struct {
 	picking   kernel.Task
 	archiving kernel.Task
 
-	remoteProject  projectForm
-	projectFolders kernel.Task
 	// choose asks the user for a folder, off the UI thread; tests replace it.
 	choose func() (string, error)
 	// now is the clock, in Unix milliseconds; tests replace it.
@@ -100,7 +98,7 @@ func (p *Plugin) Setup(c *kernel.Context) error {
 	kernel.On(c, chat.Started, p.started)
 	kernel.Provide[workspace.Service](c, workspace.ServiceKey, p)
 	p.maybeSync()
-	return kernel.Contribute(c, shell.Overlays, "workspace.add-project", 0, shell.View{Render: p.projectDialog})
+	return nil
 }
 
 // ---- workspace.Service
@@ -176,18 +174,12 @@ func (p *Plugin) Lookup(id agent.SessionID) (workspace.Conversation, bool) {
 }
 
 func (p *Plugin) ChooseProject(done func(agent.Workspace)) {
-	if p.picking.Running() || p.remoteProject.open {
+	if p.picking.Running() {
 		return
 	}
 	st := p.agent.Status()
 	if st.State != agent.Ready {
 		p.host.Toast(ui.Toast{Title: "Connect to Wada before adding a project", Type: native.ToastError})
-		return
-	}
-	if st.RemoteHost != "" {
-		p.projectFolders.Cancel()
-		p.remoteProject = projectForm{open: true, host: st.RemoteHost, done: done}
-		p.ctx.Invalidate()
 		return
 	}
 	choose := p.choose
@@ -514,8 +506,6 @@ func (p *Plugin) touch(s *agent.Session) { s.Updated = max(s.Updated, p.now()) }
 func (p *Plugin) statusChanged(st agent.Status) {
 	if st.State != agent.Ready || st.Origin != p.origin {
 		p.picking.Cancel()
-		p.projectFolders.Cancel()
-		p.remoteProject = projectForm{}
 	}
 	if st.Origin != p.origin {
 		p.origin = st.Origin

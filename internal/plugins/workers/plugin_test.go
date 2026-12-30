@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"testing"
 	"time"
 
@@ -19,7 +18,6 @@ import (
 
 type fakeOrchService struct {
 	*plugintest.Agent
-	harnesses     []agent.Harness
 	workers       []agent.Worker
 	profiles      map[string][]agent.Profile // by directory
 	savedProfiles []agent.Profile
@@ -34,7 +32,7 @@ type fakeOrchPlugin struct {
 
 func (p *fakeOrchPlugin) Manifest() kernel.Manifest {
 	base := p.f.Manifest()
-	base.Provides = append(base.Provides, agent.HarnessesKey, agent.WorkersKey, agent.ProfilesKey)
+	base.Provides = append(base.Provides, agent.WorkersKey, agent.ProfilesKey)
 	return base
 }
 
@@ -42,17 +40,10 @@ func (p *fakeOrchPlugin) Setup(c *kernel.Context) error {
 	if err := p.f.Setup(c); err != nil {
 		return err
 	}
-	if err := kernel.Provide[agent.Harnesses](c, agent.HarnessesKey, p.f); err != nil {
-		return err
-	}
 	if err := kernel.Provide[agent.Profiles](c, agent.ProfilesKey, p.f); err != nil {
 		return err
 	}
 	return kernel.Provide[agent.Workers](c, agent.WorkersKey, p.f)
-}
-
-func (f *fakeOrchService) Harnesses(context.Context) ([]agent.Harness, error) {
-	return f.harnesses, nil
 }
 
 func (f *fakeOrchService) Profiles(_ context.Context, dir string) ([]agent.Profile, error) {
@@ -98,61 +89,14 @@ func waitCond(t *testing.T, h *kerneltest.Harness, what string, cond func() bool
 
 func startTestPlugin(t *testing.T) (*kerneltest.Harness, *Plugin, *fakeOrchService, *plugintest.Chat) {
 	t.Helper()
-	fa := &fakeOrchService{
-		Agent: plugintest.NewAgent(),
-		harnesses: []agent.Harness{
-			{ID: "pig", Name: "PiG (Chief Agent)", Kind: agent.HarnessEmbedded, Available: true},
-			{ID: "claude", Name: "Claude Code", Kind: agent.HarnessClaude, Binary: "claude", Available: true},
-			{ID: "codex", Name: "Codex", Kind: agent.HarnessCodex, Binary: "codex", Available: false},
-		},
-	}
+	fa := &fakeOrchService{Agent: plugintest.NewAgent()}
 	fa.State = agent.Status{State: agent.Ready, Attempt: 1}
 	chatFake := &plugintest.Chat{}
 	host := &kittest.Host{Data: t.TempDir()}
 	var p *Plugin
 	h := kerneltest.New(t, host.New, fa.NewPlugin, chatFake.New, kerneltest.Keep(&p, func() *Plugin { return &Plugin{} }))
-	waitCond(t, h, "harnesses loaded", func() bool { return len(p.harnesses) == 3 })
+	h.Flush()
 	return h, p, fa, chatFake
-}
-
-func TestHarnessPickerStampsNewChatProvider(t *testing.T) {
-	h, p, _, _ := startTestPlugin(t)
-
-	tt := ui.NewTester(p.harnessPickerView, 400, 120)
-	tt.Frame()
-	if !tt.HasText("PiG") {
-		t.Fatalf("expected harness picker label, got %q", tt.Texts())
-	}
-	if got := p.activeAgentLabel(); got != "" {
-		t.Fatalf("default embedded harness should not badge options, got %q", got)
-	}
-
-	// Unavailable harness rejects on outgoing transform.
-	p.selectedProvider = "codex"
-	if _, _, err := p.outgoing(chatcontract.Draft{Directory: "/repo", Text: "hi"}); err == nil || !strings.Contains(err.Error(), "not installed") {
-		t.Fatalf("expected unavailable error, got %v", err)
-	}
-
-	// Available harness stamps Provider on new drafts, leaves stored sessions untouched.
-	p.selectedProvider = "claude"
-	if got := p.activeAgentLabel(); got != "Claude Code" {
-		t.Fatalf("external harness active label = %q, want Claude Code", got)
-	}
-	out, _, err := p.outgoing(chatcontract.Draft{Directory: "/repo", Text: "hi"})
-	if err != nil || out.Provider != "claude" {
-		t.Fatalf("outgoing new = %+v, err=%v", out, err)
-	}
-	stored, _, err := p.outgoing(chatcontract.Draft{Session: "s1", Directory: "/repo", Text: "hi"})
-	if err != nil || stored.Provider != "" {
-		t.Fatalf("outgoing stored = %+v, err=%v", stored, err)
-	}
-
-	// Picker hides once a stored conversation is active.
-	kernel.Emit(h, chatcontract.Changed, chatcontract.Conversation{Session: "s1", Directory: "/repo"})
-	tt.Frame()
-	if tt.HasText("PiG") || tt.HasText("Claude Code") {
-		t.Fatalf("picker stayed visible on stored session: %q", tt.Texts())
-	}
 }
 
 func TestWorkPanelDisplaysLiveWorkers(t *testing.T) {
@@ -162,7 +106,6 @@ func TestWorkPanelDisplaysLiveWorkers(t *testing.T) {
 	kernel.Emit(h, agent.WorkerUpdated, agent.Worker{
 		ID:            "wrk_1",
 		ParentSession: "chief1",
-		Provider:      "claude",
 		Name:          "Auth worker",
 		Directory:     "/tmp/wt/auth",
 		Branch:        "wada/auth-1234",
@@ -201,7 +144,6 @@ func TestWorkerDrawerInspectsTranscriptAndDiffAndStops(t *testing.T) {
 	kernel.Emit(h, agent.WorkerUpdated, agent.Worker{
 		ID:            "wrk_1",
 		ParentSession: "chief1",
-		Provider:      "claude",
 		Name:          "Auth worker",
 		Branch:        "wada/auth",
 		Status:        agent.WorkerRunning,
@@ -227,39 +169,6 @@ func TestWorkerDrawerInspectsTranscriptAndDiffAndStops(t *testing.T) {
 
 	tt.Click("Stop")
 	waitCond(t, h, "abort sent", func() bool { return fa.Called("abort wrk_1") == 1 })
-}
-
-func TestHarnessChatsTakeTextOnly(t *testing.T) {
-	for _, filename := range []string{"a.png", "a b.jpg", "doc.txt"} {
-		t.Run(fmt.Sprint(filename), func(t *testing.T) { checkHarnessChatsTakeTextOnly(t, filename) })
-	}
-}
-
-func checkHarnessChatsTakeTextOnly(t *testing.T, filename string) {
-	h, p, _, _ := startTestPlugin(t)
-
-	// A new chat on Claude Code refuses files and skills.
-	if _, _, err := p.textOnly(chatcontract.Draft{Provider: "claude", Text: "hi", Files: []agent.File{{Name: filename}}}); err == nil || !strings.Contains(err.Error(), "Claude Code takes text only") {
-		t.Fatalf("new harness chat with a file = %v", err)
-	}
-	if _, _, err := p.textOnly(chatcontract.Draft{Provider: "claude", Text: "hi"}); err != nil {
-		t.Fatalf("plain text refused: %v", err)
-	}
-
-	// A stored one refuses files but allows skills (expanded to text by the orchestrator).
-	kernel.Emit(h, chatcontract.Changed, chatcontract.Conversation{Session: "w1", Directory: "/repo", Provider: "claude"})
-	if _, _, err := p.textOnly(chatcontract.Draft{Session: "w1", Text: "hi", Files: []agent.File{{Name: filename}}}); err == nil {
-		t.Fatal("stored harness chat with a file was accepted")
-	}
-	if _, _, err := p.textOnly(chatcontract.Draft{Session: "w1", Text: "hi", Skills: []agent.SkillRef{{ID: "wada-builtin:advisor"}}}); err != nil {
-		t.Fatalf("stored harness chat with a skill was refused: %v", err)
-	}
-
-	// PiG conversations take everything.
-	kernel.Emit(h, chatcontract.Changed, chatcontract.Conversation{Session: "s1", Directory: "/repo", Provider: "pig"})
-	if _, _, err := p.textOnly(chatcontract.Draft{Session: "s1", Text: "hi", Files: []agent.File{{Name: filename}}}); err != nil {
-		t.Fatalf("PiG draft refused: %v", err)
-	}
 }
 
 func TestStoppingWorkersIsIndependentAndReported(t *testing.T) {
@@ -298,21 +207,27 @@ func TestProfilesStartNewChats(t *testing.T) {
 func checkProfilesStartNewChats(t *testing.T, effort string) {
 	h, p, fa, _ := startTestPlugin(t)
 	fa.profiles = map[string][]agent.Profile{"/repo": {
-		{Name: "reviewer", Provider: "claude", Description: "Reviews the diff", Source: agent.ProfileProject},
+		{Name: "reviewer", Description: "Reviews the diff", Source: agent.ProfileProject},
 		{Name: "planner", Instructions: "Plan first.", Source: agent.ProfileUser,
 			Model: agent.ModelRef{Provider: "acme", ID: "fast"}, Effort: effort, Mode: "full"},
 	}}
 	kernel.Emit(h, chatcontract.Changed, chatcontract.Conversation{Directory: "/repo"})
 	waitCond(t, h, "the folder's profiles load", func() bool { return len(p.profiles) == 2 })
 
-	tt := ui.NewTester(p.harnessPickerView, 400, 80)
+	tt := ui.NewTester(p.profilePickerView, 400, 80)
 	tt.Frame()
+	if !tt.HasText("PiG") {
+		t.Fatalf("expected profile picker label, got %q", tt.Texts())
+	}
 	p.choose(profilePrefix + "reviewer")
-	if p.selectedProvider != "claude" || p.selectedProfile != "reviewer" {
-		t.Fatalf("chose the reviewer: provider %q profile %q", p.selectedProvider, p.selectedProfile)
+	if p.selectedProfile != "reviewer" {
+		t.Fatalf("chose the reviewer: profile %q", p.selectedProfile)
+	}
+	if got := p.activeProfileLabel(); got != "reviewer" {
+		t.Fatalf("active profile = %q, want reviewer", got)
 	}
 	out, _, err := p.outgoing(chatcontract.Draft{Directory: "/repo", Text: "hi"})
-	if err != nil || out.Profile != "reviewer" || out.Provider != "claude" {
+	if err != nil || out.Profile != "reviewer" {
 		t.Fatalf("outgoing = %+v, err=%v", out, err)
 	}
 	p.choose(profilePrefix + "planner")
@@ -322,21 +237,18 @@ func checkProfilesStartNewChats(t *testing.T, effort string) {
 	}
 	// The profile's model and mode come before the composer's.
 	out, _, err = p.outgoing(chatcontract.Draft{Directory: "/repo", Text: "hi", Mode: "ask"})
-	if err != nil || out.Profile != "planner" || out.Provider != "" || out.Model != fast || out.Mode != "full" {
-		t.Fatalf("outgoing with the embedded profile = %+v, err=%v", out, err)
+	if err != nil || out.Profile != "planner" || out.Model != fast || out.Mode != "full" {
+		t.Fatalf("outgoing with the profile = %+v, err=%v", out, err)
 	}
-	p.choose("pig")
+	p.choose(defaultAgentID)
 	if out, _, _ := p.outgoing(chatcontract.Draft{Directory: "/repo", Text: "hi"}); out.Profile != "" {
-		t.Fatalf("choosing a harness kept the profile: %+v", out)
+		t.Fatalf("choosing the default agent kept the profile: %+v", out)
 	}
 
 	// A folder without the profile drops the choice.
 	p.choose(profilePrefix + "reviewer")
 	kernel.Emit(h, chatcontract.Changed, chatcontract.Conversation{Directory: "/elsewhere"})
 	waitCond(t, h, "the other folder's profiles load", func() bool { return p.profilesDir == "/elsewhere" && p.selectedProfile == "" })
-	if p.selectedProvider != agent.EmbeddedHarness {
-		t.Fatalf("provider after the profile went = %q", p.selectedProvider)
-	}
 }
 
 func TestStripShowsTheConversationsAgents(t *testing.T) {
@@ -344,7 +256,7 @@ func TestStripShowsTheConversationsAgents(t *testing.T) {
 	kernel.Emit(h, chatcontract.Changed, chatcontract.Conversation{Session: "chief1", Directory: "/repo"})
 	for i, name := range []string{"Auth", "Docs"} {
 		kernel.Emit(h, agent.WorkerUpdated, agent.Worker{ID: agent.SessionID("wrk_" + name), ParentSession: "chief1",
-			Provider: "claude", Name: name, Status: agent.WorkerStatus(i)})
+			Name: name, Status: agent.WorkerStatus(i)})
 	}
 	waitCond(t, h, "both workers are listed", func() bool { return len(p.workers) == 2 })
 	tt := ui.NewTester(p.stripView, 600, 40)
@@ -363,7 +275,7 @@ func TestStripShowsTheConversationsAgents(t *testing.T) {
 func TestProfileSettingsSectionSaveAndDelete(t *testing.T) {
 	h, p, svc, _ := startTestPlugin(t)
 	svc.profiles = map[string][]agent.Profile{
-		"": {{Name: "reviewer", Provider: "claude", Mode: "ask", Description: "Reviews diffs", Source: agent.ProfileUser}},
+		"": {{Name: "reviewer", Mode: "ask", Description: "Reviews diffs", Source: agent.ProfileUser}},
 	}
 	p.reloadProfiles()
 	waitCond(t, h, "profiles loaded", func() bool { return len(p.profiles) == 1 })
@@ -377,7 +289,6 @@ func TestProfileSettingsSectionSaveAndDelete(t *testing.T) {
 	tt.Click("New Profile")
 	tt.Frame()
 	p.profEdit.name = "architect"
-	p.profEdit.provider = "pig"
 	p.profEdit.model = "anthropic/claude-opus-4"
 	p.profEdit.effort = "high"
 	p.profEdit.mode = "ask"

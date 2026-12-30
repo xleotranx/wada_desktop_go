@@ -40,8 +40,7 @@ func (p *Plugin) currentPreviewSpace() (string, bool) {
 	if !aok || !tok || !wok {
 		return "", false
 	}
-	st := a.Status()
-	if st.State != agent.Ready || st.RemoteHost != "" {
+	if a.Status().State != agent.Ready {
 		return "", false
 	}
 	w, ok := ws.At(t.Space())

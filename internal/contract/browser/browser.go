@@ -21,7 +21,7 @@ type Reply struct {
 	ID, Text, Error string
 }
 
-// Preview communicates with the local daemon's pending browser requests.
+// Preview communicates the backend's pending browser requests.
 type Preview interface {
 	PendingPreview(context.Context, string) (*Request, error)
 	ClaimPreview(context.Context, string, bool) (*Request, error)

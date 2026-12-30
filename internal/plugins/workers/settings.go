@@ -15,7 +15,6 @@ type profileEditorState struct {
 	open         bool
 	name         string
 	description  string
-	provider     string
 	model        string // "provider/id"
 	effort       string
 	mode         string
@@ -32,7 +31,7 @@ func (p *Plugin) profilesSection(c *ui.Context) {
 			ui.Text(c, "Agent profiles").FontSize(13.5).FontWeight(500).TextColor(pal.Text).Grow(1).MinWidth(0)
 			if hasProfiles && !p.profEdit.open {
 				native.Button(c.Key("new-profile"), "New Profile", native.ButtonSecondary).OnClick(func() {
-					p.profEdit = profileEditorState{open: true, provider: "pig", mode: "ask"}
+					p.profEdit = profileEditorState{open: true, mode: "ask"}
 					p.ctx.Invalidate()
 				})
 			}
@@ -55,7 +54,7 @@ func (p *Plugin) profilesSection(c *ui.Context) {
 			ui.Row(c.Key("profile-row-"+prof.Name)).FillWidth().AlignItems(ui.Center).Gap(8).
 				Padding(8, 10, 8, 10).Radius(8).Background(pal.Raised).Children(func() {
 				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-					meta := cmp.Or(prof.Provider, "pig")
+					meta := "PiG"
 					if !prof.Model.IsZero() {
 						meta += " · " + prof.Model.Provider + "/" + prof.Model.ID
 					}
@@ -84,7 +83,6 @@ func (p *Plugin) profilesSection(c *ui.Context) {
 							open:         true,
 							name:         prof.Name,
 							description:  prof.Description,
-							provider:     cmp.Or(prof.Provider, "pig"),
 							model:        modelStr,
 							effort:       prof.Effort,
 							mode:         cmp.Or(prof.Mode, "ask"),
@@ -113,10 +111,6 @@ func (p *Plugin) profileEditorForm(c *ui.Context, pal native.Palette, svc agent.
 				FillWidth().Placeholder("Short description").Label("Description")
 		})
 		ui.Row(c).FillWidth().Gap(8).Children(func() {
-			ui.Box(c.Key("prof-provider")).Grow(1).MinWidth(0).Children(func() {
-				native.TextBox(c, &p.profEdit.provider, native.TextBoxOptions{}).
-					FillWidth().Placeholder("pig, claude, codex, opencode, gemini").Label("Harness")
-			})
 			ui.Box(c.Key("prof-mode")).Grow(1).MinWidth(0).Children(func() {
 				native.TextBox(c, &p.profEdit.mode, native.TextBoxOptions{}).
 					FillWidth().Placeholder("ask or full").Label("Mode")
@@ -175,7 +169,6 @@ func (p *Plugin) saveUserProfile(svc agent.Profiles) {
 	pr := agent.Profile{
 		Name:         strings.TrimSpace(p.profEdit.name),
 		Description:  strings.TrimSpace(p.profEdit.description),
-		Provider:     strings.TrimSpace(p.profEdit.provider),
 		Model:        parseProfileModel(p.profEdit.model, p.profEdit.effort),
 		Effort:       strings.TrimSpace(p.profEdit.effort),
 		Mode:         strings.TrimSpace(p.profEdit.mode),

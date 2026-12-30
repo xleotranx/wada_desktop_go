@@ -7,12 +7,9 @@ import (
 )
 
 var (
-	// HarnessesKey is an optional backend capability listing embedded and external
-	// coding-agent harnesses (PiG, Claude Code, Codex, Pi, ACP).
-	HarnessesKey = kernel.NewKey[Harnesses]("agent.harnesses")
 	// ProfilesKey is an optional backend capability listing agent profiles.
 	ProfilesKey = kernel.NewKey[Profiles]("agent.profiles")
-	// WorkersKey is an optional backend capability listing supervised external workers.
+	// WorkersKey is an optional backend capability listing supervised child workers.
 	WorkersKey = kernel.NewKey[Workers]("agent.workers")
 	// WorktreesKey is an optional backend capability reading a checkout's pull
 	// request.
@@ -21,37 +18,6 @@ var (
 	// WorkerUpdated is emitted on the UI thread whenever a managed worker's status changes.
 	WorkerUpdated = kernel.NewTopic[Worker]("agent.worker-updated")
 )
-
-type HarnessKind uint8
-
-const (
-	HarnessEmbedded HarnessKind = iota
-	HarnessACP
-	HarnessClaude
-	HarnessCodex
-	HarnessPi
-)
-
-// EmbeddedHarness is the ID of the embedded PiG harness.
-const EmbeddedHarness = "pig"
-
-// ExternalHarness reports that a conversation's provider is an external CLI
-// harness (Claude Code, Codex, Pi, ACP). The harness receives text, including
-// any skills expanded into the prompt. The conversation's mode is chosen when
-// it starts.
-func ExternalHarness(provider string) bool {
-	return provider != "" && provider != EmbeddedHarness
-}
-
-// Harness describes an available agent runtime/CLI adapter.
-type Harness struct {
-	ID          string
-	Name        string
-	Kind        HarnessKind
-	Binary      string
-	Available   bool
-	Description string
-}
 
 type WorkerStatus uint8
 
@@ -64,11 +30,10 @@ const (
 	WorkerStopped
 )
 
-// Worker represents a managed external coding CLI worker session.
+// Worker represents a managed PiG child worker session.
 type Worker struct {
 	ID            SessionID
 	ParentSession SessionID
-	Provider      string
 	Name          string
 	Directory     string
 	Branch        string
@@ -101,10 +66,6 @@ type Worktree struct {
 	PR         *PRStatus
 }
 
-type Harnesses interface {
-	Harnesses(ctx context.Context) ([]Harness, error)
-}
-
 // ProfileSource is where an agent profile is defined.
 type ProfileSource uint8
 
@@ -113,19 +74,15 @@ const (
 	ProfileProject                      // the folder's wada.json
 )
 
-// Profile is a named way to start a coding agent: its harness (empty or
-// EmbeddedHarness for the embedded agent), model, effort, mode, extra CLI
-// args/env, and the instructions its first message begins with.
+// Profile is a named way to start the embedded PiG agent: its model, effort,
+// mode, and the instructions its first message begins with.
 type Profile struct {
 	Name         string
 	Description  string
-	Provider     string
 	Model        ModelRef
 	Effort       string
 	Mode         string
 	Instructions string
-	Args         []string
-	Env          map[string]string
 	Source       ProfileSource
 }
 

@@ -6,8 +6,11 @@ conversation.
 
 - Everything is a plugin on a small kernel.
 - All UI is Go, built with MyGo and `wada-kit/native`.
-- PiG is the embedded agent backend. Use PiG's pinned public Go SDK and keep its
-  types inside `internal/daemon/pig`.
+- PiG is the embedded agent and runs in-process. Use PiG's pinned public Go SDK
+  and keep its types inside `internal/backend/pig`.
+- Wada is a standalone desktop app: it has no separate daemon, CLI, web client,
+  relay, SSH transport, or external CLI harness support. Workers are embedded
+  PiG children.
 - This is development software with no users: replace internal APIs directly and
   remove obsolete paths.
 
@@ -73,52 +76,39 @@ Its source is in the Go module cache
 (`go list -m -f '{{.Dir}}' github.com/xleotranx/wada-kit`) or a separate
 checkout. Do not edit cached dependencies or add a permanent local `replace`.
 
-### Binaries
+### Binary
 
-- `main.go`: composition only. Wada's `shell.App`, `--daemon` and
-  `--terminal-worker` subprocess dispatch, and the plugins this build installs.
-- `cmd/wadad`: the standalone headless daemon, with `--stdio-bridge` for
-  `ssh://` hosts.
-- `cmd/wadad-term`: the detached PTY worker.
-- `cmd/wada-relay`: the zero-knowledge Noise NK relay server.
-- `cmd/wada`: the CLI client: `ls`, `run` (with `--workspace` or
-  `--new-worktree`, and `--profile`), `logs`, `abort`, `delete`, `project`,
-  `workspace` (including `config|trust|setup|start|stop` for `wada.json`, and
-  `commit|pr` with model-written text), `providers`, `profiles`, `schedule`,
-  `workers`, `pr`, `terminal`, `config`, `ports`, `daemon status|pair|set-password|stop`, and
-  `host`.
+- `main.go`: composition only. Wada's `shell.App`, `--terminal-worker`
+  subprocess dispatch for the detached PTY worker, and the plugins this build
+  installs.
 
-### Wire and transport
+### Backend (`internal/backend/*`)
 
-- `internal/protocol`: append-only WebSocket JSON wire envelopes, dotted RPC
-  schemas, normalized events, and binary codecs.
-- `internal/relay`: the `Noise_NK_25519_ChaChaPoly_SHA256` cipher and handshake,
-  `daemon-keypair.json`, the `#offer=` pairing codec, the outbound relay
-  connector, and the stateless WebSocket relay router.
-- `internal/client`: the Go WebSocket client SDK (`Dial`, `DialLocal`,
-  `DialRelay`, `DialOffer`, `DialHost`, `DialSSH` with `ServeStdioBridge` for
-  `wadad --stdio-bridge`, `ConnectOrStartLocal`), the saved `hosts.json`
-  registry, binary terminal streams, and platform detached-spawn helpers.
+The in-process backend runs inside the desktop app. `internal/plugins/backend`
+opens `internal/backend/host` over the data directory.
 
-### Daemon (`internal/daemon/*`)
-
-- `server`: the headless `wadad` server.
-- `store`: the `wadad.db` receipt, timeline and project store.
+- `host`: starts and owns the embedded PiG runtime, local services, background
+  indexing and schedules for one data directory.
+- `pig`: the embedded PiG runtime (with QuickJS-WASM `durable/codemode`, session
+  inspection, and dynamic scoped config). PiG types stay in this package.
+- `orchestrator`: embedded PiG session operations, Chief Agent tools, worker
+  orchestration, profiles, file changes, worktree and preview tools.
+- `store`: local SQLite store in `wada.db`: projects and workspaces, schedules,
+  mini-apps, and scoped config.
 - `workspaces`: the projects and workspaces registry.
-- `runner`: the shared CLI runner.
-- `worktree`: the Git worktree and Forge PR manager.
-- `harness`: external CLI harness adapters (ACP, Claude Code, Codex, Pi).
-- `terminal`: the detached PTY/ConPTY terminal worker and supervisor.
-- `orchestrator`: the multi-provider orchestrator.
-- `mcp`: the loopback MCP server that gives external workers the Chief tools.
+- `worktree`: the Git worktree and Forge PR manager (`gh`).
+- `terminal`: the detached PTY/ConPTY terminal worker and supervisor, run
+  through `main.go --terminal-worker`.
 - `preview`: the local desktop approval broker for workspace browser requests.
-- `profiles`: agent profiles.
+- `profiles`: agent profiles from `agents.json` and `wada.json`.
 - `schedules`: schedules and heartbeats.
 - `miniapps`: headless Hako OpenUI Lang validation and merging.
 - `search`: derived SQLite FTS5 message search index (`search.sqlite`).
 - `config`: 4-level scoped config cascade (`global` → `project` → `workspace` → `session`).
-- `ports`: authorized localhost port-forward manager for E2EE previews.
-- `pig`: the embedded PiG runtime (with QuickJS-WASM `durable/codemode`, session inspection, and dynamic scoped config).
+- `ports`: authorized localhost port-forward manager for workspace service previews.
+- `patch`: line counting inside Git hunks for session and worktree diffs.
+- `dto`: backend request, response, event and binary types shared with the
+  backend plugin.
 
 ### Contracts (`internal/contract/*`)
 
@@ -137,21 +127,21 @@ pipelines and points. No implementation and no state.
 - `terminal`: detached PTY terminal management and stream lifecycle.
 - `browser`: the in-app browser's tab kind and the local preview request
   service.
-- `miniapps`: native Hako OpenUI Lang mini-apps persisted in `wadad` and shown
-  beside chat.
+- `miniapps`: native Hako OpenUI Lang mini-apps persisted in the backend and
+  shown beside chat.
 - `sessiondebug`: read-only session inspection and FTS5 message search.
-- `ports`: authorized localhost port-forward management and local loopback
-  forwarding for remote workspace service previews.
+- `ports`: authorized localhost port-forward management for workspace service
+  previews.
 
 ### Plugins (`internal/plugins/*`)
 
 Every feature lives here.
 
-- `daemon`: connects to a local or remote `wadad` over WebSocket RPC via
-  `hosts.json`, auto-spawns a local `wadad`, provides `agent.*`,
-  `terminal.ServiceKey`, and `ports.ServiceKey`, and hosts Settings → Daemon
-  (pairing, password, host switcher), Settings → Agent Defaults (scoped config
-  cascade), and first-run and settings provider auth.
+- `backend`: opens `internal/backend/host` in-process, provides `agent.*`,
+  `terminal.ServiceKey`, `ports.ServiceKey`, `browser.PreviewKey`,
+  `miniapps.ServiceKey`, and `sessiondebug.ServiceKey`, and hosts Settings →
+  Providers and Settings → Agent Defaults (scoped config cascade) plus first-run
+  provider setup.
 - `chat`: the conversation page, which asks for a project before the composer.
 - `starters`: the new chat's folder starters.
 - `models`: the composer's model and effort.
@@ -166,11 +156,10 @@ Every feature lives here.
   highlights with notes, and hidden areas, on a pending screenshot.
 - `explore`: read-only side chats in a drawer, started from selected transcript
   text, whose answers can join the main draft.
-- `workspace`: the app's copy of the daemon's projects, workspaces and their
+- `workspace`: the app's copy of the backend's projects, workspaces and their
   conversations; needs no chat.
-- `workers`: the harness and agent profile picker, live supervised workers in
-  the work panel and a strip above the composer, and the Worker Inspector
-  drawer.
+- `workers`: the agent profile picker, live embedded PiG workers in the work
+  panel and a strip above the composer, and the Worker Inspector drawer.
 - `worktrees`: New Workspace… in a Git worktree from a branch or pull request;
   Archive and Restore Workspace…; the work panel's Workspace section with
   branch, base and PR; Commit… and Create Pull Request… with model-written
@@ -194,27 +183,11 @@ Every feature lives here.
 - `replay`: synthetic agent events for measurements. Only builds tagged
   `wadareplay` install it, through `replay.go`.
 
-### Tests and other clients
+### Tests
 
 - `internal/plugintest`: a fake agent (scriptable with `OnSend`, `Emit`,
   `Respond`), chat controller, workspace, files and skills for plugin tests. The
   host fake is `kittest.Host`.
-- `web/`: the responsive React 19 + TypeScript PWA client. It has Noise NK E2EE
-  relay transport (cross-tested against Go golden vectors) and a direct
-  LAN/Tailscale WebSocket client. Its features are sessions grouped by project
-  and workspace, project registration with host folder suggestions, a Workspace
-  tab (create, adopt, archive and restore worktrees, trust `wada.json`, run
-  setup, start and stop services), a Files editor that can show chat alongside
-  it, read-only Mini-Apps (`Apps`), Session Info (`Info`), and E2EE service
-  preview (`Previews`) tabs, sidebar message search, an editable Schedules tab,
-  agent profiles on new chats, steer/queue/interrupt during a turn, dictation
-  where the browser has speech recognition, and chat, approvals, diffs and
-  terminal views. It ships a build-generated service worker (`web/sw/sw.js`,
-  emitted by `vite.config.ts`) with an update banner and a
-  `/_preview/<forwardId>/*` E2EE proxy bridge, and `wadad --web-dir` serves it
-  statically.
-- `docker/`: the self-hosted `wada-relay` + Caddy TLS and `wadad` Dockerfiles
-  and Compose stack (see [self-hosting](docs/self-hosting.md)).
 
 ## Commands
 
@@ -224,12 +197,11 @@ Every feature lives here.
 | `go tool mygo dev .` | Live reload; q + Enter or Ctrl+C quits, r rebuilds. |
 | `GOWORK=off make check` | The CI gate for Wada: MyGo lifetime vet, pinned lint, license inventory, race tests and no-cgo tests. The kit runs its own gate. |
 | `go test ./...` | All Go tests. Focused: `go test -run TestFirstMessage ./internal/plugins/chat`. |
-| `make web-test`, `make web-build` | Vitest and TypeScript typecheck, and the Vite production build, for `web/`. |
 | `make licenses` | Refresh third-party notices after dependency or Go changes. |
 | `make audit`, `make secrets` | Vulnerability scan, and a secret scan of committed history. |
 | `make package` | Check license notices and run `go tool mygo build`. |
 | `go tool mygo build` | Production app and DMG in the gitignored `build/`. |
-| `make demo` | The app on throwaway data from `scripts/seed.py` (many folders, chats, long conversations and open tabs), loaded by `wadad`'s embedded PiG runtime from a temporary folder. `seed.py --heavy` adds change baselines, images, large tool outputs and a 200 MB project. |
+| `make demo` | The app on throwaway data from `scripts/seed.py` (many folders, chats, long conversations and open tabs), loaded by the embedded PiG runtime from a temporary folder. `seed.py --heavy` adds change baselines, images, large tool outputs and a 200 MB project. |
 | `go test -run NONE -bench . -benchtime 30x .` | Draw and time whole-app frames on `ui.Tester` (see [performance](docs/performance.md) for the readings and the real-window recipe). |
 | `python3 -I scripts/measure.py [--heavy] text\|working\|background` | CPU, frames and footprint of the real window under a replayed workload. |
 | `go run ./examples/notes` | The kit's reference app; run it in a separate kit checkout. |
@@ -253,10 +225,9 @@ The data directory is `$WADA_DATA_DIR`, or else
 `wada-desktop-go-dev/` beside it for `go run` and `mygo dev`.
 
 - `settings.db`: settings (schema 1, via `wada-kit`).
-- `wadad.db`: daemon server identity, epoch counters, idempotent creation and
-  delivery receipts, sequenced timeline events, projects and their workspaces,
-  schedules, `mini_apps`, and `scoped_config`. Pure-Go SQLite with numbered
-  schema migrations, now at schema 9. Future unsupported schemas are refused.
+- `wada.db`: local backend store: projects and workspaces, schedules,
+  `mini_apps`, and `scoped_config`. Pure-Go SQLite with numbered schema
+  migrations, now at schema 1. Future unsupported schemas are refused.
 - `search.sqlite`: derived, rebuildable SQLite FTS5 index of committed user and
   assistant messages.
 - `pig/durable.sqlite`: conversations' transcripts, metadata, and durable
@@ -264,6 +235,17 @@ The data directory is `$WADA_DATA_DIR`, or else
 - `pig/baselines/`: lazy session diff baselines.
 - `pig/agent/`: provider credentials and configuration.
 - `agents.json`: the user's agent profiles.
-- Runtime, pairing and isolation state: `wadad.pid`, `wadad.lock`,
-  `local-credential`, `wadad.log`, `daemon-keypair.json`, `remote-token`,
-  `password.hash`, `hosts.json`, `worktrees/` and `terminal-worker/`.
+- `worktrees/`: the default location for new Git worktrees.
+- `terminal-worker/`: detached PTY worker IPC descriptors.
+- `workspaces/inbox/`: the Inbox project folder for conversations started
+  without a folder.
+
+New worktree branches use the `wada/` prefix by default. Set
+`WADA_BRANCH_PREFIX` to change it, or use an empty value to omit it.
+
+Conversations, schedules, and workers run inside the app process while it is
+open. Detached terminals continue in the terminal worker process. Treat the data
+directory as sensitive: messages, attachments and tool results sent to a model
+go to your chosen provider. Do not include credentials or private conversation
+content in issues or screenshots. **Ask before changes** is a tool permission
+policy, not an operating-system sandbox.

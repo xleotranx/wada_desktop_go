@@ -49,11 +49,11 @@ func (p *Plugin) starterList() []starter {
 	info := p.folder.info
 	switch {
 	case info.codeFolder():
-		return codeStarters()
+		return codeStarters
 	case info.Files == 0:
-		return emptyStarters()
+		return emptyStarters
 	default:
-		return fileStarters()
+		return fileStarters
 	}
 }
 
@@ -88,38 +88,32 @@ func (p *Plugin) useStarter(s starter) {
 	p.ctx.Invalidate()
 }
 
-func codeStarters() []starter {
-	return []starter{
-		{ID: "explain", Title: "Explain this project", Detail: "What it does, how it is laid out, where to start.",
-			Prompt: "Give me a tour of this project: what it does, how it is laid out and where to start reading.",
-			Icon:   lucide.BookOpen},
-		{ID: "review", Title: "Review changes", Detail: "Check uncommitted work for bugs and anything unclear.",
-			Prompt: "Review my uncommitted changes for bugs and anything unclear.",
-			Icon:   lucide.GitPullRequest},
-		{ID: "bug", Title: "Find a bug", Detail: "Reproduce one problem and point at the cause.",
-			Prompt: "Find a bug in the code in this folder, explain how to reproduce it, and point to the files involved.",
-			Icon:   lucide.Bug},
-	}
+var codeStarters = []starter{
+	{ID: "explain", Title: "Explain this project", Detail: "What it does, how it is laid out, where to start.",
+		Prompt: "Give me a tour of this project: what it does, how it is laid out and where to start reading.",
+		Icon:   lucide.BookOpen},
+	{ID: "review", Title: "Review changes", Detail: "Check uncommitted work for bugs and anything unclear.",
+		Prompt: "Review my uncommitted changes for bugs and anything unclear.",
+		Icon:   lucide.GitPullRequest},
+	{ID: "bug", Title: "Find a bug", Detail: "Reproduce one problem and point at the cause.",
+		Prompt: "Find a bug in the code in this folder, explain how to reproduce it, and point to the files involved.",
+		Icon:   lucide.Bug},
 }
 
-func emptyStarters() []starter {
-	return []starter{
-		{ID: "scaffold", Title: "Scaffold a project", Detail: "Initialize a codebase in this folder.",
-			Prompt: "Help me scaffold a new project in this folder. Ask me about the language, stack, and layout before writing files.",
-			Icon:   lucide.NotebookPen},
-		{ID: "look", Title: "Explore this folder", Detail: "See what is currently here.",
-			Prompt: "List what is in this folder and summarize its structure.",
-			Icon:   lucide.FolderSearch},
-	}
+var emptyStarters = []starter{
+	{ID: "scaffold", Title: "Scaffold a project", Detail: "Initialize a codebase in this folder.",
+		Prompt: "Help me scaffold a new project in this folder. Ask me about the language, stack, and layout before writing files.",
+		Icon:   lucide.NotebookPen},
+	{ID: "look", Title: "Explore this folder", Detail: "See what is currently here.",
+		Prompt: "List what is in this folder and summarize its structure.",
+		Icon:   lucide.FolderSearch},
 }
 
-func fileStarters() []starter {
-	return []starter{
-		{ID: "look", Title: "Explore this folder", Detail: "Inspect the files and structure here.",
-			Prompt: "List what is in this folder and summarize its structure.",
-			Icon:   lucide.FolderSearch},
-		{ID: "review", Title: "Review changes", Detail: "Check uncommitted work for bugs and anything unclear.",
-			Prompt: "Review my uncommitted changes for bugs and anything unclear.",
-			Icon:   lucide.GitPullRequest},
-	}
+var fileStarters = []starter{
+	{ID: "look", Title: "Explore this folder", Detail: "Inspect the files and structure here.",
+		Prompt: "List what is in this folder and summarize its structure.",
+		Icon:   lucide.FolderSearch},
+	{ID: "review", Title: "Review changes", Detail: "Check uncommitted work for bugs and anything unclear.",
+		Prompt: "Review my uncommitted changes for bugs and anything unclear.",
+		Icon:   lucide.GitPullRequest},
 }

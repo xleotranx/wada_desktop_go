@@ -416,7 +416,7 @@ func (s *Supervisor) tryDialExisting(ctx context.Context) (*ipcClient, error) {
 		_ = conn.Close()
 		return nil, err
 	}
-	ack, err := readIPCFrame(conn)
+	ack, _, err := readIPCFrameBuf(conn, nil)
 	if err != nil || ack.Type != "hello" {
 		_ = conn.Close()
 		if err == nil {
@@ -510,8 +510,10 @@ func (s *Supervisor) deliverOutput(termID string, data []byte) {
 
 func (s *Supervisor) readClientLoop(ic *ipcClient) {
 	defer ic.closeNow()
+	var readBuf []byte
 	for {
-		f, err := readIPCFrame(ic.wc.conn)
+		f, buf, err := readIPCFrameBuf(ic.wc.conn, readBuf)
+		readBuf = buf
 		if err != nil {
 			return
 		}

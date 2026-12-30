@@ -13,11 +13,13 @@ func Write(path string, data []byte) error {
 		return err
 	}
 	tmp := f.Name()
-	defer os.Remove(tmp)
-	if err = f.Chmod(0o600); err == nil {
-		if _, err = f.Write(data); err == nil {
-			err = f.Sync()
+	defer func() {
+		if tmp != "" {
+			_ = os.Remove(tmp)
 		}
+	}()
+	if _, err = f.Write(data); err == nil {
+		err = f.Sync()
 	}
 	closeErr := f.Close()
 	if err != nil {
@@ -26,5 +28,9 @@ func Write(path string, data []byte) error {
 	if closeErr != nil {
 		return closeErr
 	}
-	return os.Rename(tmp, path)
+	if err := os.Rename(tmp, path); err != nil {
+		return err
+	}
+	tmp = ""
+	return nil
 }

@@ -1,5 +1,5 @@
 // Package patch summarizes Git unified diffs.
-package patch
+package gitdiff
 
 import "strings"
 

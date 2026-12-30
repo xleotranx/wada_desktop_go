@@ -63,6 +63,15 @@ WADA_DATA_DIR="$(mktemp -d)" go test -p 1 -run '^$' -bench . -benchmem -count 3 
 | Overflow | Fit 500 tabs in 800 pixels with the last tab active |
 | CaptureText | Read 1, 10 or 200 lines from a 120 × 40 worker screen with full history |
 | UntrackedBinary | Preview a 32 MiB sparse file beginning with a zero byte |
+| ReplaceSession | Replace one session's entries in the FTS5 search index |
+| Effective | Resolve the scoped config cascade |
+| RegistryAt, RegistryAdopt | Find or adopt a workspace among 2,500 |
+| HostOpen | Open the backend host on an empty or seeded data directory |
+| ExtendHistory, ConvertMessages | Extend a cached transcript read and convert messages |
+| ExtendPen, Downscale | Extend a freehand stroke and downscale a screenshot |
+| OpenEmpty, Write | Open SQLite and write a private file atomically |
+
+The batched Git diff benchmarks live beside the packages they measure.
 
 The turn layout benchmark measures construction of the list items only.
 It excludes Markdown shaping and presentation. Cold and warm timings compare two

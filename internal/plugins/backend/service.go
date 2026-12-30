@@ -85,8 +85,20 @@ func (p *Plugin) Spawn(ctx context.Context, req agent.Spawn) (agent.Session, err
 type cachedMessages struct {
 	id       agent.SessionID
 	epoch    string
-	messages []agent.Message
+	messages []agent.Message // cache-owned buffer; published clipped to len
+	rev      string
 }
+
+func (c cachedMessages) published() []agent.Message { return slices.Clip(c.messages) }
+
+func (c cachedMessages) revision() string {
+	if c.rev != "" {
+		return c.rev
+	}
+	return revision(c.epoch, len(c.messages))
+}
+
+func revision(epoch string, n int) string { return fmt.Sprintf("%s:%d", epoch, n) }
 
 func (p *Plugin) Messages(ctx context.Context, id agent.SessionID) ([]agent.Message, error) {
 	msgs, _, err := p.ReadMessages(ctx, id)
@@ -111,42 +123,92 @@ func (p *Plugin) ReadMessages(ctx context.Context, id agent.SessionID) ([]agent.
 	if err != nil {
 		return nil, "", err
 	}
-	var out []agent.Message
-	if epoch != "" && epoch == prev.epoch {
-		out = prev.messages
-	}
+	out, rev := p.mergeHistory(h, id, prev, delta, epoch)
+	return out, rev, nil
+}
+
+func (p *Plugin) mergeHistory(h *hostpkg.Backend, id agent.SessionID, prev cachedMessages, delta []dto.Message, epoch string) ([]agent.Message, string) {
+	var converted []agent.Message
 	if len(delta) > 0 {
-		// Published slices are immutable, including their unused capacity.
-		out = slices.Grow(slices.Clip(out), len(delta))
-		for _, m := range delta {
-			out = append(out, fromProtoMessage(m))
+		converted = make([]agent.Message, len(delta))
+		for i, m := range delta {
+			converted[i] = fromProtoMessage(m)
 		}
 	}
 	if epoch == "" {
-		return out, "", nil
+		return converted, ""
 	}
-	rev := fmt.Sprintf("%s:%d", epoch, len(out))
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.host == h {
-		// A slower concurrent refresh must not replace a newer prefix.
-		for _, v := range p.history {
-			if v.id != id {
-				continue
-			}
-			changed := v.epoch != prev.epoch || len(v.messages) != len(prev.messages)
-			extends := v.epoch == epoch && len(out) > len(v.messages)
-			if changed && !extends {
-				return out, rev, nil
-			}
+	if p.host != h {
+		if epoch != prev.epoch {
+			return slices.Clip(converted), revision(epoch, len(converted))
 		}
-		p.history = slices.DeleteFunc(p.history, func(v cachedMessages) bool { return v.id == id })
-		if len(p.history) == 9 {
-			p.history = slices.Delete(p.history, 8, 9)
+		out := prev.messages
+		if len(converted) > 0 {
+			out = make([]agent.Message, 0, len(prev.messages)+len(converted))
+			out = append(out, prev.messages...)
+			out = append(out, converted...)
 		}
-		p.history = slices.Insert(p.history, 0, cachedMessages{id, epoch, out})
+		return slices.Clip(out), revision(epoch, len(out))
 	}
-	return out, rev, nil
+	cur := -1
+	for i, v := range p.history {
+		if v.id == id {
+			cur = i
+			break
+		}
+	}
+	has := cur >= 0
+	var v cachedMessages
+	if has {
+		v = p.history[cur]
+	}
+	// A slower concurrent refresh must not replace a newer prefix.
+	changed := has && (v.epoch != prev.epoch || len(v.messages) != len(prev.messages))
+	if epoch == prev.epoch && !changed && len(converted) > 0 {
+		// Extend the cache buffer in place. Published snapshots are clipped,
+		// so earlier readers never see the appended suffix.
+		out := append(prev.messages, converted...)
+		rev := revision(epoch, len(out))
+		p.storeHistory(cachedMessages{id: id, epoch: epoch, messages: out, rev: rev})
+		return slices.Clip(out), rev
+	}
+	var out []agent.Message
+	if epoch == prev.epoch {
+		if len(converted) == 0 {
+			out = prev.messages
+		} else {
+			out = make([]agent.Message, 0, len(prev.messages)+len(converted))
+			out = append(out, prev.messages...)
+			out = append(out, converted...)
+		}
+	} else {
+		out = converted
+	}
+	extends := has && v.epoch == epoch && len(out) > len(v.messages)
+	if changed && !extends {
+		if epoch == prev.epoch && len(converted) == 0 {
+			return prev.published(), prev.revision()
+		}
+		return slices.Clip(out), revision(epoch, len(out))
+	}
+	rev := ""
+	if epoch == prev.epoch && len(converted) == 0 {
+		rev = prev.revision()
+	} else {
+		rev = revision(epoch, len(out))
+	}
+	p.storeHistory(cachedMessages{id: id, epoch: epoch, messages: out, rev: rev})
+	return slices.Clip(out), rev
+}
+
+func (p *Plugin) storeHistory(entry cachedMessages) {
+	p.history = slices.DeleteFunc(p.history, func(v cachedMessages) bool { return v.id == entry.id })
+	if len(p.history) == 9 {
+		p.history = slices.Delete(p.history, 8, 9)
+	}
+	p.history = slices.Insert(p.history, 0, entry)
 }
 
 func (p *Plugin) Running(ctx context.Context, id agent.SessionID) (bool, error) {

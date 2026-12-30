@@ -18,7 +18,7 @@ import (
 	"sync"
 
 	"wada-desktop-go/internal/backend/dto"
-	gitpatch "wada-desktop-go/internal/backend/patch"
+	gitpatch "wada-desktop-go/internal/gitdiff"
 )
 
 const maxPatchBytes = 256 << 10
@@ -184,7 +184,9 @@ func (m *Manager) Diff(ctx context.Context, dir string) ([]dto.FileChange, error
 	}
 
 	entries := strings.Split(strings.TrimSuffix(statusOut, "\x00"), "\x00")
-	var changes []dto.FileChange
+	type statusEntry struct{ xy, rel string }
+	var parsed []statusEntry
+	var tracked []string
 	for i := 0; i < len(entries); i++ {
 		entry := entries[i]
 		if len(entry) < 4 {
@@ -198,7 +200,16 @@ func (m *Manager) Diff(ctx context.Context, dir string) ([]dto.FileChange, error
 				i++
 			}
 		}
+		parsed = append(parsed, statusEntry{xy: xy, rel: rel})
+		if xy != "??" {
+			tracked = append(tracked, rel)
+		}
+	}
+	patches, batched := diffPatches(ctx, dir, hasHEAD, tracked)
 
+	var changes []dto.FileChange
+	for _, e := range parsed {
+		xy, rel := e.xy, e.rel
 		if xy == "??" {
 			patch, added := untrackedPatch(dir, rel)
 			changes = append(changes, dto.FileChange{
@@ -221,7 +232,9 @@ func (m *Manager) Diff(ctx context.Context, dir string) ([]dto.FileChange, error
 		}
 
 		var patch string
-		if hasHEAD {
+		if batched {
+			patch = patches[rel]
+		} else if hasHEAD {
 			patch, _ = gitOut(ctx, dir, "diff", "HEAD", "--", rel)
 		} else {
 			patch, _ = gitOut(ctx, dir, "diff", "--cached", "--", rel)
@@ -241,10 +254,53 @@ func (m *Manager) Diff(ctx context.Context, dir string) ([]dto.FileChange, error
 	return changes, nil
 }
 
+// diffPatches reads the tracked working-tree patches in batched diff calls.
+// It returns ok=false when the output is unusual, so callers fall back to one
+// diff per path.
+func diffPatches(ctx context.Context, dir string, hasHEAD bool, paths []string) (map[string]string, bool) {
+	result := map[string]string{}
+	for len(paths) > 0 {
+		n, size := 0, 0
+		for n < len(paths) && n < 128 && (n == 0 || size+len(paths[n]) < 64<<10) {
+			size += len(paths[n]) + 1
+			n++
+		}
+		chunk := paths[:n]
+		paths = paths[n:]
+		args := []string{"diff", "--numstat", "-z", "--patch", "--no-renames"}
+		if hasHEAD {
+			args = append(args, "HEAD")
+		} else {
+			args = append(args, "--cached")
+		}
+		args = append(args, "--")
+		args = append(args, chunk...)
+		out, truncated, err := gitOutLimit(ctx, dir, 4<<20, args...)
+		if err != nil || truncated {
+			return nil, false
+		}
+		files, ok := gitpatch.SplitNumstatPatch(out)
+		if !ok || len(files) > len(chunk) {
+			return nil, false
+		}
+		for _, f := range files {
+			result[f.Path] = f.Patch
+		}
+	}
+	return result, true
+}
+
 func gitOut(ctx context.Context, dir string, args ...string) (string, error) {
+	out, _, err := gitOutLimit(ctx, dir, 0, args...)
+	return out, err
+}
+
+func gitOutLimit(ctx context.Context, dir string, limit int, args ...string) (string, bool, error) {
 	cmdArgs := append([]string{"-C", dir}, args...)
 	cmd := exec.CommandContext(ctx, "git", cmdArgs...)
-	var stdout, stderr bytes.Buffer
+	var stdout gitOutput
+	stdout.limit = limit
+	var stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
@@ -252,9 +308,60 @@ func gitOut(ctx context.Context, dir string, args ...string) (string, error) {
 		if msg == "" {
 			msg = err.Error()
 		}
-		return "", errors.New(msg)
+		return "", false, errors.New(msg)
 	}
-	return stdout.String(), nil
+	return stdout.buf.String(), stdout.truncated, nil
+}
+
+type gitOutput struct {
+	buf       bytes.Buffer
+	limit     int
+	truncated bool
+}
+
+func (o *gitOutput) Write(p []byte) (int, error) {
+	n := len(p)
+	if o.limit > 0 {
+		remaining := o.limit - o.buf.Len()
+		if n > remaining {
+			o.truncated = true
+			if remaining < 0 {
+				remaining = 0
+			}
+			p = p[:remaining]
+		}
+	}
+	_, _ = o.buf.Write(p)
+	return n, nil
+}
+
+func (o *gitOutput) ReadFrom(r io.Reader) (int64, error) {
+	if o.limit <= 0 {
+		return o.buf.ReadFrom(r)
+	}
+	remaining := int64(o.limit - o.buf.Len())
+	if remaining < 0 {
+		remaining = 0
+	}
+	n, err := io.Copy(&o.buf, io.LimitReader(r, remaining))
+	if err != nil || n < remaining {
+		return n, err
+	}
+	var probe [1]byte
+	k, err := r.Read(probe[:])
+	if k > 0 {
+		o.truncated = true
+		rest, derr := io.Copy(io.Discard, r)
+		n += int64(k) + rest
+		if derr != nil {
+			return n, derr
+		}
+		return n, nil
+	}
+	if err == io.EOF {
+		return n, nil
+	}
+	return n, err
 }
 
 func sanitizeSlug(name string) string {
@@ -417,38 +524,66 @@ func untrackedPatch(dir, rel string) (string, int) {
 	defer file.Close()
 	// Check for binary content as we go. One extra byte distinguishes an
 	// exactly full preview from a longer file without reading the rest.
-	var data bytes.Buffer
-	for data.Len() <= maxPatchBytes {
-		start := data.Len()
-		n := min(8192, maxPatchBytes+1-start)
-		_, err := io.CopyN(&data, file, int64(n))
+	var scratch [8192]byte
+	var data []byte
+	for len(data) <= maxPatchBytes {
+		want := min(len(scratch), maxPatchBytes+1-len(data))
+		n, err := file.Read(scratch[:want])
 		if err != nil && err != io.EOF {
 			return "", 0
 		}
-		if bytes.IndexByte(data.Bytes()[start:min(data.Len(), maxPatchBytes)], 0) >= 0 {
-			return fmt.Sprintf("Binary file %s added", rel), 0
+		if limit := min(n, maxPatchBytes-len(data)); limit > 0 && bytes.IndexByte(scratch[:limit], 0) >= 0 {
+			return "Binary file " + rel + " added", 0
 		}
+		if cap(data) == 0 && n > 0 {
+			capHint := maxPatchBytes + 1
+			if info, serr := file.Stat(); serr == nil && info.Size() < int64(capHint) {
+				capHint = int(info.Size())
+			}
+			data = make([]byte, 0, capHint)
+		}
+		data = append(data, scratch[:min(n, maxPatchBytes+1-len(data))]...)
 		if err == io.EOF {
 			break
 		}
 	}
-	truncated := data.Len() > maxPatchBytes
+	truncated := len(data) > maxPatchBytes
 	if truncated {
-		data.Truncate(maxPatchBytes)
+		data = data[:maxPatchBytes]
 	}
-	lines := strings.Split(strings.TrimSuffix(data.String(), "\n"), "\n")
-	if data.Len() == 0 {
-		lines = nil
+	lines := 0
+	if len(data) > 0 {
+		trimmed := data
+		if trimmed[len(trimmed)-1] == '\n' {
+			trimmed = trimmed[:len(trimmed)-1]
+		}
+		lines = 1 + bytes.Count(trimmed, []byte{'\n'})
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "--- /dev/null\n+++ b/%s\n@@ -0,0 +1,%d @@\n", rel, len(lines))
-	for _, line := range lines {
-		b.WriteByte('+')
-		b.WriteString(line)
-		b.WriteByte('\n')
+	b.Grow(len(data) + lines + len(rel) + 64)
+	fmt.Fprintf(&b, "--- /dev/null\n+++ b/%s\n@@ -0,0 +1,%d @@\n", rel, lines)
+	if len(data) > 0 {
+		trimmed := data
+		if trimmed[len(trimmed)-1] == '\n' {
+			trimmed = trimmed[:len(trimmed)-1]
+		}
+		for {
+			i := bytes.IndexByte(trimmed, '\n')
+			line := trimmed
+			if i >= 0 {
+				line = trimmed[:i]
+			}
+			b.WriteByte('+')
+			b.Write(line)
+			b.WriteByte('\n')
+			if i < 0 {
+				break
+			}
+			trimmed = trimmed[i+1:]
+		}
 	}
 	if truncated {
 		b.WriteString("... [truncated]\n")
 	}
-	return b.String(), len(lines)
+	return b.String(), lines
 }

@@ -589,7 +589,7 @@ permitted tool action can still execute. Git ignores apply to workspace
 snapshots. Session diffs compare tracked baselines with the current files;
 subsequent external edits to those same files are reflected too. This is change
 tracking, not filesystem isolation. Session and worktree diffs share
-`internal/backend/patch`. It counts added and removed lines inside Git hunks,
+`internal/gitdiff`. It counts added and removed lines inside Git hunks,
 including content that resembles a file header. A preview reads at most 256 KiB
 plus one byte of an untracked file; a NUL in the preview marks it binary.
 
@@ -623,7 +623,9 @@ The built-in `/miniapp` skill documents Hako OpenUI Lang syntax and components.
 `internal/backend/search`, using `internal/store` for SQLite setup. Committed
 user and assistant text is indexed asynchronously after turns finish and on
 rename, purged on session deletion, and existing sessions are indexed in the
-background at backend startup. `SearchMessages` serves human queries (sanitized
+background at backend startup. A companion `entries_index` table maps each
+session's rows to their FTS rowids and content digests, so replacing a session
+only writes changed entries. `SearchMessages` serves human queries (sanitized
 into quoted prefix tokens). Agent tool `history_search` provides `session`,
 `workspace`, and `all` recall, while `history_read` reads entries from a
 session by optional entry IDs and limit. `InspectSession` returns a read-only

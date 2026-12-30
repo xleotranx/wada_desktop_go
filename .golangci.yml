@@ -50,6 +50,7 @@ linters:
             - "golang.org/x/crypto"
             - "golang.org/x/sys"
             - "wada-desktop-go/internal/backend"
+            - "wada-desktop-go/internal/gitdiff"
             - "wada-desktop-go/internal/privatefile"
             - "wada-desktop-go/internal/store"
         backend_pig:
@@ -59,7 +60,7 @@ linters:
             - "$gostd"
             - "github.com/Pi-in-Go/PiG"
             - "github.com/google/uuid"
-            - "wada-desktop-go/internal/backend/patch"
+            - "wada-desktop-go/internal/gitdiff"
             - "wada-desktop-go/internal/backend/dto"
         backend_plugin:
           files: ["**/internal/plugins/backend/*.go", "!$test"]
@@ -88,6 +89,7 @@ linters:
             - "github.com/xleotranx/wada-kit/native"
             - "wada-desktop-go/internal/chatui"
             - "wada-desktop-go/internal/contract"
+            - "wada-desktop-go/internal/gitdiff"
             - "wada-desktop-go/internal/icons"
             - "wada-desktop-go/internal/store"
         icons:

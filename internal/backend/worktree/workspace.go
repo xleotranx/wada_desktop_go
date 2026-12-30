@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"wada-desktop-go/internal/backend/dto"
-	gitpatch "wada-desktop-go/internal/backend/patch"
+	gitpatch "wada-desktop-go/internal/gitdiff"
 )
 
 // fetchTimeout bounds the fetch before a worktree is made from remote refs.
@@ -288,6 +288,12 @@ func (m *Manager) DiffAgainst(ctx context.Context, dir, base string) ([]dto.File
 	}
 	var changes []dto.FileChange
 	fields := strings.Split(strings.TrimSuffix(raw, "\x00"), "\x00")
+	type diffEntry struct {
+		rel    string
+		status dto.FileStatus
+	}
+	var entries []diffEntry
+	var paths []string
 	for i := 0; i+1 < len(fields); i += 2 {
 		code, rel := fields[i], filepath.ToSlash(fields[i+1])
 		status := dto.FileModified
@@ -297,12 +303,22 @@ func (m *Manager) DiffAgainst(ctx context.Context, dir, base string) ([]dto.File
 		case strings.HasPrefix(code, "D"):
 			status = dto.FileDeleted
 		}
-		patch, _ := gitOut(ctx, dir, "diff", "--relative", mb, "--", rel)
+		entries = append(entries, diffEntry{rel: rel, status: status})
+		paths = append(paths, rel)
+	}
+	patches, batched := againstPatches(ctx, dir, mb, paths)
+	for _, e := range entries {
+		var patch string
+		if batched {
+			patch = patches[e.rel]
+		} else {
+			patch, _ = gitOut(ctx, dir, "diff", "--relative", mb, "--", e.rel)
+		}
 		if len(patch) > maxPatchBytes {
 			patch = patch[:maxPatchBytes] + "\n... [truncated]"
 		}
 		added, removed := gitpatch.CountLines(patch)
-		changes = append(changes, dto.FileChange{Path: rel, Status: status, Added: added, Removed: removed, Patch: patch})
+		changes = append(changes, dto.FileChange{Path: e.rel, Status: e.status, Added: added, Removed: removed, Patch: patch})
 	}
 	if out, err := gitOut(ctx, dir, "ls-files", "--others", "--exclude-standard", "-z"); err == nil {
 		for _, rel := range strings.Split(strings.TrimSuffix(out, "\x00"), "\x00") {
@@ -315,6 +331,35 @@ func (m *Manager) DiffAgainst(ctx context.Context, dir, base string) ([]dto.File
 		}
 	}
 	return changes, nil
+}
+
+// againstPatches reads the patches since mb in batched diff calls, or reports
+// false so the caller can diff one path at a time.
+func againstPatches(ctx context.Context, dir, mb string, paths []string) (map[string]string, bool) {
+	result := map[string]string{}
+	for len(paths) > 0 {
+		n, size := 0, 0
+		for n < len(paths) && n < 128 && (n == 0 || size+len(paths[n]) < 64<<10) {
+			size += len(paths[n]) + 1
+			n++
+		}
+		chunk := paths[:n]
+		paths = paths[n:]
+		args := []string{"diff", "--relative", "--no-renames", "--numstat", "-z", "--patch", mb, "--"}
+		args = append(args, chunk...)
+		out, truncated, err := gitOutLimit(ctx, dir, 4<<20, args...)
+		if err != nil || truncated {
+			return nil, false
+		}
+		files, ok := gitpatch.SplitNumstatPatch(out)
+		if !ok || len(files) > len(chunk) {
+			return nil, false
+		}
+		for _, f := range files {
+			result[f.Path] = f.Patch
+		}
+	}
+	return result, true
 }
 
 // defaultRef is the ref a new branch starts from: origin's default branch,

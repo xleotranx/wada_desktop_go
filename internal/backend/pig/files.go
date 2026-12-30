@@ -37,6 +37,14 @@ func contained(root, path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	return containedResolved(root, path)
+}
+
+// containedResolved is contained with root already resolved by directory.
+func containedResolved(root, path string) (string, error) {
+	if path == "" || filepath.IsAbs(path) || !filepath.IsLocal(filepath.FromSlash(path)) {
+		return "", errors.New("the path must stay inside the conversation folder")
+	}
 	full := filepath.Join(root, filepath.FromSlash(path))
 	resolved, err := filepath.EvalSymlinks(full)
 	if errors.Is(err, os.ErrNotExist) {
@@ -72,16 +80,37 @@ const maxWalkedFiles = 25000
 
 var errTooManyFiles = errors.New("the folder contains more than 25,000 files")
 
+// hasGit reports whether dir is inside a Git worktree, so outside Git the
+// walk does not pay for a failing git process.
+func hasGit(dir string) bool {
+	if os.Getenv("GIT_DIR") != "" || os.Getenv("GIT_WORK_TREE") != "" {
+		return true
+	}
+	dir = filepath.Clean(dir)
+	for {
+		if _, err := os.Lstat(filepath.Join(dir, ".git")); err == nil {
+			return true
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return false
+		}
+		dir = parent
+	}
+}
+
 // projectFiles lists dir's files: Git's tracked and unignored files, or else
 // the first maxWalkedFiles regular files of a walk, with truncated set when
 // the walk stopped there.
 func projectFiles(ctx context.Context, dir string) (files []string, truncated bool, err error) {
-	cmd := exec.CommandContext(ctx, "git", "-C", dir, "ls-files", "--cached", "--others", "--exclude-standard", "-z")
-	if data, err := cmd.Output(); err == nil {
-		files := strings.Split(strings.TrimSuffix(string(data), "\x00"), "\x00")
-		files = slices.DeleteFunc(files, func(s string) bool { return s == "" })
-		slices.Sort(files)
-		return slices.Compact(files), false, nil
+	if hasGit(dir) {
+		cmd := exec.CommandContext(ctx, "git", "-C", dir, "ls-files", "--cached", "--others", "--exclude-standard", "-z")
+		if data, err := cmd.Output(); err == nil {
+			files := strings.Split(strings.TrimSuffix(string(data), "\x00"), "\x00")
+			files = slices.DeleteFunc(files, func(s string) bool { return s == "" })
+			slices.Sort(files)
+			return slices.Compact(files), false, nil
+		}
 	}
 	var paths []string
 	err = filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {

@@ -138,8 +138,10 @@ func (p *Plugin) folderGateView(c *ui.Context, pal native.Palette) {
 // chat, then the keys the composer takes.
 func (p *Plugin) starterView(c *ui.Context, pal native.Palette) {
 	ui.Column(c).FillWidth().AlignItems(ui.Center).Gap(14).Padding(10, 24, 22, 24).Children(func() {
-		for _, e := range kernel.Items(p.ctx, chat.Starters) {
-			c.Key(e.ID)
+		starters := kernel.Items(p.ctx, chat.Starters)
+		for i := range starters {
+			e := starters[i]
+			c.Key(&starters[i])
 			kernel.Invoke(p.ctx, e, func(v shell.View) { v.Render(c) })
 		}
 		p.composerHint(c, pal)
@@ -148,11 +150,19 @@ func (p *Plugin) starterView(c *ui.Context, pal native.Palette) {
 
 // composerHint names the keys the composer takes, then each active trigger.
 func (p *Plugin) composerHint(c *ui.Context, pal native.Palette) {
-	hint := "Enter sends  ·  Shift+Enter adds a line"
-	for _, e := range kernel.Items(p.ctx, chat.Completions) {
-		if e.Value.Hint != "" {
-			hint += "  ·  " + string(e.Value.Trigger) + " " + e.Value.Hint
-		}
+	entries := kernel.Items(p.ctx, chat.Completions)
+	var first *kernel.Entry[chat.Completion]
+	if len(entries) > 0 {
+		first = &entries[0]
 	}
-	ui.Text(c, hint).FontSize(11.5).TextColor(pal.Faint)
+	if !p.hintSet || p.hintFirst != first || p.hintN != len(entries) {
+		hint := "Enter sends  ·  Shift+Enter adds a line"
+		for _, e := range entries {
+			if e.Value.Hint != "" {
+				hint += "  ·  " + string(e.Value.Trigger) + " " + e.Value.Hint
+			}
+		}
+		p.hint, p.hintFirst, p.hintN, p.hintSet = hint, first, len(entries), true
+	}
+	ui.Text(c, p.hint).FontSize(11.5).TextColor(pal.Faint)
 }

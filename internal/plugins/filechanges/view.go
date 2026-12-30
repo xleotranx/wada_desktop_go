@@ -231,24 +231,36 @@ func (p *changeView) file(c *ui.Context, pal native.Palette, ch agent.FileChange
 	}
 }
 
+func patchHeader(line string) bool {
+	return strings.HasPrefix(line, "--- ") || strings.HasPrefix(line, "+++ ") || strings.HasPrefix(line, "diff ") ||
+		strings.HasPrefix(line, "index ") || strings.HasPrefix(line, "===") || strings.HasPrefix(line, "Index:")
+}
+
 // patch draws a unified diff's hunks, added and removed lines on their tints.
 func patch(c *ui.Context, pal native.Palette, text string) {
-	var lines []string
-	for _, line := range strings.Split(strings.TrimRight(text, "\n"), "\n") {
-		if strings.HasPrefix(line, "--- ") || strings.HasPrefix(line, "+++ ") || strings.HasPrefix(line, "diff ") ||
-			strings.HasPrefix(line, "index ") || strings.HasPrefix(line, "===") || strings.HasPrefix(line, "Index:") {
+	text = strings.TrimRight(text, "\n")
+	total, only := 0, ""
+	for line := range strings.SplitSeq(text, "\n") {
+		if patchHeader(line) {
 			continue
 		}
-		lines = append(lines, line)
+		total++
+		if total == 1 {
+			only = line
+		}
 	}
 	ui.Column(c).FillWidth().Radius(6).Clip().Background(pal.Bg).Padding(4, 0).Margin(2, 0, 6, 0).Children(func() {
-		if len(lines) == 0 || (len(lines) == 1 && lines[0] == "") {
+		if total == 0 || (total == 1 && only == "") {
 			ui.Text(c, "No diff to show").FontSize(12).TextColor(pal.Faint).Padding(4, 8)
 			return
 		}
-		for i, line := range lines {
-			if i == patchShown {
-				ui.Text(c, strconv.Itoa(len(lines)-i)+" more lines").FontSize(11.5).TextColor(pal.Faint).Padding(2, 8)
+		shown := 0
+		for line := range strings.SplitSeq(text, "\n") {
+			if patchHeader(line) {
+				continue
+			}
+			if shown == patchShown {
+				ui.Text(c, strconv.Itoa(total-shown)+" more lines").FontSize(11.5).TextColor(pal.Faint).Padding(2, 8)
 				break
 			}
 			row := ui.Text(c, line).Font("monospace").FontSize(11.5).LineHeight(1.5).TextColor(pal.Text).
@@ -261,6 +273,7 @@ func patch(c *ui.Context, pal native.Palette, text string) {
 			case strings.HasPrefix(line, "-"):
 				row.Background(pal.DiffDelBg)
 			}
+			shown++
 		}
 	})
 }

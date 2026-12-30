@@ -4,8 +4,11 @@
 package search
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/binary"
 	"errors"
 	"os"
 	"path/filepath"
@@ -16,22 +19,44 @@ import (
 	dbstore "wada-desktop-go/internal/store"
 )
 
-var searchMigrations = []dbstore.Migration{{
-	Version: 1,
-	Up: func(ctx context.Context, tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `CREATE VIRTUAL TABLE IF NOT EXISTS entries_fts USING fts5(
-			session_id UNINDEXED,
-			workspace_id UNINDEXED,
-			entry_id UNINDEXED,
-			role UNINDEXED,
-			ts UNINDEXED,
-			title,
-			body,
-			tokenize='porter unicode61'
-		)`)
-		return err
+var searchMigrations = []dbstore.Migration{
+	{
+		Version: 1,
+		Up: func(ctx context.Context, tx *sql.Tx) error {
+			_, err := tx.ExecContext(ctx, `CREATE VIRTUAL TABLE IF NOT EXISTS entries_fts USING fts5(
+				session_id UNINDEXED,
+				workspace_id UNINDEXED,
+				entry_id UNINDEXED,
+				role UNINDEXED,
+				ts UNINDEXED,
+				title,
+				body,
+				tokenize='porter unicode61'
+			)`)
+			return err
+		},
 	},
-}}
+	{
+		// entries_fts's UNINDEXED session_id forces a full scan to find a
+		// session's rows, so an ordinary table maps each indexed row to its FTS
+		// rowid and content digest. The derived index is reindexed on startup.
+		Version: 2,
+		Up: func(ctx context.Context, tx *sql.Tx) error {
+			if _, err := tx.ExecContext(ctx, `CREATE TABLE entries_index (
+				session_id TEXT NOT NULL,
+				entry_id TEXT NOT NULL,
+				ord INTEGER NOT NULL,
+				fts_rowid INTEGER NOT NULL,
+				digest BLOB NOT NULL,
+				PRIMARY KEY (session_id, entry_id, ord)
+			) WITHOUT ROWID`); err != nil {
+				return err
+			}
+			_, err := tx.ExecContext(ctx, `DELETE FROM entries_fts`)
+			return err
+		},
+	},
+}
 
 // Entry is one committed message indexed into FTS5.
 type Entry struct {
@@ -101,7 +126,38 @@ func (idx *Index) Close() error {
 	return err
 }
 
-// ReplaceSession replaces all indexed entries for a session atomically.
+type rowKey struct {
+	entryID string
+	ord     int
+}
+
+type indexedRow struct {
+	rowid  int64
+	digest []byte
+}
+
+// sessionRows returns the index bookkeeping rows for one session.
+func sessionRows(ctx context.Context, tx *sql.Tx, sessionID string) (map[rowKey]indexedRow, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT entry_id, ord, fts_rowid, digest FROM entries_index WHERE session_id = ?`, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[rowKey]indexedRow{}
+	for rows.Next() {
+		var k rowKey
+		var r indexedRow
+		if err := rows.Scan(&k.entryID, &k.ord, &r.rowid, &r.digest); err != nil {
+			return nil, err
+		}
+		out[k] = r
+	}
+	return out, rows.Err()
+}
+
+// ReplaceSession replaces all indexed entries for a session atomically. Rows
+// whose content is unchanged are left in place, so appending to a conversation
+// indexes only the new message.
 func (idx *Index) ReplaceSession(ctx context.Context, sessionID string, entries []Entry) error {
 	if idx == nil || sessionID == "" {
 		return nil
@@ -115,27 +171,110 @@ func (idx *Index) ReplaceSession(ctx context.Context, sessionID string, entries 
 	if err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM entries_fts WHERE session_id = ?`, sessionID); err != nil {
-		_ = tx.Rollback()
-		return err
-	}
-	stmt, err := tx.PrepareContext(ctx, `INSERT INTO entries_fts (session_id, workspace_id, entry_id, role, ts, title, body) VALUES (?, ?, ?, ?, ?, ?, ?)`)
+	defer func() { _ = tx.Rollback() }()
+	existing, err := sessionRows(ctx, tx, sessionID)
 	if err != nil {
-		_ = tx.Rollback()
 		return err
 	}
-	defer stmt.Close()
+	type change struct {
+		key    rowKey
+		old    int64 // FTS rowid to delete first, or 0
+		insert bool
+		entry  Entry
+		body   string
+		digest [sha256.Size]byte
+	}
+	var changes []change
+	var buf []byte
+	ord := map[string]int{}
 	for _, e := range entries {
 		body := strings.TrimSpace(e.Body)
 		if body == "" {
 			continue
 		}
-		if _, err := stmt.ExecContext(ctx, sessionID, e.Workspace, e.EntryID, e.Role, e.Timestamp, e.Title, body); err != nil {
-			_ = tx.Rollback()
+		key := rowKey{e.EntryID, ord[e.EntryID]}
+		ord[e.EntryID]++
+		var digest [sha256.Size]byte
+		digest, buf = entryDigest(buf, e, body)
+		old, ok := existing[key]
+		if ok {
+			delete(existing, key)
+			if bytes.Equal(old.digest, digest[:]) {
+				continue
+			}
+			changes = append(changes, change{key: key, old: old.rowid, insert: true, entry: e, body: body, digest: digest})
+			continue
+		}
+		changes = append(changes, change{key: key, insert: true, entry: e, body: body, digest: digest})
+	}
+	for key, old := range existing {
+		changes = append(changes, change{key: key, old: old.rowid})
+	}
+	if len(changes) == 0 {
+		return nil
+	}
+	var delFTS, delRow, insFTS, insRow *sql.Stmt
+	defer func() {
+		for _, s := range []*sql.Stmt{delFTS, delRow, insFTS, insRow} {
+			if s != nil {
+				_ = s.Close()
+			}
+		}
+	}()
+	for _, c := range changes {
+		if c.old != 0 {
+			if delFTS == nil {
+				if delFTS, err = tx.PrepareContext(ctx, `DELETE FROM entries_fts WHERE rowid = ?`); err != nil {
+					return err
+				}
+				if delRow, err = tx.PrepareContext(ctx, `DELETE FROM entries_index WHERE session_id = ? AND entry_id = ? AND ord = ?`); err != nil {
+					return err
+				}
+			}
+			if _, err := delFTS.ExecContext(ctx, c.old); err != nil {
+				return err
+			}
+			if _, err := delRow.ExecContext(ctx, sessionID, c.key.entryID, c.key.ord); err != nil {
+				return err
+			}
+		}
+		if !c.insert {
+			continue
+		}
+		if insFTS == nil {
+			if insFTS, err = tx.PrepareContext(ctx, `INSERT INTO entries_fts (session_id, workspace_id, entry_id, role, ts, title, body) VALUES (?, ?, ?, ?, ?, ?, ?)`); err != nil {
+				return err
+			}
+			if insRow, err = tx.PrepareContext(ctx, `INSERT INTO entries_index (session_id, entry_id, ord, fts_rowid, digest) VALUES (?, ?, ?, ?, ?)`); err != nil {
+				return err
+			}
+		}
+		res, err := insFTS.ExecContext(ctx, sessionID, c.entry.Workspace, c.entry.EntryID, c.entry.Role, c.entry.Timestamp, c.entry.Title, c.body)
+		if err != nil {
+			return err
+		}
+		rowid, err := res.LastInsertId()
+		if err != nil {
+			return err
+		}
+		if _, err := insRow.ExecContext(ctx, sessionID, c.key.entryID, c.key.ord, rowid, c.digest[:]); err != nil {
 			return err
 		}
 	}
 	return tx.Commit()
+}
+
+// entryDigest hashes every stored field so unchanged entries can be skipped.
+func entryDigest(buf []byte, e Entry, body string) ([sha256.Size]byte, []byte) {
+	buf = buf[:0]
+	for _, s := range []string{e.Workspace, e.EntryID, e.Role, e.Title} {
+		buf = binary.LittleEndian.AppendUint64(buf, uint64(len(s)))
+		buf = append(buf, s...)
+	}
+	buf = binary.LittleEndian.AppendUint64(buf, uint64(e.Timestamp))
+	buf = binary.LittleEndian.AppendUint64(buf, uint64(len(body)))
+	buf = append(buf, body...)
+	return sha256.Sum256(buf), buf
 }
 
 // DeleteSession removes every indexed entry belonging to sessionID.
@@ -148,8 +287,31 @@ func (idx *Index) DeleteSession(ctx context.Context, sessionID string) error {
 	if idx.db == nil {
 		return nil
 	}
-	_, err := idx.db.ExecContext(ctx, `DELETE FROM entries_fts WHERE session_id = ?`, sessionID)
-	return err
+	tx, err := idx.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	existing, err := sessionRows(ctx, tx, sessionID)
+	if err != nil {
+		return err
+	}
+	if len(existing) > 0 {
+		del, err := tx.PrepareContext(ctx, `DELETE FROM entries_fts WHERE rowid = ?`)
+		if err != nil {
+			return err
+		}
+		defer del.Close()
+		for _, old := range existing {
+			if _, err := del.ExecContext(ctx, old.rowid); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM entries_index WHERE session_id = ?`, sessionID); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 // Search runs a sanitized FTS5 MATCH query and returns ranked snippet hits.

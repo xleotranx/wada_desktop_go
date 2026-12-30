@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"wada-desktop-go/internal/backend/dto"
-	gitpatch "wada-desktop-go/internal/backend/patch"
+	gitpatch "wada-desktop-go/internal/gitdiff"
 )
 
 func initTestRepo(t *testing.T) string {

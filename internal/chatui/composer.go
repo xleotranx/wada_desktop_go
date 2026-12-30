@@ -24,6 +24,13 @@ type ComposerOptions struct {
 
 type composerEnterKey struct{}
 
+// composerEnter is the composer's persistent Enter state: the flag a keydown
+// raises for the frame after it, and the handler that raises it.
+type composerEnter struct {
+	pending, composing bool
+	handle             func(ui.InputEvent) bool
+}
+
 // ComposerResult contains frame-local actions and dropped data.
 type ComposerResult struct {
 	Send, Stop bool
@@ -79,18 +86,21 @@ func Composer(c *ui.Context, draft *string, options ComposerOptions) (result Com
 				}
 			})
 		})
-		pending := ui.Local(input, composerEnterKey{}, func() bool { return false })
-		composing := input.Composing()
-		input.HandleInput(func(ev ui.InputEvent) bool {
-			if ev.Kind != ui.InputKeyDown || ev.Key != ui.KeyEnter || ev.Mods != 0 || composing {
-				return false
+		enter := ui.Local(input, composerEnterKey{}, func() composerEnter { return composerEnter{} })
+		enter.composing = input.Composing()
+		if enter.handle == nil {
+			enter.handle = func(ev ui.InputEvent) bool {
+				if ev.Kind != ui.InputKeyDown || ev.Key != ui.KeyEnter || ev.Mods != 0 || enter.composing {
+					return false
+				}
+				enter.pending = true
+				return true
 			}
-			*pending = true
-			return true
-		})
-		if *pending {
-			*pending = false
-			result.Send = result.Send || canSend && !composing
+		}
+		input.HandleInput(enter.handle)
+		if enter.pending {
+			enter.pending = false
+			result.Send = result.Send || canSend && !enter.composing
 		}
 		if options.AcceptFiles {
 			result.Dropped = card.DroppedFiles()

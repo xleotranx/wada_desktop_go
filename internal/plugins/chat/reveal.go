@@ -82,10 +82,10 @@ func wordEnd(text string, i int) int {
 // asks for the frame that shows the next ones. It returns whether that frame
 // is due, so that text arriving meanwhile needs none of its own.
 func (p *Plugin) pace(c *ui.Context) bool {
-	reduce := c.Preferences().ReduceMotion
 	if len(p.t.pacing) == 0 {
 		return false
 	}
+	reduce := c.Preferences().ReduceMotion
 	interval := time.Second / revealFPS
 	if !p.host.Foreground() {
 		interval = time.Second / revealIdleFPS

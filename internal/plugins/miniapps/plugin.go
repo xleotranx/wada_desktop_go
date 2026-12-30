@@ -129,12 +129,6 @@ func (h entryHost) Changed() {
 		if entry == nil || entry.app == nil || h.p.scope == nil {
 			return
 		}
-		state := entry.app.State()
-		raw, err := json.Marshal(state)
-		if err != nil || bytes.Equal(raw, entry.lastState) {
-			return
-		}
-		entry.lastState = raw
 		entry.dirty = true
 		entry.saveGen++
 		h.p.scheduleSave(h.id, entry.saveGen)
@@ -161,13 +155,19 @@ func (p *Plugin) scheduleSave(id string, gen int) {
 
 func (p *Plugin) flushSave(id string, gen int) {
 	cur := p.apps[id]
-	if cur == nil || (gen >= 0 && cur.saveGen != gen) || !cur.dirty || cur.saving || p.scope == nil {
+	if cur == nil || cur.app == nil || (gen >= 0 && cur.saveGen != gen) || !cur.dirty || cur.saving || p.scope == nil {
 		return
 	}
+	cur.dirty = false
+	raw, err := json.Marshal(cur.app.State())
+	if err != nil || bytes.Equal(raw, cur.lastState) {
+		return
+	}
+	prev := cur.lastState
+	cur.lastState = raw
 	cur.saving = true
-	payload := append([]byte(nil), cur.lastState...)
 	p.scope.Spawn(func(ctx context.Context) {
-		saved, err := p.svc.SetMiniAppState(ctx, id, payload)
+		saved, err := p.svc.SetMiniAppState(ctx, id, raw)
 		p.ctx.Post(func() {
 			c := p.apps[id]
 			if c == nil {
@@ -175,6 +175,7 @@ func (p *Plugin) flushSave(id string, gen int) {
 			}
 			c.saving = false
 			if err != nil {
+				c.lastState = prev
 				c.dirty = true
 				c.saveErr = "Could not save mini-app state: " + err.Error()
 				p.ctx.Invalidate()
@@ -183,9 +184,7 @@ func (p *Plugin) flushSave(id string, gen int) {
 			c.saveErr = ""
 			c.meta.Revision = saved.Revision
 			c.meta.UpdatedAt = saved.UpdatedAt
-			if bytes.Equal(c.lastState, payload) {
-				c.dirty = false
-			} else {
+			if c.dirty {
 				// Edits arrived while saving; flush them next.
 				p.flushSave(id, -1)
 			}

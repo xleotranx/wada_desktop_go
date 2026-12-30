@@ -71,3 +71,35 @@ func TestValidateSetAndClear(t *testing.T) {
 		t.Fatal("expected ValidateClear error for unknown key")
 	}
 }
+
+func TestServiceEffectiveReflectsWrites(t *testing.T) {
+	ctx := t.Context()
+	st, err := store.Open(ctx, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	s := NewService(st)
+	chain := Scopes{Project: "p1", Workspace: "w1", Session: "s1"}
+	if eff, err := s.Effective(ctx, chain); err != nil || eff.ModeDefault != "" {
+		t.Fatalf("initial = %+v, %v", eff, err)
+	}
+	if err := s.Set(ctx, store.ScopedConfigRow{ScopeKind: ScopeGlobal, Key: KeyModeDefault, Mode: ModeOverride, ValueJSON: `"ask"`}); err != nil {
+		t.Fatal(err)
+	}
+	if eff, err := s.Effective(ctx, chain); err != nil || eff.ModeDefault != "ask" {
+		t.Fatalf("after set = %+v, %v", eff, err)
+	}
+	if err := s.Set(ctx, store.ScopedConfigRow{ScopeKind: ScopeWorkspace, ScopeID: "w1", Key: KeyModeDefault, Mode: ModeOverride, ValueJSON: `"full"`}); err != nil {
+		t.Fatal(err)
+	}
+	if eff, err := s.Effective(ctx, chain); err != nil || eff.ModeDefault != "full" {
+		t.Fatalf("after second set = %+v, %v", eff, err)
+	}
+	if err := s.Clear(ctx, ScopeWorkspace, "w1", KeyModeDefault); err != nil {
+		t.Fatal(err)
+	}
+	if eff, err := s.Effective(ctx, chain); err != nil || eff.ModeDefault != "ask" {
+		t.Fatalf("after clear = %+v, %v", eff, err)
+	}
+}

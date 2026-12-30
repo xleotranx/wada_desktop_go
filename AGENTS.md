@@ -116,7 +116,6 @@ opens `internal/backend/host` over the data directory.
 - `search`: derived SQLite FTS5 message search index (`search.sqlite`).
 - `config`: 4-level scoped config cascade (`global` → `project` → `workspace` → `session`).
 - `ports`: authorized localhost port-forward manager for workspace service previews.
-- `patch`: line counting inside Git hunks for session and worktree diffs.
 - `dto`: backend request, response, and event types shared with the backend
   plugin.
 
@@ -208,6 +207,8 @@ Every feature lives here.
 
 - `agentstream`: posts ordered agent event batches to the UI thread with the
   background or quiet redraw policy.
+- `gitdiff`: counts lines inside Git hunks and parses batched
+  `git diff --numstat -z --patch` output into per-file counts and patches.
 - `chatui`: shared native transcript, composer, picker, and attachment widgets
   built on MyGo and `wada-kit/native`.
 - `icons`: Lucide SVG icon wrappers.

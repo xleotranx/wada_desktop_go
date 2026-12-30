@@ -43,7 +43,8 @@ func (p *Plugin) strip(c *ui.Context) {
 			c.Services().Invalidate()
 		}
 		p.shown = p.visibleInto(p.shown)
-		shown, hidden := fit(p.shown, p.active, width-newButtonWidth)
+		var shown, hidden []tabs.Tab
+		shown, hidden, p.fitted = fit(p.shown, p.active, width-newButtonWidth, p.fitted)
 		row.Children(func() {
 			for _, t := range shown {
 				c.Key(t.ID)
@@ -274,8 +275,9 @@ func (p *Plugin) spaceDot(c *ui.Context, pal native.Palette, folder string) {
 // its end and shows on the active tab, on hover and on focus; only the active
 // tab keeps room for it.
 func (p *Plugin) tab(c *ui.Context, pal native.Palette, t tabs.Tab) {
-	active := t.ID == p.active
-	b := ui.ButtonBase(c).Label(t.Title).MaxWidth(tabMaxWidth).MinWidth(tabMinWidth).Shrink(1).Height(tabHeight).
+	id, title := t.ID, t.Title
+	active := id == p.active
+	b := ui.ButtonBase(c).Label(title).MaxWidth(tabMaxWidth).MinWidth(tabMinWidth).Shrink(1).Height(tabHeight).
 		Radius(8).Cursor(ui.CursorPointer)
 	fill := pal.StripBg
 	switch {
@@ -288,7 +290,7 @@ func (p *Plugin) tab(c *ui.Context, pal native.Palette, t tabs.Tab) {
 	if fill != pal.StripBg {
 		b.Background(fill)
 	}
-	b.OnClick(func() { p.Select(t.ID) })
+	b.OnClick(func() { p.Select(id) })
 	b.ContextMenu(func(m *ui.Menu) { p.tabMenu(m, t) })
 	b.Children(func() {
 		end := float32(10)
@@ -301,10 +303,10 @@ func (p *Plugin) tab(c *ui.Context, pal native.Palette, t tabs.Tab) {
 			if active {
 				text = pal.Text
 			}
-			ui.Text(c, t.Title).FontSize(14).TextColor(text).Shrink(1).MinWidth(0).SingleLine().Ellipsis("…")
+			ui.Text(c, title).FontSize(14).TextColor(text).Shrink(1).MinWidth(0).SingleLine().Ellipsis("…")
 		})
 		c.Key("close")
-		x := ui.ButtonBase(c).Label("Close "+t.Title).Size(closeSize, closeSize).Radius(5).Center().
+		x := ui.ButtonBase(c).Label("Close "+title).Size(closeSize, closeSize).Radius(5).Center().
 			Absolute().Right(4).Top((tabHeight - closeSize) / 2).Background(fill).Cursor(ui.CursorPointer)
 		if x.Hovered() {
 			x.Background(pal.Selected)
@@ -313,7 +315,7 @@ func (p *Plugin) tab(c *ui.Context, pal native.Palette, t tabs.Tab) {
 		if !active && !b.Hovered() && !x.Focused() {
 			x.Opacity(0)
 		}
-		x.OnClick(func() { p.Close(t.ID) })
+		x.OnClick(func() { p.Close(id) })
 		x.Children(func() { ui.Icon(c, lucide.X()).FontSize(11).TextColor(pal.Muted) })
 	})
 }

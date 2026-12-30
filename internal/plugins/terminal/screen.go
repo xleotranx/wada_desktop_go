@@ -2,7 +2,6 @@
 package terminal
 
 import (
-	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -67,7 +66,7 @@ type screen struct {
 	scrollback []string
 
 	state   parseState
-	csiBuf  strings.Builder
+	csiBuf  []byte
 	utf8Buf []byte
 }
 
@@ -109,8 +108,8 @@ func (s *screen) Reset() {
 	s.savedGrid = nil
 	s.scrollback = nil
 	s.state = stateGround
-	s.csiBuf.Reset()
-	s.utf8Buf = nil
+	s.csiBuf = s.csiBuf[:0]
+	s.utf8Buf = s.utf8Buf[:0]
 	s.grid = makeCellGrid(s.cols, s.rows)
 }
 
@@ -157,13 +156,25 @@ func (s *screen) Write(p []byte) {
 	}
 	data := p
 	if len(s.utf8Buf) > 0 {
-		data = append(append([]byte{}, s.utf8Buf...), p...)
-		s.utf8Buf = nil
+		s.utf8Buf = append(s.utf8Buf, p...)
+		data = s.utf8Buf
+		s.utf8Buf = s.utf8Buf[:0]
 	}
 	for len(data) > 0 {
+		if s.state == stateGround {
+			i := 0
+			for i < len(data) && data[i] >= 0x20 && data[i] < 0x7f {
+				s.putRune(rune(data[i]))
+				i++
+			}
+			if i > 0 {
+				data = data[i:]
+				continue
+			}
+		}
 		r, size := utf8.DecodeRune(data)
 		if r == utf8.RuneError && size == 1 && !utf8.FullRune(data) && len(data) < utf8.UTFMax {
-			s.utf8Buf = append([]byte{}, data...)
+			s.utf8Buf = append(s.utf8Buf, data...)
 			return
 		}
 		data = data[size:]
@@ -200,7 +211,7 @@ func (s *screen) step(r rune) {
 		s.state = stateGround
 		switch r {
 		case '[':
-			s.csiBuf.Reset()
+			s.csiBuf = s.csiBuf[:0]
 			s.state = stateCSI
 		case ']', 'P', 'X', '^', '_':
 			// OSC, DCS, SOS, PM and APC strings run to BEL or ST unprinted.
@@ -229,17 +240,17 @@ func (s *screen) step(r rune) {
 	case stateCSI:
 		switch {
 		case r >= 0x40 && r <= 0x7e:
-			s.handleCSI(s.csiBuf.String(), r)
-			s.csiBuf.Reset()
+			s.handleCSI(s.csiBuf, r)
+			s.csiBuf = s.csiBuf[:0]
 			s.state = stateGround
 		case r == 0x1b:
-			s.csiBuf.Reset()
+			s.csiBuf = s.csiBuf[:0]
 			s.state = stateEsc
 		case r == 0x18 || r == 0x1a: // CAN and SUB abort the sequence
-			s.csiBuf.Reset()
+			s.csiBuf = s.csiBuf[:0]
 			s.state = stateGround
 		case r >= 0x20:
-			s.csiBuf.WriteRune(r)
+			s.csiBuf = utf8.AppendRune(s.csiBuf, r)
 		}
 	case stateOSC:
 		switch r {
@@ -289,8 +300,10 @@ func (s *screen) reverseIndex() {
 		s.cy--
 		return
 	}
+	last := s.grid[s.rows-1]
 	copy(s.grid[1:], s.grid[:s.rows-1])
-	s.grid[0] = blankRow(s.cols)
+	clearRowRange(last, 0, len(last))
+	s.grid[0] = last
 }
 
 func (s *screen) pushScrollback(row []cell) {
@@ -308,11 +321,13 @@ func (s *screen) lineFeed() {
 	if !s.altScreen && len(s.grid) > 0 {
 		s.pushScrollback(s.grid[0])
 	}
+	last := s.grid[0]
 	copy(s.grid, s.grid[1:])
-	s.grid[s.rows-1] = blankRow(s.cols)
+	clearRowRange(last, 0, len(last))
+	s.grid[s.rows-1] = last
 }
 
-func (s *screen) handleCSI(params string, cmd rune) {
+func (s *screen) handleCSI(params []byte, cmd rune) {
 	switch cmd {
 	case 'A':
 		s.cy = max(0, s.cy-csiParam(params, 0, 1))
@@ -380,13 +395,17 @@ func (s *screen) handleCSI(params string, cmd rune) {
 			if !s.altScreen && len(s.grid) > 0 {
 				s.pushScrollback(s.grid[0])
 			}
+			last := s.grid[0]
 			copy(s.grid, s.grid[1:])
-			s.grid[s.rows-1] = blankRow(s.cols)
+			clearRowRange(last, 0, len(last))
+			s.grid[s.rows-1] = last
 		}
 	case 'T':
 		for range min(csiParam(params, 0, 1), s.rows) {
+			last := s.grid[s.rows-1]
 			copy(s.grid[1:], s.grid[:s.rows-1])
-			s.grid[0] = blankRow(s.cols)
+			clearRowRange(last, 0, len(last))
+			s.grid[0] = last
 		}
 	case 's':
 		if privateParams(params) {
@@ -408,17 +427,20 @@ func (s *screen) handleCSI(params string, cmd rune) {
 	}
 }
 
-func (s *screen) handleSGR(params string) {
-	if params == "" {
+func (s *screen) handleSGR(params []byte) {
+	if len(params) == 0 {
 		s.reverse = false
 		return
 	}
-	parts := strings.Split(params, ";")
-	for i := 0; i < len(parts); i++ {
+	for i := 0; ; i++ {
+		part, ok := sgrPart(params, i)
+		if !ok {
+			break
+		}
 		code := 0
-		if parts[i] != "" {
-			v, err := strconv.Atoi(parts[i])
-			if err != nil {
+		if len(part) > 0 {
+			v, valid := parseScreenInt(part)
+			if !valid {
 				continue
 			}
 			code = v
@@ -431,15 +453,32 @@ func (s *screen) handleSGR(params string) {
 		case 27:
 			s.reverse = false
 		case 38, 48, 58:
-			if i+1 < len(parts) {
-				switch parts[i+1] {
-				case "5":
+			if next, ok := sgrPart(params, i+1); ok && len(next) == 1 {
+				switch next[0] {
+				case '5':
 					i += 2
-				case "2":
+				case '2':
 					i += 4
 				}
 			}
 		}
+	}
+}
+
+func sgrPart(params []byte, idx int) ([]byte, bool) {
+	start := 0
+	for n := 0; ; n++ {
+		end := start
+		for end < len(params) && params[end] != ';' {
+			end++
+		}
+		if n == idx {
+			return params[start:end], true
+		}
+		if end >= len(params) {
+			return nil, false
+		}
+		start = end + 1
 	}
 }
 
@@ -497,25 +536,46 @@ func (s *screen) deleteChars(n int) {
 	}
 }
 
-func (s *screen) setPrivateModes(params string, set bool) {
-	if !strings.HasPrefix(params, "?") {
+func (s *screen) setPrivateModes(params []byte, set bool) {
+	if len(params) == 0 || params[0] != '?' {
 		return
 	}
-	for mode := range strings.SplitSeq(strings.TrimPrefix(params, "?"), ";") {
-		switch mode {
-		case "1":
+	mode := func(rest []byte, want string) bool {
+		if len(rest) != len(want) {
+			return false
+		}
+		for i := 0; i < len(want); i++ {
+			if rest[i] != want[i] {
+				return false
+			}
+		}
+		return true
+	}
+	rest := params[1:]
+	for {
+		end := 0
+		for end < len(rest) && rest[end] != ';' {
+			end++
+		}
+		part := rest[:end]
+		switch {
+		case mode(part, "1"):
 			s.appCursor = set
-		case "25":
+		case mode(part, "25"):
 			s.cursorHidden = !set
-		case "2004":
+		case mode(part, "2004"):
 			s.bracketedPaste = set
-		case "47", "1047", "1049":
+		case mode(part, "47"), mode(part, "1047"), mode(part, "1049"):
 			if set {
 				s.enterAltScreen()
 			} else {
 				s.leaveAltScreen()
 			}
 		}
+		if end >= len(rest) {
+			return
+		}
+		rest = rest[end+1:]
 	}
 }
 
@@ -695,22 +755,77 @@ func (s *screen) PlainText() string {
 
 // privateParams reports a CSI sequence whose parameters start with a private
 // marker, which changes what its final byte means.
-func privateParams(params string) bool {
-	return params != "" && strings.ContainsRune("?<=>", rune(params[0]))
+func privateParams(params []byte) bool {
+	if len(params) == 0 {
+		return false
+	}
+	switch params[0] {
+	case '?', '<', '=', '>':
+		return true
+	}
+	return false
 }
 
-func csiParam(params string, idx, def int) int {
-	clean := strings.TrimPrefix(params, "?")
-	clean = strings.TrimPrefix(clean, ">")
-	parts := strings.Split(clean, ";")
-	if idx >= len(parts) || parts[idx] == "" {
-		return def
+func csiParam(params []byte, idx, def int) int {
+	if len(params) > 0 && params[0] == '?' {
+		params = params[1:]
 	}
-	v, err := strconv.Atoi(parts[idx])
-	if err != nil || v <= 0 {
-		return def
+	if len(params) > 0 && params[0] == '>' {
+		params = params[1:]
 	}
-	return v
+	start := 0
+	for n := 0; ; n++ {
+		end := start
+		for end < len(params) && params[end] != ';' {
+			end++
+		}
+		if n == idx {
+			if end == start {
+				return def
+			}
+			v, ok := parseScreenInt(params[start:end])
+			if !ok || v <= 0 {
+				return def
+			}
+			return v
+		}
+		if end >= len(params) {
+			return def
+		}
+		start = end + 1
+	}
+}
+
+func parseScreenInt(b []byte) (int, bool) {
+	if len(b) == 0 {
+		return 0, false
+	}
+	neg := false
+	i := 0
+	if b[0] == '+' || b[0] == '-' {
+		neg = b[0] == '-'
+		i++
+		if i == len(b) {
+			return 0, false
+		}
+	}
+	v := 0
+	maxInt := int(^uint(0) >> 1)
+	for ; i < len(b); i++ {
+		c := b[i]
+		if c < '0' || c > '9' {
+			return 0, false
+		}
+		d := int(c - '0')
+		if v > (maxInt-d)/10 {
+			return 0, false
+		}
+		v = v*10 + d
+	}
+	if neg {
+		return -v, true
+	}
+	return v, true
 }
 
 func clampInt(v, lo, hi int) int {

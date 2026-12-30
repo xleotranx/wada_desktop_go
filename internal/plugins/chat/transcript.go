@@ -200,6 +200,8 @@ func (t *transcript) apply(ev agent.Event) {
 			done.Kind, done.Name = r.tool.kind, cmp.Or(done.Name, r.tool.name)
 		}
 		r.tool = newToolRow(done, false)
+		t.invalidateEarlier(r)
+		t.folded.dirty = true
 		delete(t.started, ev.Tool.ID)
 	case agent.ApprovalRequested:
 		if ev.Approval.Settled {
@@ -281,6 +283,7 @@ func (t *transcript) settle() {
 		if r.tool != nil && r.tool.running {
 			r.tool.running = false
 			r.tool.label = toolLabel(agent.Tool{Kind: r.tool.kind, Name: r.tool.name}, false)
+			t.invalidateEarlier(r)
 		}
 	}
 	clear(t.live)
@@ -374,15 +377,23 @@ func toolLabel(tool agent.Tool, running bool) string {
 	return pick("Used ", "Using ") + cmp.Or(tool.Name, "tool")
 }
 
+// workFold is a finished turn's tool calls and the words between them,
+// folded under one header, with the header's summary kept from the fold.
+type workFold struct {
+	rows   []*row
+	label  string
+	failed bool
+}
+
 // item is one entry of the list the page draws: a row, or the work of a
 // finished turn folded under one header.
 type item struct {
 	row    *row
-	work   []*row // the turn's tool calls and the words between them
-	answer bool   // row is the final answer of a finished turn
-	// key identifies the item across frames; a fold takes its first row's
-	// id, negated so it never meets a row's.
-	key any
+	work   *workFold // the turn's folded work
+	answer bool      // row is the final answer of a finished turn
+	// key identifies the item across frames; a fold takes its first row,
+	// which is never a row of its own.
+	key *row
 }
 
 func (t *transcript) invalidateEarlier(r *row) {
@@ -442,25 +453,27 @@ func (t *transcript) foldInto(f *folding) {
 			}
 			if fold < 0 {
 				fold = len(out)
-				out = append(out, item{})
+				out = append(out, item{work: &workFold{}})
 			}
-			out[fold].work = append(out[fold].work, r)
+			out[fold].work.rows = append(out[fold].work.rows, r)
 		}
 		start = end
 	}
 	for i := first; i < len(out); i++ {
-		if out[i].work != nil {
-			out[i].key = -int64(out[i].work[0].id)
+		if w := out[i].work; w != nil {
+			out[i].key = w.rows[0]
+			w.label, w.failed = workSummary(w.rows)
 		} else {
-			out[i].key = out[i].row.id
+			out[i].key = out[i].row
 		}
 	}
 	f.items, f.rows, f.busy, f.dirty = out, len(t.rows), t.busy, false
 }
 
-// workLabel heads a fold with what the turn changed or broke; a turn that
-// only looked around is counted in steps.
-func workLabel(work []*row) string {
+// workSummary heads a fold with what the turn changed or broke; a turn that
+// only looked around is counted in steps. It also reports whether any call
+// failed.
+func workSummary(work []*row) (label string, anyFailed bool) {
 	var edits, commands, failed, calls int
 	for _, r := range work {
 		if r.kind != rowTool {
@@ -490,15 +503,19 @@ func workLabel(work []*row) string {
 	if len(parts) == 0 {
 		parts = append(parts, counted(calls, "step"))
 	}
-	return strings.Join(parts, " · ")
+	return strings.Join(parts, " · "), failed > 0
+}
+
+func workLabel(work []*row) string {
+	label, _ := workSummary(work)
+	return label
 }
 
 // workFailed reports that one of the turn's calls ended in an error or was
 // refused.
 func workFailed(work []*row) bool {
-	return slices.ContainsFunc(work, func(r *row) bool {
-		return r.kind == rowTool && r.tool.failed
-	})
+	_, failed := workSummary(work)
+	return failed
 }
 
 func counted(n int, noun string) string {

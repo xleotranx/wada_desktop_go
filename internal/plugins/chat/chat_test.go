@@ -842,17 +842,17 @@ func TestFinishedTurnFoldsItsWorkAboveTheAnswer(t *testing.T) {
 	tr.apply(textEvent(agent.TextEnded, "s", "", "Let me look."))
 	tr.apply(agent.Event{Kind: agent.ToolFinished, Session: "s", Tool: tool("a")})
 	tr.apply(agent.Event{Kind: agent.ToolFinished, Session: "s", Tool: tool("b")})
-	if items := tr.items(); len(items) != 2 || items[0].row.kind != rowUser || len(items[1].work) != 3 {
+	if items := tr.items(); len(items) != 2 || items[0].row.kind != rowUser || workLen(items[1]) != 3 {
 		t.Fatalf("turn in flight: %+v", items)
 	}
 	tr.apply(agent.Event{Kind: agent.TextEnded, Session: "s", Text: &agent.TextEvent{Message: "m", Ordinal: 1, Text: "The answer."}})
 	tr.apply(agent.Event{Kind: agent.TurnSucceeded, Session: "s"})
 	items := tr.items()
-	if len(items) != 3 || items[0].row.kind != rowUser || items[0].answer || len(items[1].work) != 3 ||
+	if len(items) != 3 || items[0].row.kind != rowUser || items[0].answer || workLen(items[1]) != 3 ||
 		items[2].row.text != "The answer." || !items[2].answer {
 		t.Fatalf("items %+v", items)
 	}
-	if label := workLabel(items[1].work); label != "2 steps" {
+	if label := workLabel(items[1].work.rows); label != "2 steps" {
 		t.Fatalf("label %q", label)
 	}
 }

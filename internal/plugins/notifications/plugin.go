@@ -62,6 +62,7 @@ func (p *Plugin) Setup(c *kernel.Context) error {
 	p.approvals = kernel.NewSetting(c, "approvals", true)
 	p.known = map[agent.SessionID]agent.Session{}
 	kernel.On(c, agent.Events, p.events)
+	kernel.On(c, agent.Deleted, func(id agent.SessionID) { delete(p.known, id) })
 	kernel.On(c, workspace.Changed, func(struct{}) { p.flush() })
 	kernel.On(c, shell.NoticeClicked, p.clicked)
 	return kernel.Contribute(c, settings.Sections, "notifications.section", 50, settings.Section{

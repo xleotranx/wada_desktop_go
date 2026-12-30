@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 
 	"wada-desktop-go/internal/backend/dto"
 	"wada-desktop-go/internal/backend/store"
@@ -192,6 +193,10 @@ func applyRow(out *Effective, row store.ScopedConfigRow, record func(key, kind, 
 // Service resolves scoped configuration directly over the local store.
 type Service struct {
 	store *store.Store
+
+	mu     sync.Mutex
+	rows   []store.ScopedConfigRow
+	loaded bool
 }
 
 // NewService creates a scoped config cascade resolver over st.
@@ -201,21 +206,51 @@ func NewService(st *store.Store) *Service {
 
 // Effective resolves the cascade for chain.
 func (s *Service) Effective(ctx context.Context, chain Scopes) (Effective, error) {
-	rows, err := s.store.ListScopedConfig(ctx)
+	rows, err := s.configRows(ctx)
 	if err != nil {
 		return Effective{}, err
 	}
 	return Resolve(rows, chain), nil
 }
 
+// configRows returns every stored entry, reading the table once until a
+// change invalidates it.
+func (s *Service) configRows(ctx context.Context) ([]store.ScopedConfigRow, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.loaded {
+		return s.rows, nil
+	}
+	rows, err := s.store.ListScopedConfig(ctx)
+	if err != nil {
+		return nil, err
+	}
+	s.rows, s.loaded = rows, true
+	return rows, nil
+}
+
+func (s *Service) invalidate() {
+	s.mu.Lock()
+	s.rows, s.loaded = nil, false
+	s.mu.Unlock()
+}
+
 // Set persists one entry at (scopeKind, scopeID, key).
 func (s *Service) Set(ctx context.Context, row store.ScopedConfigRow) error {
-	return s.store.SetScopedConfig(ctx, row)
+	if err := s.store.SetScopedConfig(ctx, row); err != nil {
+		return err
+	}
+	s.invalidate()
+	return nil
 }
 
 // Clear removes one entry at (scopeKind, scopeID, key).
 func (s *Service) Clear(ctx context.Context, scopeKind, scopeID, key string) error {
-	return s.store.DeleteScopedConfig(ctx, scopeKind, scopeID, key)
+	if err := s.store.DeleteScopedConfig(ctx, scopeKind, scopeID, key); err != nil {
+		return err
+	}
+	s.invalidate()
+	return nil
 }
 
 func validateScope(scopeKind, scopeID string) error {

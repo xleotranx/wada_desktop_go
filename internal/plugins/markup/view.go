@@ -227,8 +227,14 @@ func (p *Plugin) side(c *ui.Context, pal native.Palette, height float32, selecte
 		}
 		ui.Scroll(c.Key("marks")).FillWidth().Grow(1).MinHeight(0).Children(func() {
 			ui.Column(c).FillWidth().Gap(4).Children(func() {
-				for i, n := range numbers(p.marks) {
-					p.row(c, pal, n, p.marks[i], p.marks[i].ID == selected, busy)
+				n := 0
+				for _, m := range p.marks {
+					num := 0
+					if m.numbered() {
+						n++
+						num = n
+					}
+					p.row(c, pal, num, m, m.ID == selected, busy)
 				}
 			})
 		})

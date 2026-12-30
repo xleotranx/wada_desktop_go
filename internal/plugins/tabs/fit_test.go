@@ -23,7 +23,7 @@ func many(n int) []tabs.Tab {
 
 func TestFitKeepsEveryTabWhileThereIsRoom(t *testing.T) {
 	for _, width := range []float32{0, 12 * tabMinWidth} {
-		if shown, hidden := fit(many(12), "#0", width); len(shown) != 12 || hidden != nil {
+		if shown, hidden, _ := fit(many(12), "#0", width, nil); len(shown) != 12 || hidden != nil {
 			t.Fatalf("width %v: %d shown, %d hidden", width, len(shown), len(hidden))
 		}
 	}
@@ -31,7 +31,7 @@ func TestFitKeepsEveryTabWhileThereIsRoom(t *testing.T) {
 
 func TestFitMovesTabsIntoTheOverflowButNeverTheActiveOne(t *testing.T) {
 	width := float32(4*tabMinWidth + overflowWidth)
-	shown, hidden := fit(many(12), "#11", width)
+	shown, hidden, _ := fit(many(12), "#11", width, nil)
 	if len(shown) != 4 || len(hidden) != 8 || shown[3].ID != "#11" || hidden[0].ID != "#3" {
 		t.Fatalf("shown %v hidden %v", shown, hidden)
 	}
@@ -75,8 +75,13 @@ func TestANarrowStripStillReachesEveryTab(t *testing.T) {
 
 func BenchmarkOverflow(b *testing.B) {
 	list := many(500)
+	var buf []tabs.Tab
 	for b.Loop() {
-		fit(list, "#499", 800)
+		var shown, hidden []tabs.Tab
+		shown, hidden, buf = fit(list, "#499", 800, buf)
+		if len(shown) == 0 || len(hidden) == 0 {
+			b.Fatal("empty partition")
+		}
 	}
 }
 
@@ -86,7 +91,7 @@ func FuzzTabPartition(f *testing.F) {
 	f.Fuzz(func(t *testing.T, count, selected uint8, width uint16) {
 		list := many(int(count))
 		active := fmt.Sprintf("#%d", selected)
-		shown, hidden := fit(list, active, float32(width))
+		shown, hidden, _ := fit(list, active, float32(width), nil)
 		// The reference removes the last inactive tab until the strip fits.
 		want := slices.Clone(list)
 		var overflow []tabs.Tab

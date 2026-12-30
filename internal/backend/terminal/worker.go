@@ -1,6 +1,7 @@
 package terminal
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"crypto/rand"
@@ -41,10 +42,14 @@ type ipcFrame struct {
 	Error   string            `json:"error,omitempty"`
 }
 
-func writeIPCFrame(w io.Writer, f ipcFrame) error {
-	raw, err := json.Marshal(f)
-	if err != nil {
+func encodeIPCFrame(w io.Writer, f ipcFrame, buf *bytes.Buffer, enc *json.Encoder) error {
+	buf.Reset()
+	if err := enc.Encode(f); err != nil {
 		return err
+	}
+	raw := buf.Bytes()
+	if len(raw) > 0 && raw[len(raw)-1] == '\n' {
+		raw = raw[:len(raw)-1]
 	}
 	if len(raw) > maxIPCFrameBytes {
 		return errors.New("terminal ipc frame exceeds maximum size")
@@ -54,39 +59,58 @@ func writeIPCFrame(w io.Writer, f ipcFrame) error {
 	if _, err := w.Write(hdr[:]); err != nil {
 		return err
 	}
-	_, err = w.Write(raw)
+	_, err := w.Write(raw)
 	return err
 }
 
 func readIPCFrame(r io.Reader) (ipcFrame, error) {
+	f, _, err := readIPCFrameBuf(r, nil)
+	return f, err
+}
+
+func readIPCFrameBuf(r io.Reader, buf []byte) (ipcFrame, []byte, error) {
 	var hdr [4]byte
 	if _, err := io.ReadFull(r, hdr[:]); err != nil {
-		return ipcFrame{}, err
+		return ipcFrame{}, buf, err
 	}
 	sz := binary.BigEndian.Uint32(hdr[:])
 	if sz == 0 || sz > maxIPCFrameBytes {
-		return ipcFrame{}, errors.New("invalid terminal ipc frame size")
+		return ipcFrame{}, buf, errors.New("invalid terminal ipc frame size")
 	}
-	buf := make([]byte, sz)
+	if cap(buf) < int(sz) {
+		buf = make([]byte, sz)
+	} else {
+		buf = buf[:sz]
+	}
 	if _, err := io.ReadFull(r, buf); err != nil {
-		return ipcFrame{}, err
+		return ipcFrame{}, buf, err
 	}
 	var f ipcFrame
 	if err := json.Unmarshal(buf, &f); err != nil {
-		return ipcFrame{}, err
+		return ipcFrame{}, buf, err
 	}
-	return f, nil
+	if cap(buf) > 1<<20 {
+		buf = nil // don't pin a large snapshot frame in memory
+	} else {
+		buf = buf[:0]
+	}
+	return f, buf, nil
 }
 
 type workerConn struct {
 	conn    net.Conn
 	writeMu sync.Mutex
+	wbuf    bytes.Buffer
+	enc     *json.Encoder
 }
 
 func (c *workerConn) send(f ipcFrame) error {
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
-	return writeIPCFrame(c.conn, f)
+	if c.enc == nil {
+		c.enc = json.NewEncoder(&c.wbuf)
+	}
+	return encodeIPCFrame(c.conn, f, &c.wbuf, c.enc)
 }
 
 // inputQueueLen bounds a terminal's queued input writes. A shell that stops
@@ -239,7 +263,8 @@ func (w *Worker) shutdownAll() {
 func (w *Worker) serveConn(rawConn net.Conn) {
 	defer rawConn.Close()
 	_ = rawConn.SetReadDeadline(time.Now().Add(5 * time.Second))
-	hello, err := readIPCFrame(rawConn)
+	var readBuf []byte
+	hello, readBuf, err := readIPCFrameBuf(rawConn, readBuf)
 	if err != nil || hello.Type != "hello" || subtle.ConstantTimeCompare([]byte(hello.Secret), []byte(w.secret)) != 1 {
 		return
 	}
@@ -265,7 +290,8 @@ func (w *Worker) serveConn(rawConn net.Conn) {
 	}()
 
 	for {
-		req, err := readIPCFrame(rawConn)
+		req, buf, err := readIPCFrameBuf(rawConn, readBuf)
+		readBuf = buf
 		if err != nil {
 			return
 		}

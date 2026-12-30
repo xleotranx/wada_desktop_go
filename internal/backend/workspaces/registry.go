@@ -40,9 +40,11 @@ type Registry struct {
 	emitFn func(dto.Event)
 	now    func() int64
 
-	mu         sync.Mutex
-	projects   map[string]store.ProjectRow
-	workspaces map[string]store.WorkspaceRow
+	mu             sync.Mutex
+	projects       map[string]store.ProjectRow
+	workspaces     map[string]store.WorkspaceRow
+	activeByDir    map[string]string // dir -> active workspace ID
+	autoNamedCount int               // active workspaces waiting to be named
 }
 
 // Options configures Open.
@@ -63,12 +65,13 @@ func Open(ctx context.Context, st Store, opts Options) (*Registry, error) {
 		return nil, errors.New("workspaces: the inbox needs an absolute directory")
 	}
 	r := &Registry{
-		st:         st,
-		inbox:      filepath.Clean(opts.Inbox),
-		emitFn:     opts.Emit,
-		now:        opts.Now,
-		projects:   map[string]store.ProjectRow{},
-		workspaces: map[string]store.WorkspaceRow{},
+		st:          st,
+		inbox:       filepath.Clean(opts.Inbox),
+		emitFn:      opts.Emit,
+		now:         opts.Now,
+		projects:    map[string]store.ProjectRow{},
+		workspaces:  map[string]store.WorkspaceRow{},
+		activeByDir: map[string]string{},
 	}
 	if r.now == nil {
 		r.now = func() int64 { return time.Now().UnixMilli() }
@@ -86,6 +89,7 @@ func Open(ctx context.Context, st Store, opts Options) (*Registry, error) {
 		return nil, err
 	}
 	for _, w := range workspaces {
+		r.indexWorkspace(store.WorkspaceRow{}, w)
 		r.workspaces[w.ID] = w
 	}
 	if _, _, err := r.AddProject(ctx, r.inbox); err != nil {
@@ -177,12 +181,27 @@ func (r *Registry) at(dir string) (store.WorkspaceRow, bool) {
 }
 
 func (r *Registry) activeAt(dir string) (store.WorkspaceRow, bool) {
-	for _, w := range r.workspaces {
-		if w.Archived == 0 && w.Dir == dir {
-			return w, true
+	w, ok := r.workspaces[r.activeByDir[dir]]
+	return w, ok
+}
+
+// indexWorkspace updates the directory and auto-name indexes for a row
+// replacing old, which may be zero for a new row.
+func (r *Registry) indexWorkspace(old, w store.WorkspaceRow) {
+	if old.ID != "" {
+		if old.Archived == 0 && r.activeByDir[old.Dir] == old.ID {
+			delete(r.activeByDir, old.Dir)
+		}
+		if old.Archived == 0 && old.AutoName {
+			r.autoNamedCount--
 		}
 	}
-	return store.WorkspaceRow{}, false
+	if w.Archived == 0 {
+		r.activeByDir[w.Dir] = w.ID
+		if w.AutoName {
+			r.autoNamedCount++
+		}
+	}
 }
 
 func (r *Registry) activeProjectAt(root string) (store.ProjectRow, bool) {
@@ -528,6 +547,7 @@ func (r *Registry) put(ctx context.Context, ps []store.ProjectRow, ws []store.Wo
 		r.projects[p.ID] = p
 	}
 	for _, w := range ws {
+		r.indexWorkspace(r.workspaces[w.ID], w)
 		r.workspaces[w.ID] = w
 	}
 	return nil
@@ -588,10 +608,5 @@ func (r *Registry) autoNamed(dir string) (store.WorkspaceRow, bool) {
 func (r *Registry) HasAutoNamed() bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	for _, w := range r.workspaces {
-		if w.Archived == 0 && w.AutoName {
-			return true
-		}
-	}
-	return false
+	return r.autoNamedCount > 0
 }

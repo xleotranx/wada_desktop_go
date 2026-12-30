@@ -65,9 +65,17 @@ func (p *Plugin) refreshPreview() {
 	scope.Spawn(func(ctx context.Context) {
 		tick := time.NewTicker(time.Second)
 		defer tick.Stop()
+		last := ""
 		for {
 			if req, err := svc.PendingPreview(ctx, id); err == nil {
-				scope.Post(func() { p.receivePreview(req) })
+				cur := ""
+				if req != nil {
+					cur = req.ID
+				}
+				if cur != last {
+					last = cur
+					scope.Post(func() { p.receivePreview(req) })
+				}
 			}
 			select {
 			case <-ctx.Done():

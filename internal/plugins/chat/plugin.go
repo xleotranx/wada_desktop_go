@@ -59,6 +59,27 @@ type Plugin struct {
 	comp            completion
 	sel             selectionState
 	list            ui.ListState
+	pal             native.Palette
+	sessionKey      any
+	composerAttach  func(*ui.Context)
+	composerPaste   func(string) bool
+	itemKey         func(int) any
+	drawRow         func(ui.ListRow)
+	showLatest      func()
+	toggleChat      func()
+	toggleComposer  func()
+	workClicks      map[uint64]func()
+	footerCompact   bool
+	footerServices  ui.Services
+	footerCheck     func(*ui.Painter, ui.Rect)
+	shownOpts       []*kernel.Entry[chat.ComposerOption]
+	greetKey        greetingKey
+	greetTitle      string
+	greetDetail     string
+	hint            string
+	hintFirst       *kernel.Entry[chat.Completion]
+	hintN           int
+	hintSet         bool
 	// inbox is the user's choice to work without a folder in this new chat.
 	inbox    bool
 	expanded map[uint64]bool // tool calls opened to their detail
@@ -91,6 +112,41 @@ func (p *Plugin) Setup(c *kernel.Context) error {
 	p.agent = kernel.Require(c, agent.ServiceKey)
 	p.host = kernel.Require(c, shell.HostKey)
 	p.workOn = kernel.NewSetting(c, "work-panel", false)
+	p.composerAttach = p.composerAttachments
+	p.composerPaste = p.pasteText
+	p.itemKey = func(i int) any {
+		items := p.t.items()
+		if i == len(items) {
+			return "working"
+		}
+		return items[i].key
+	}
+	p.drawRow = func(r ui.ListRow) {
+		items := p.t.items()
+		if r.Index == len(items) {
+			column(r.Context).Children(func() { p.waiting(r.Context, p.pal) })
+			return
+		}
+		it := items[r.Index]
+		if it.work != nil {
+			p.workView(r.Context, p.pal, it.work)
+		} else {
+			p.rowView(r.Context, p.pal, it.row, it.answer)
+		}
+	}
+	p.showLatest = func() { p.list.ScrollToEnd() }
+	p.toggleChat = func() { p.chatOptions = !p.chatOptions }
+	p.toggleComposer = func() { p.composerOptions = !p.composerOptions }
+	p.footerCheck = func(_ *ui.Painter, bounds ui.Rect) {
+		// Geometry is committed after building. Rebuild once when the new
+		// layout crosses the breakpoint, including when a drawer opens.
+		if (bounds.W < 600) != p.footerCompact {
+			p.footerServices.Invalidate()
+		}
+	}
+	p.md.ShareSelection = true
+	p.md.OnLink = p.openLink
+	p.md.Reveal = &atOnce // pace paces the words
 	p.comp = newCompletion()
 	p.attempt = p.agent.Status().Attempt
 	p.switchTo(chat.Conversation{})
@@ -200,6 +256,7 @@ func (p *Plugin) switchTo(conv chat.Conversation) {
 		conv.DraftID = p.nextDraft
 	}
 	p.conv, p.sending, p.draft = conv, false, ""
+	p.sessionKey = conv.Session
 	p.inbox = false
 	p.replacing, p.replacingFiles = false, false
 	p.comp, p.sel = newCompletion(), selectionState{}
@@ -400,6 +457,7 @@ func (p *Plugin) send() {
 		// The folder stays the one chosen, so a next chat and its tab group
 		// keep to it even when the backend names its default.
 		p.conv.Session, p.conv.Model, p.conv.Starting = s.ID, s.Model, false
+		p.sessionKey = s.ID
 		kernel.Emit(p.ctx, chat.Changed, p.conv)
 		kernel.Emit(p.ctx, chat.Started, started)
 		if err != nil {
@@ -479,6 +537,7 @@ func (p *Plugin) rewindAndDeliver(d chat.Draft) {
 		}
 		if next != id {
 			p.conv.Session = next
+			p.sessionKey = next
 			kernel.Emit(p.ctx, chat.Changed, p.conv)
 			kernel.Emit(p.ctx, chat.Started, p.conv)
 			p.host.Toast(ui.Toast{Title: "Continued in a new conversation",

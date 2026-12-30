@@ -42,6 +42,70 @@ func (t *transcript) fold() []item {
 	return f.items
 }
 
+func workLen(it item) int {
+	if it.work == nil {
+		return 0
+	}
+	return len(it.work.rows)
+}
+
+func TestReadSumTracksEveryMessageField(t *testing.T) {
+	messages := []agent.Message{{
+		ID: "m1", Role: agent.RoleAssistant, Text: "hi",
+		Files: []agent.File{{Name: "a.txt", MIME: "text/plain", Data: []byte("a")}},
+		Parts: []agent.Part{{Kind: agent.PartTool, Tool: &agent.Tool{
+			ID: "t1", Name: "shell", Kind: agent.ToolShell, Command: "ls",
+			Output: []string{"a", "b"}, Status: "completed", Exit: 1, Truncated: true,
+		}}},
+		Model: agent.ModelRef{Provider: "p", ID: "m", Variant: "v"},
+		Cost:  1.5, Tokens: agent.Tokens{Input: 1, Output: 2, Reasoning: 3, CacheRead: 4, CacheWrite: 5},
+	}}
+	base := readSum(messages)
+	if again := readSum(messages); again != base {
+		t.Fatalf("same messages summed %d then %d", base, again)
+	}
+	changed := []func(*agent.Message){
+		func(m *agent.Message) { m.ID = "m2" },
+		func(m *agent.Message) { m.Role = agent.RoleUser },
+		func(m *agent.Message) { m.Text = "bye" },
+		func(m *agent.Message) { m.Files[0].Name = "b.txt" },
+		func(m *agent.Message) { m.Files[0].MIME = "image/png" },
+		func(m *agent.Message) { m.Files[0].Data = []byte("b") },
+		func(m *agent.Message) { m.Parts[0].Kind = agent.PartText },
+		func(m *agent.Message) { m.Parts[0].Text = "x" },
+		func(m *agent.Message) { m.Parts[0].Tool.ID = "t2" },
+		func(m *agent.Message) { m.Parts[0].Tool.Name = "read" },
+		func(m *agent.Message) { m.Parts[0].Tool.Kind = agent.ToolRead },
+		func(m *agent.Message) { m.Parts[0].Tool.Command = "cat" },
+		func(m *agent.Message) { m.Parts[0].Tool.Output = []string{"a"} },
+		func(m *agent.Message) { m.Parts[0].Tool.Status = "failed" },
+		func(m *agent.Message) { m.Parts[0].Tool.Exit = 2 },
+		func(m *agent.Message) { m.Parts[0].Tool.Truncated = false },
+		func(m *agent.Message) { m.Parts[0].Tool = nil },
+		func(m *agent.Message) { m.Model.Provider = "q" },
+		func(m *agent.Message) { m.Model.ID = "n" },
+		func(m *agent.Message) { m.Model.Variant = "w" },
+		func(m *agent.Message) { m.Cost = 2.5 },
+		func(m *agent.Message) { m.Tokens.Input = 9 },
+		func(m *agent.Message) { m.Tokens.Output = 9 },
+		func(m *agent.Message) { m.Tokens.Reasoning = 9 },
+		func(m *agent.Message) { m.Tokens.CacheRead = 9 },
+		func(m *agent.Message) { m.Tokens.CacheWrite = 9 },
+	}
+	for i, change := range changed {
+		copy := slices.Clone(messages)
+		copy[0].Files = slices.Clone(copy[0].Files)
+		copy[0].Parts = slices.Clone(copy[0].Parts)
+		tool := *copy[0].Parts[0].Tool
+		tool.Output = slices.Clone(tool.Output)
+		copy[0].Parts[0].Tool = &tool
+		change(&copy[0])
+		if got := readSum(copy); got == base {
+			t.Fatalf("change %d summed as unchanged", i)
+		}
+	}
+}
+
 // The folded items are built again only when what folding reads changes:
 // words streaming into a row reuse them, a row added, a row changing kind,
 // a row removed or the turn settling builds them anew.
@@ -91,7 +155,7 @@ func TestItemsAreReusedUntilTheShapeChanges(t *testing.T) {
 			t.Fatalf("%s: %d items kept, %d built afresh", s.name, len(got), len(fresh))
 		}
 		for i := range fresh {
-			if fresh[i].key != got[i].key || fresh[i].row != got[i].row || len(fresh[i].work) != len(got[i].work) {
+			if fresh[i].key != got[i].key || fresh[i].row != got[i].row || workLen(fresh[i]) != workLen(got[i]) {
 				t.Fatalf("%s: item %d differs from one built afresh", s.name, i)
 			}
 		}

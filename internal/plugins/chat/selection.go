@@ -84,8 +84,9 @@ func (p *Plugin) selectionPopover(c *ui.Context, pal native.Palette, list ui.Ele
 		s.done = true
 	}
 	pop.Children(func() {
-		for _, e := range actions {
-			c.Key(e.ID)
+		for i := range actions {
+			e := actions[i]
+			c.Key(&actions[i])
 			popoverButton(c, pal, e.Value.Title, e.Value.Icon, func() {
 				s.done = true
 				kernel.Invoke(p.ctx, e, func(a chat.SelectionAction) { a.Run(sel) })

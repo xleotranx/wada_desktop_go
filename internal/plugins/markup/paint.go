@@ -91,11 +91,12 @@ func paintMarks(p *ui.Painter, pal native.Palette, marks []mark, r ui.Rect, w, h
 		case pin, highlight, redact:
 		}
 	}
-	for i, n := range numbers(marks) {
-		if n == 0 {
+	n := 0
+	for _, m := range marks {
+		if !m.numbered() {
 			continue
 		}
-		m := marks[i]
+		n++
 		ink, radius := inkOf(pal.Inks, m), m.radius(w, h)*k
 		bx, by := m.badgeAt(w, h)
 		cx, cy := r.X+bx*k, r.Y+by*k
@@ -181,22 +182,44 @@ func exportPNG(ctx context.Context, source image.Image, marks []mark, pal native
 // downscale averages img down to w×h pixels, as a backend sending it
 // smaller shows it, for the editor's view of what the model sees.
 func downscale(img image.Image, w, h int) *image.RGBA {
-	src := image.NewRGBA(image.Rect(0, 0, img.Bounds().Dx(), img.Bounds().Dy()))
-	draw.Draw(src, src.Bounds(), img, img.Bounds().Min, draw.Src)
-	sw, sh := src.Bounds().Dx(), src.Bounds().Dy()
+	bounds := img.Bounds()
+	sw, sh := bounds.Dx(), bounds.Dy()
 	dst := image.NewRGBA(image.Rect(0, 0, w, h))
+	var pix []byte
+	var stride int
+	nrgba := false
+	switch src := img.(type) {
+	case *image.RGBA:
+		pix, stride = src.Pix, src.Stride
+	case *image.NRGBA:
+		pix, stride, nrgba = src.Pix, src.Stride, true
+	default:
+		rgba := image.NewRGBA(image.Rect(0, 0, sw, sh))
+		draw.Draw(rgba, rgba.Bounds(), img, bounds.Min, draw.Src)
+		pix, stride = rgba.Pix, rgba.Stride
+	}
 	for y := range h {
 		y0, y1 := y*sh/h, max(y*sh/h+1, (y+1)*sh/h)
 		for x := range w {
 			x0, x1 := x*sw/w, max(x*sw/w+1, (x+1)*sw/w)
 			var sum [4]int
 			for sy := y0; sy < y1; sy++ {
-				row := src.Pix[sy*src.Stride+x0*4 : sy*src.Stride+x1*4]
-				for i := 0; i < len(row); i += 4 {
-					sum[0] += int(row[i])
-					sum[1] += int(row[i+1])
-					sum[2] += int(row[i+2])
-					sum[3] += int(row[i+3])
+				row := pix[sy*stride+x0*4 : sy*stride+x1*4]
+				if nrgba {
+					for i := 0; i < len(row); i += 4 {
+						a := int(row[i+3])
+						sum[0] += int(row[i]) * a / 255
+						sum[1] += int(row[i+1]) * a / 255
+						sum[2] += int(row[i+2]) * a / 255
+						sum[3] += a
+					}
+				} else {
+					for i := 0; i < len(row); i += 4 {
+						sum[0] += int(row[i])
+						sum[1] += int(row[i+1])
+						sum[2] += int(row[i+2])
+						sum[3] += int(row[i+3])
+					}
 				}
 			}
 			n := (x1 - x0) * (y1 - y0)

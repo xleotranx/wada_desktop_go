@@ -92,8 +92,8 @@ type point struct{ X, Y float32 }
 
 // mark is one annotation. Its number is its place among the numbered marks;
 // ID is stable across moves, undo and reordering, and keys its note.
-// Points, of a freehand line only, are never changed in place, so undo
-// steps can share them.
+// A freehand line being drawn appends to its own Points; once in marks its
+// Points are never changed in place, so undo steps can share them.
 type mark struct {
 	ID     uint64
 	Kind   kind
@@ -205,12 +205,12 @@ func (m mark) moved(d point) mark {
 	return m
 }
 
-// extended adds a point to a freehand line, widening its bounds.
+// extended adds a point to a freehand line being drawn, widening its bounds.
 func (m mark) extended(at point) mark {
 	if len(m.Points) >= maxPoints {
 		return m
 	}
-	m.Points = append(m.Points[:len(m.Points):len(m.Points)], at)
+	m.Points = append(m.Points, at)
 	m.A = point{min(m.A.X, at.X), min(m.A.Y, at.Y)}
 	m.B = point{max(m.B.X, at.X), max(m.B.Y, at.Y)}
 	return m

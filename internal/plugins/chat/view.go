@@ -23,7 +23,8 @@ import (
 // its focus when the first message moves it to the foot of the page.
 func (p *Plugin) view(c *ui.Context) {
 	pal := native.PaletteFor(c)
-	p.prepareMarkdown(c, pal)
+	p.pal = pal
+	p.prepareMarkdown(pal)
 	p.frameDue = p.pace(c)
 	blank := len(p.t.rows) == 0 && !p.working() && !p.loading.Running()
 	var work []kernel.Entry[chat.WorkSection]
@@ -36,8 +37,9 @@ func (p *Plugin) view(c *ui.Context) {
 		if len(work) > 0 {
 			p.work(c, pal, work)
 		}
-		for _, e := range drawers {
-			c.Key(e.ID)
+		for i := range drawers {
+			e := drawers[i]
+			c.Key(&drawers[i]) // the pointer keys the cached entry without boxing its ID
 			kernel.Invoke(p.ctx, e, func(v shell.View) { v.Render(c) })
 		}
 	})
@@ -89,12 +91,9 @@ func (p *Plugin) working() bool {
 	return p.running() && !p.t.streaming() && !p.t.waitingApproval()
 }
 
-func (p *Plugin) prepareMarkdown(c *ui.Context, pal native.Palette) {
+func (p *Plugin) prepareMarkdown(pal native.Palette) {
 	p.mdTheme = native.MarkdownTheme(pal)
 	p.md.Theme = &p.mdTheme
-	p.md.ShareSelection = true
-	p.md.OnLink = p.openLink
-	p.md.Reveal = &atOnce // pace paces the words
 }
 
 func (p *Plugin) openLink(url string) {
@@ -104,57 +103,50 @@ func (p *Plugin) openLink(url string) {
 	}
 }
 
+// greetingKey is what the greeting's title and detail depend on.
+type greetingKey struct {
+	session   agent.SessionID
+	directory string
+	inbox     bool
+}
+
 // greeting stands over the composer of a chat with nothing in it yet.
 func (p *Plugin) greeting(c *ui.Context, pal native.Palette) {
 	ui.Column(c).FillWidth().AlignItems(ui.Center).Gap(14).Padding(24, 24, 22, 24).Children(func() {
 		ui.Box(c).Size(44, 44).Radius(13).Center().Background(pal.Orange.Alpha(.12)).Children(func() {
 			ui.Icon(c, lucide.Sparkles()).FontSize(21).TextColor(pal.Orange)
 		})
-		title, detail := "What should we work on?", "Ask anything, or pick a folder so the agent can read and write there."
-		switch {
-		case p.conv.Session != "":
-			title, detail = "This conversation is empty", "Send a message to pick it up."
-		case p.conv.Directory != "":
-			detail = "Working in " + native.Tilde(p.conv.Directory)
-		case p.inbox:
-			detail = "No folder selected. Wada answers in its Inbox, without your work files."
+		if key := (greetingKey{p.conv.Session, p.conv.Directory, p.inbox}); key != p.greetKey || p.greetDetail == "" {
+			p.greetKey = key
+			p.greetTitle, p.greetDetail = "What should we work on?", "Ask anything, or pick a folder so the agent can read and write there."
+			switch {
+			case p.conv.Session != "":
+				p.greetTitle, p.greetDetail = "This conversation is empty", "Send a message to pick it up."
+			case p.conv.Directory != "":
+				p.greetDetail = "Working in " + native.Tilde(p.conv.Directory)
+			case p.inbox:
+				p.greetDetail = "No folder selected. Wada answers in its Inbox, without your work files."
+			}
 		}
 		ui.Column(c).AlignItems(ui.Center).Gap(6).Children(func() {
-			ui.Text(c, title).FontSize(24).FontWeight(600).TextColor(pal.Text)
-			ui.Text(c, detail).FontSize(13).TextColor(pal.Muted).SingleLine().Ellipsis("…")
+			ui.Text(c, p.greetTitle).FontSize(24).FontWeight(600).TextColor(pal.Text)
+			ui.Text(c, p.greetDetail).FontSize(13).TextColor(pal.Muted).SingleLine().Ellipsis("…")
 		})
 	})
 }
 
 func (p *Plugin) transcriptView(c *ui.Context, pal native.Palette) {
-	items := p.t.items()
-	count := len(items)
+	count := len(p.t.items())
 	if p.working() {
 		count++
 	}
-	list := ui.List(c.Key(p.conv.Session), &p.list, count).Fill().Selectable().Padding(26, 24, 18, 24).Gap(13).
-		ItemKey(func(i int) any {
-			if i == len(items) {
-				return "working"
-			}
-			return items[i].key
-		}).
-		Rows(func(r ui.ListRow) {
-			if r.Index == len(items) {
-				column(r.Context).Children(func() { p.waiting(r.Context, pal) })
-				return
-			}
-			it := items[r.Index]
-			if it.work != nil {
-				p.workView(r.Context, pal, it.work)
-			} else {
-				p.rowView(r.Context, pal, it.row, it.answer)
-			}
-		})
+	list := ui.List(c.Key(p.sessionKey), &p.list, count).Fill().Selectable().Padding(26, 24, 18, 24).Gap(13).
+		ItemKey(p.itemKey).
+		Rows(p.drawRow)
 	p.selectionPopover(c, pal, list)
 	if !p.list.AtEnd() {
 		ui.Row(c).Absolute().Left(0).Right(0).Bottom(12).Justify(ui.Center).Children(func() {
-			native.Button(c, "Latest", native.ButtonSecondary).Label("Jump to latest").Height(28).Radius(14).OnClick(func() { p.list.ScrollToEnd() })
+			native.Button(c, "Latest", native.ButtonSecondary).Label("Jump to latest").Height(28).Radius(14).OnClick(p.showLatest)
 		})
 	}
 }
@@ -210,8 +202,12 @@ func (p *Plugin) rowView(c *ui.Context, pal native.Palette, r *row, answer bool)
 	block := column(c)
 	copyable := (r.kind == rowUser || answer) && strings.TrimSpace(r.text) != ""
 	// The last message can be retried or edited, taking its turn back.
-	replaceable := copyable && r.kind == rowUser && !p.replacing && p.canReplace() &&
-		p.t.lastUser() >= 0 && p.t.rows[p.t.lastUser()] == r
+	replaceable := false
+	if copyable && r.kind == rowUser && !p.replacing && p.canReplace() {
+		if i := p.t.lastUser(); i >= 0 && p.t.rows[i] == r {
+			replaceable = true
+		}
+	}
 	showCopy := copyable && (block.Hovered() || block.FocusWithin())
 	block.Children(func() {
 		switch r.kind {
@@ -247,15 +243,17 @@ func (p *Plugin) rowView(c *ui.Context, pal native.Palette, r *row, answer bool)
 			ui.Text(c, r.text).FontSize(13).LineHeight(1.45).TextColor(pal.Faint)
 		}
 		if copyable {
+			if !showCopy {
+				// Keep the action row's height so showing it on hover moves nothing.
+				ui.Box(c).FillWidth().Height(24).Invisible()
+				return
+			}
 			justify := ui.Start
 			if r.kind == rowUser {
 				justify = ui.End
 			}
-			actions := ui.Row(c).FillWidth().Justify(justify)
-			if !showCopy {
-				actions.Invisible()
-			}
-			actions.Gap(2).Children(func() {
+			actions := ui.Row(c).FillWidth().Justify(justify).Gap(2)
+			actions.Children(func() {
 				if replaceable {
 					if len(r.files) == 0 {
 						c.Key("retry")
@@ -294,13 +292,21 @@ func (p *Plugin) copy(text string) {
 
 // workView folds a finished turn's steps under one quiet header; opened, it
 // shows them as they were.
-func (p *Plugin) workView(c *ui.Context, pal native.Palette, work []*row) {
-	id := work[0].id
+func (p *Plugin) workView(c *ui.Context, pal native.Palette, work *workFold) {
+	id := work.rows[0].id
 	open := p.worked[id]
+	click := p.workClicks[id]
+	if click == nil {
+		if p.workClicks == nil {
+			p.workClicks = map[uint64]func(){}
+		}
+		click = func() { p.worked[id] = !p.worked[id] }
+		p.workClicks[id] = click
+	}
 	column(c).Gap(6).Children(func() {
-		label := workLabel(work)
+		label := work.label
 		color := pal.Muted
-		if workFailed(work) {
+		if work.failed {
 			color = pal.Danger
 		}
 		head := ui.ButtonBase(c).Label(label).Height(28).Radius(6).Padding(0, 6).
@@ -308,7 +314,7 @@ func (p *Plugin) workView(c *ui.Context, pal native.Palette, work []*row) {
 		if head.Hovered() {
 			head.Background(pal.Hover)
 		}
-		head.OnClick(func() { p.worked[id] = !p.worked[id] })
+		head.OnClick(click)
 		head.Children(func() {
 			ui.Text(c, label).FontSize(12.5).TextColor(color).SingleLine()
 			chev := lucide.ChevronRight()
@@ -320,7 +326,7 @@ func (p *Plugin) workView(c *ui.Context, pal native.Palette, work []*row) {
 		ui.Box(c).FillWidth().Height(1).Background(pal.Hairline)
 		if open {
 			ui.Column(c).FillWidth().Gap(13).Padding(4, 0, 0, 0).Children(func() {
-				for _, r := range work {
+				for _, r := range work.rows {
 					c.Key(r.id)
 					p.rowView(c, pal, r, false)
 				}
@@ -458,19 +464,21 @@ func (p *Plugin) composer(c *ui.Context, pal native.Palette) {
 				p.editBanner(c, pal)
 			}
 			p.completionList(c, pal)
-			var shown []kernel.Entry[chat.StripView]
-			for _, e := range strip {
+			var shown []*kernel.Entry[chat.StripView]
+			for i := range strip {
+				e := strip[i]
 				kernel.Invoke(p.ctx, e, func(v chat.StripView) {
 					if v.Shown == nil || v.Shown() {
-						shown = append(shown, e)
+						shown = append(shown, &strip[i])
 					}
 				})
 			}
 			if len(shown) > 0 {
 				c.Key("composer-strip")
 				ui.Row(c).FillWidth().Gap(6).Margin(0, 0, 6, 0).Wrap().Children(func() {
-					for _, e := range shown {
-						c.Key(e.ID)
+					for _, ep := range shown {
+						e := *ep
+						c.Key(ep)
 						kernel.Invoke(p.ctx, e, func(v chat.StripView) { v.Render(c) })
 					}
 				})
@@ -484,23 +492,11 @@ func (p *Plugin) composer(c *ui.Context, pal native.Palette) {
 				Running: p.running(), SendDisabled: p.agent.Status().State != agent.Ready || p.loading.Running(),
 			}
 			if len(attachments) > 0 {
-				options.Attachments = func(c *ui.Context) {
-					for _, e := range attachments {
-						kernel.Invoke(p.ctx, e, func(v shell.View) { v.Render(c) })
-					}
-				}
+				options.Attachments = p.composerAttach
 			}
 			options.AcceptFiles = len(drops) > 0
 			if len(pastes) > 0 {
-				options.OnPaste = func(text string) bool {
-					took := false
-					for _, e := range pastes {
-						if !took {
-							kernel.Invoke(p.ctx, e, func(paste func(string) bool) { took = paste(text) })
-						}
-					}
-					return took
-				}
+				options.OnPaste = p.composerPaste
 			}
 			result, input, card := onechat.Composer(c, &p.draft, options)
 			p.composerFooter(c, pal, accessories, chatOpts, trailing)
@@ -539,14 +535,16 @@ func (p *Plugin) composer(c *ui.Context, pal native.Palette) {
 // footer width follows the chat pane, including drawers and the work panel.
 func (p *Plugin) composerFooter(c *ui.Context, pal native.Palette, accessories []kernel.Entry[shell.View], chatOpts []kernel.Entry[chat.ComposerOption], trailing []kernel.Entry[shell.View]) {
 	width := p.footer.Bounds(c).W
-	compact := width == 0 || width < 600
-	services := c.Services()
-	var shownOpts []kernel.Entry[chat.ComposerOption]
+	p.footerCompact = width == 0 || width < 600
+	compact := p.footerCompact
+	p.footerServices = c.Services()
+	shownOpts := p.shownOpts[:0]
 	var badges []string
-	for _, e := range chatOpts {
+	for i := range chatOpts {
+		e := chatOpts[i]
 		kernel.Invoke(p.ctx, e, func(o chat.ComposerOption) {
 			if o.Shown == nil || o.Shown() {
-				shownOpts = append(shownOpts, e)
+				shownOpts = append(shownOpts, &chatOpts[i])
 				if o.Active != nil {
 					if label := strings.TrimSpace(o.Active()); label != "" {
 						badges = append(badges, label)
@@ -555,16 +553,19 @@ func (p *Plugin) composerFooter(c *ui.Context, pal native.Palette, accessories [
 			}
 		})
 	}
+	p.shownOpts = shownOpts
 	render := func(entries []kernel.Entry[shell.View]) {
-		for _, e := range entries {
-			c.Key(e.ID)
+		for i := range entries {
+			e := entries[i]
+			c.Key(&entries[i]) // the pointer keys the cached entry without boxing its ID
 			kernel.Invoke(p.ctx, e, func(v shell.View) { v.Render(c) })
 		}
 	}
 	renderOptions := func(c *ui.Context) {
 		ui.Column(c).FillWidth().Gap(8).Children(func() {
-			for _, e := range shownOpts {
-				c.Key(e.ID)
+			for _, ep := range shownOpts {
+				e := *ep
+				c.Key(ep)
 				kernel.Invoke(p.ctx, e, func(o chat.ComposerOption) {
 					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
 						// The title keeps its width; the control, such as the
@@ -580,13 +581,7 @@ func (p *Plugin) composerFooter(c *ui.Context, pal native.Palette, accessories [
 		})
 	}
 	ui.Row(c.Key("settings")).Bind(&p.footer).FillWidth().MinWidth(0).MinHeight(32).Wrap().Shrink(0).Padding(4, 0, 0, 0).AlignItems(ui.Center).Gap(6).
-		DrawOver(func(_ *ui.Painter, bounds ui.Rect) {
-			// Geometry is committed after building. Rebuild once when the new
-			// layout crosses the breakpoint, including when a drawer opens.
-			if (bounds.W < 600) != compact {
-				services.Invalidate()
-			}
-		}).Children(func() {
+		DrawOver(p.footerCheck).Children(func() {
 		if !compact {
 			render(accessories)
 			if len(shownOpts) > 0 {
@@ -598,7 +593,7 @@ func (p *Plugin) composerFooter(c *ui.Context, pal native.Palette, accessories [
 				} else {
 					trigger = onechat.IconAction(c.Key("chat-options"), "Chat options", lucide.SlidersHorizontal)
 				}
-				trigger.OnClick(func() { p.chatOptions = !p.chatOptions })
+				trigger.OnClick(p.toggleChat)
 				native.Popover(c, trigger, &p.chatOptions, func(panel ui.Element) {
 					panel.Label("Chat options").Width(300).Children(func() {
 						renderOptions(c)
@@ -610,7 +605,7 @@ func (p *Plugin) composerFooter(c *ui.Context, pal native.Palette, accessories [
 		render(kernel.Items(p.ctx, chat.ComposerPrimary))
 		if compact && len(accessories)+len(shownOpts)+len(trailing) > 0 {
 			trigger := onechat.IconAction(c.Key("overflow"), "More composer options", lucide.Ellipsis)
-			trigger.OnClick(func() { p.composerOptions = !p.composerOptions })
+			trigger.OnClick(p.toggleComposer)
 			native.Popover(c, trigger, &p.composerOptions, func(panel ui.Element) {
 				panel.Label("Composer options").Width(300).Children(func() {
 					if len(accessories)+len(trailing) > 0 {
@@ -631,6 +626,27 @@ func (p *Plugin) composerFooter(c *ui.Context, pal native.Palette, accessories [
 			render(trailing)
 		}
 	})
+}
+
+func (p *Plugin) composerAttachments(c *ui.Context) {
+	entries := kernel.Items(p.ctx, chat.ComposerAttachments)
+	for i := range entries {
+		e := entries[i]
+		kernel.Invoke(p.ctx, e, func(v shell.View) { v.Render(c) })
+	}
+}
+
+func (p *Plugin) pasteText(text string) bool {
+	took := false
+	entries := kernel.Items(p.ctx, chat.Paste)
+	for i := range entries {
+		if took {
+			break
+		}
+		e := entries[i]
+		kernel.Invoke(p.ctx, e, func(paste func(string) bool) { took = paste(text) })
+	}
+	return took
 }
 
 // editBanner stands over the composer while it edits the last message.

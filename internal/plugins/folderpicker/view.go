@@ -24,19 +24,7 @@ func (p *Plugin) chip(c *ui.Context) {
 		return
 	}
 	pal := native.PaletteFor(c)
-	spaces := p.workspace.Workspaces()
-	options := make([]onechat.Option, 0, len(spaces)+2)
-	inboxDir := ""
-	for _, w := range spaces {
-		if box, ok := p.workspace.At(""); ok && box.ID == w.ID {
-			inboxDir = w.Directory
-			continue
-		}
-		options = append(options, onechat.Option{ID: w.Directory, Label: p.workspace.Name(w.Directory), Detail: native.Tilde(w.Directory)})
-	}
-	options = append(options,
-		onechat.Option{ID: inbox, Label: "Inbox", Detail: "Chats without a project"},
-		onechat.Option{ID: addProject, Label: "Add project…"})
+	options, inboxDir := p.workspaceOptions()
 	label, selected, tooltip := "Inbox", inbox, "Workspace: the inbox"
 	if conv.Directory != "" && conv.Directory != inboxDir {
 		name := p.workspace.Name(conv.Directory)
@@ -54,6 +42,28 @@ func (p *Plugin) chip(c *ui.Context) {
 		// Choosing is not rendering's job: act once the frame is done.
 		p.ctx.Post(func() { p.pick(chosen) })
 	}
+}
+
+func (p *Plugin) workspaceOptions() ([]onechat.Option, string) {
+	if p.optionsReady {
+		return p.options, p.inboxDir
+	}
+	spaces := p.workspace.Workspaces()
+	box, hasBox := p.workspace.At("")
+	options := make([]onechat.Option, 0, len(spaces)+2)
+	inboxDir := ""
+	for _, w := range spaces {
+		if hasBox && box.ID == w.ID {
+			inboxDir = w.Directory
+			continue
+		}
+		options = append(options, onechat.Option{ID: w.Directory, Label: p.workspace.Name(w.Directory), Detail: native.Tilde(w.Directory)})
+	}
+	options = append(options,
+		onechat.Option{ID: inbox, Label: "Inbox", Detail: "Chats without a project"},
+		onechat.Option{ID: addProject, Label: "Add project…"})
+	p.options, p.inboxDir, p.optionsReady = options, inboxDir, true
+	return options, inboxDir
 }
 
 func (p *Plugin) pick(id string) {

@@ -15,7 +15,7 @@ import (
 	"time"
 
 	"wada-desktop-go/internal/backend/dto"
-	gitpatch "wada-desktop-go/internal/backend/patch"
+	gitpatch "wada-desktop-go/internal/gitdiff"
 )
 
 type fileSnapshot struct {

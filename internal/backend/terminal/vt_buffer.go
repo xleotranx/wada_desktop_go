@@ -1,9 +1,6 @@
 package terminal
 
 import (
-	"bytes"
-	"fmt"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -41,8 +38,9 @@ type VTBuffer struct {
 	scrollback []string
 
 	state   parseState
-	csiBuf  strings.Builder
+	csiBuf  []byte
 	utf8Buf []byte
+	rowEnds []int
 }
 
 func NewVTBuffer(cols, rows int) *VTBuffer {
@@ -67,11 +65,21 @@ func blank(row []rune) {
 	}
 }
 
-func trimGridRow(row []rune) string {
-	for len(row) > 0 && row[len(row)-1] == ' ' {
-		row = row[:len(row)-1]
+func trimmedEnd(row []rune) int {
+	end := len(row)
+	for end > 0 && row[end-1] == ' ' {
+		end--
 	}
-	return string(row)
+	return end
+}
+
+func rowAllSpaces(row []rune) bool {
+	for _, r := range row {
+		if r != ' ' {
+			return false
+		}
+	}
+	return true
 }
 
 func (b *VTBuffer) Write(p []byte) {
@@ -80,14 +88,26 @@ func (b *VTBuffer) Write(p []byte) {
 
 	data := p
 	if len(b.utf8Buf) > 0 {
-		data = append(append([]byte{}, b.utf8Buf...), p...)
-		b.utf8Buf = nil
+		b.utf8Buf = append(b.utf8Buf, p...)
+		data = b.utf8Buf
+		b.utf8Buf = b.utf8Buf[:0]
 	}
 
 	for len(data) > 0 {
+		if b.state == stateGround {
+			i := 0
+			for i < len(data) && data[i] >= 0x20 && data[i] < 0x7f {
+				b.putRune(rune(data[i]))
+				i++
+			}
+			if i > 0 {
+				data = data[i:]
+				continue
+			}
+		}
 		r, size := utf8.DecodeRune(data)
 		if r == utf8.RuneError && size == 1 && !utf8.FullRune(data) && len(data) < utf8.UTFMax {
-			b.utf8Buf = append([]byte{}, data...)
+			b.utf8Buf = append(b.utf8Buf, data...)
 			return
 		}
 		data = data[size:]
@@ -123,7 +143,7 @@ func (b *VTBuffer) stepRune(r rune) {
 	case stateEsc:
 		switch r {
 		case '[':
-			b.csiBuf.Reset()
+			b.csiBuf = b.csiBuf[:0]
 			b.state = stateCSI
 		case ']':
 			b.state = stateOSC
@@ -132,11 +152,12 @@ func (b *VTBuffer) stepRune(r rune) {
 		}
 	case stateCSI:
 		if r >= 0x40 && r <= 0x7e {
-			seq := b.csiBuf.String()
+			seq := b.csiBuf
 			b.state = stateGround
 			b.execCSI(seq, r)
+			b.csiBuf = seq[:0]
 		} else {
-			b.csiBuf.WriteRune(r)
+			b.csiBuf = utf8.AppendRune(b.csiBuf, r)
 		}
 	case stateOSC:
 		switch r {
@@ -169,7 +190,7 @@ func (b *VTBuffer) lineFeed() {
 		return
 	}
 	if !b.altScreen {
-		b.scrollback = append(b.scrollback, trimGridRow(b.screen[0]))
+		b.scrollback = append(b.scrollback, string(b.screen[0][:trimmedEnd(b.screen[0])]))
 		if len(b.scrollback) > maxScrollback {
 			b.scrollback = b.scrollback[len(b.scrollback)-maxScrollback:]
 		}
@@ -180,14 +201,12 @@ func (b *VTBuffer) lineFeed() {
 	b.screen[b.rows-1] = last
 }
 
-func (b *VTBuffer) execCSI(seq string, cmd rune) {
-	private := strings.HasPrefix(seq, "?")
-	paramStr := strings.TrimPrefix(seq, "?")
-	params := parseCSIParams(paramStr)
-	p0 := 0
-	if len(params) > 0 {
-		p0 = params[0]
+func (b *VTBuffer) execCSI(seq []byte, cmd rune) {
+	private := len(seq) > 0 && seq[0] == '?'
+	if private {
+		seq = seq[1:]
 	}
+	p0 := csiParamAt(seq, 0)
 
 	switch cmd {
 	case 'A':
@@ -207,10 +226,7 @@ func (b *VTBuffer) execCSI(seq string, cmd rune) {
 		b.cx = min(b.cols-1, col)
 	case 'H', 'f':
 		row := max(1, p0) - 1
-		col := 0
-		if len(params) > 1 {
-			col = max(1, params[1]) - 1
-		}
+		col := max(1, csiParamAt(seq, 1)) - 1
 		b.cy = min(b.rows-1, row)
 		b.cx = min(b.cols-1, col)
 	case 'J', 'K':
@@ -243,7 +259,7 @@ func (b *VTBuffer) execCSI(seq string, cmd rune) {
 			}
 		}
 	case 'h':
-		if private && slices.Contains(params, 1049) && !b.altScreen {
+		if private && csiContainsParam(seq, 1049) && !b.altScreen {
 			b.mainSave = b.screen
 			b.mainCX, b.mainCY = b.cx, b.cy
 			b.altScreen = true
@@ -251,7 +267,7 @@ func (b *VTBuffer) execCSI(seq string, cmd rune) {
 			b.cx, b.cy = 0, 0
 		}
 	case 'l':
-		if private && slices.Contains(params, 1049) && b.altScreen {
+		if private && csiContainsParam(seq, 1049) && b.altScreen {
 			b.altScreen = false
 			b.screen = fitGrid(b.mainSave, b.cols, b.rows)
 			b.mainSave = nil
@@ -261,19 +277,73 @@ func (b *VTBuffer) execCSI(seq string, cmd rune) {
 	}
 }
 
-func parseCSIParams(s string) []int {
-	if s == "" {
-		return nil
-	}
-	var out []int
-	for part := range strings.SplitSeq(s, ";") {
-		v, err := strconv.Atoi(part)
-		if err != nil {
-			v = 0
+// csiParamAt returns parameter idx of a parameter byte sequence, 0 when it is
+// missing or not a positive integer.
+func csiParamAt(seq []byte, idx int) int {
+	cur := 0
+	for i := 0; ; i++ {
+		start := cur
+		for cur < len(seq) && seq[cur] != ';' {
+			cur++
 		}
-		out = append(out, v)
+		if i == idx {
+			v, _ := parseInt(seq[start:cur])
+			return v
+		}
+		if cur >= len(seq) {
+			return 0
+		}
+		cur++ // ';'
 	}
-	return out
+}
+
+func parseInt(b []byte) (int, bool) {
+	if len(b) == 0 {
+		return 0, false
+	}
+	neg := false
+	i := 0
+	if b[0] == '+' || b[0] == '-' {
+		neg = b[0] == '-'
+		i++
+		if i == len(b) {
+			return 0, false
+		}
+	}
+	v := 0
+	maxInt := int(^uint(0) >> 1)
+	for ; i < len(b); i++ {
+		c := b[i]
+		if c < '0' || c > '9' {
+			return 0, false
+		}
+		d := int(c - '0')
+		if v > (maxInt-d)/10 {
+			return 0, false
+		}
+		v = v*10 + d
+	}
+	if neg {
+		return -v, true
+	}
+	return v, true
+}
+
+func csiContainsParam(seq []byte, want int) bool {
+	cur := 0
+	for {
+		start := cur
+		for cur < len(seq) && seq[cur] != ';' {
+			cur++
+		}
+		if v, ok := parseInt(seq[start:cur]); ok && v == want {
+			return true
+		}
+		if cur >= len(seq) {
+			return false
+		}
+		cur++
+	}
 }
 
 // Resize updates buffer dimensions while preserving top-aligned screen content.
@@ -312,19 +382,49 @@ func (b *VTBuffer) CaptureText(lastLines int) string {
 		history = nil
 	}
 	end := len(b.screen)
-	for end > b.cy+1 && trimGridRow(b.screen[end-1]) == "" {
+	for end > b.cy+1 && rowAllSpaces(b.screen[end-1]) {
 		end--
 	}
-	// Take the suffix before allocating or converting rows to strings.
+	// Take the suffix before converting rows to a string.
 	start := max(0, len(history)+end-lastLines)
-	lines := make([]string, 0, len(history)+end-start)
-	if start < len(history) {
-		lines = append(lines, history[start:]...)
+	histFrom := min(start, len(history))
+	screenFrom := max(0, start-len(history))
+
+	rows := b.screen[screenFrom:end]
+	if cap(b.rowEnds) < len(rows) {
+		b.rowEnds = make([]int, len(rows))
 	}
-	for _, row := range b.screen[max(0, start-len(history)):end] {
-		lines = append(lines, trimGridRow(row))
+	ends := b.rowEnds[:len(rows)]
+	size := 0
+	for _, line := range history[histFrom:] {
+		size += len(line) + 1
 	}
-	return strings.Join(lines, "\n")
+	for i, row := range rows {
+		ends[i] = trimmedEnd(row)
+		size += ends[i] + 1 // one byte per cell for ASCII; non-ASCII grows as needed
+	}
+	var sb strings.Builder
+	if size > 0 {
+		sb.Grow(size)
+	}
+	first := true
+	writeLine := func() {
+		if !first {
+			sb.WriteByte('\n')
+		}
+		first = false
+	}
+	for _, line := range history[histFrom:] {
+		writeLine()
+		sb.WriteString(line)
+	}
+	for i, row := range rows {
+		writeLine()
+		for _, r := range row[:ends[i]] {
+			sb.WriteRune(r)
+		}
+	}
+	return sb.String()
 }
 
 // Snapshot emits an ANSI replay frame restoring scrollback, active screen, and cursor position.
@@ -332,24 +432,56 @@ func (b *VTBuffer) Snapshot() []byte {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 
-	var buf bytes.Buffer
+	size := 8 // "\x1b[2J\x1b[H"
 	if b.altScreen {
-		buf.WriteString("\x1b[?1049h")
+		size += 8 // "\x1b[?1049h"
 	}
-	buf.WriteString("\x1b[2J\x1b[H")
+	histStart := 0
 	if !b.altScreen {
-		for _, line := range b.scrollback[max(0, len(b.scrollback)-maxSnapshotRows):] {
-			buf.WriteString(line)
-			buf.WriteString("\r\n")
+		if len(b.scrollback) > maxSnapshotRows {
+			histStart = len(b.scrollback) - maxSnapshotRows
+		}
+		for _, line := range b.scrollback[histStart:] {
+			size += len(line) + 2
+		}
+	}
+	if cap(b.rowEnds) < len(b.screen) {
+		b.rowEnds = make([]int, len(b.screen))
+	}
+	ends := b.rowEnds[:len(b.screen)]
+	for y, row := range b.screen {
+		if y > 0 {
+			size += 2
+		}
+		ends[y] = trimmedEnd(row)
+		size += ends[y]
+	}
+	size += 12 // cursor position
+
+	out := make([]byte, 0, size)
+	if b.altScreen {
+		out = append(out, "\x1b[?1049h"...)
+	}
+	out = append(out, "\x1b[2J\x1b[H"...)
+	if !b.altScreen {
+		for _, line := range b.scrollback[histStart:] {
+			out = append(out, line...)
+			out = append(out, '\r', '\n')
 		}
 	}
 	// Replay blank rows too so history scrolls completely off the screen.
 	for y, row := range b.screen {
 		if y > 0 {
-			buf.WriteString("\r\n")
+			out = append(out, '\r', '\n')
 		}
-		buf.WriteString(trimGridRow(row))
+		for _, r := range row[:ends[y]] {
+			out = utf8.AppendRune(out, r)
+		}
 	}
-	fmt.Fprintf(&buf, "\x1b[%d;%dH", b.cy+1, b.cx+1)
-	return buf.Bytes()
+	out = append(out, "\x1b["...)
+	out = strconv.AppendInt(out, int64(b.cy+1), 10)
+	out = append(out, ';')
+	out = strconv.AppendInt(out, int64(b.cx+1), 10)
+	out = append(out, 'H')
+	return out
 }

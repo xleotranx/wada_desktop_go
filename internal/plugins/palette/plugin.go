@@ -50,11 +50,18 @@ type Plugin struct {
 
 	open  bool
 	state commandState
+	opts  commandOptions
 
-	scope     *kernel.Scope
-	msgJob    kernel.Task
-	msgQuery  string
-	msgHits   []sessiondebug.SearchHit
+	// items caches the conversation and folder rows; commands are rebuilt
+	// each frame because their Enabled state can change without an event.
+	itemsCache []commandItem
+	itemsBase  int
+	itemsDirty bool
+
+	scope    *kernel.Scope
+	msgJob   kernel.Task
+	msgQuery string
+	msgHits  []sessiondebug.SearchHit
 }
 
 // New makes the plugin; the kernel makes one for each activation.
@@ -70,6 +77,16 @@ func (*Plugin) Manifest() kernel.Manifest {
 func (p *Plugin) Setup(c *kernel.Context) error {
 	p.ctx = c
 	p.scope = c.NewScope()
+	p.opts = commandOptions{
+		Filter:      filter,
+		SearchLabel: "Search commands and conversations", Placeholder: "Search chats, projects and commands",
+		ResultsLabel: "Results", EmptyText: "No matching chats, projects or commands",
+		OnActivate:    p.activate,
+		OnQueryChange: p.updateMessageSearch,
+	}
+	p.itemsDirty = true
+	kernel.On(c, workspace.Changed, func(struct{}) { p.itemsDirty = true })
+	kernel.On(c, tabs.Changed, func(struct{}) { p.itemsDirty = true })
 	kernel.Contribute(c, shell.Overlays, "palette.dialog", 10, shell.View{Render: p.view})
 	kernel.Contribute(c, kernel.Commands, openID, 0, kernel.Command{
 		Title: "All Chats…", Menu: "View", Keys: []string{"cmd+k"}, Run: p.toggle})
@@ -89,6 +106,7 @@ func (p *Plugin) toggle() {
 	p.state.Query, p.state.ActiveID = "", ""
 	p.msgQuery, p.msgHits = "", nil
 	p.msgJob.Cancel()
+	p.itemsDirty = true
 }
 
 // ---- Activation
@@ -152,13 +170,7 @@ func (p *Plugin) view(c *ui.Context) {
 	if p.open {
 		items = p.items()
 	}
-	commandDialog(c, &p.open, &p.state, items, commandOptions{
-		Filter:        filter,
-		SearchLabel:   "Search commands and conversations", Placeholder: "Search chats, projects and commands",
-		ResultsLabel:  "Results", EmptyText: "No matching chats, projects or commands",
-		OnActivate:    p.activate,
-		OnQueryChange: p.updateMessageSearch,
-	}, native.DialogOptions{Label: "All chats"})
+	commandDialog(c, &p.open, &p.state, items, p.opts, native.DialogOptions{Label: "All chats"})
 }
 
 func (p *Plugin) updateMessageSearch(raw string) {
@@ -168,6 +180,7 @@ func (p *Plugin) updateMessageSearch(raw string) {
 	}
 	p.msgQuery = q
 	p.msgHits = nil
+	p.itemsDirty = true
 	if len(q) < 2 {
 		p.msgJob.Cancel()
 		return
@@ -184,10 +197,12 @@ func (p *Plugin) updateMessageSearch(raw string) {
 		}
 		if err != nil {
 			p.msgHits = nil
+			p.itemsDirty = true
 			p.ctx.Invalidate()
 			return
 		}
 		p.msgHits = hits
+		p.itemsDirty = true
 		p.ctx.Invalidate()
 	})
 }
@@ -195,7 +210,33 @@ func (p *Plugin) updateMessageSearch(raw string) {
 // items lists the conversations open in tabs, the other conversations, the
 // folders, then the commands.
 func (p *Plugin) items() []commandItem {
-	var items []commandItem
+	if p.itemsDirty {
+		p.baseItems()
+	}
+	items := p.itemsCache[:p.itemsBase]
+	for _, e := range kernel.Items(p.ctx, kernel.Commands) {
+		if e.ID == openID || e.Value.Run == nil {
+			continue
+		}
+		disabled := false
+		if e.Value.Enabled != nil {
+			kernel.Invoke(p.ctx, e, func(cmd kernel.Command) { disabled = !cmd.Enabled() })
+		}
+		item := commandItem{ID: e.ID, Title: e.Value.Title, Group: groupCmds, Disabled: disabled}
+		if e.Value.Menu != "" {
+			item.Keywords = []string{e.Value.Menu}
+		}
+		if len(e.Value.Keys) > 0 {
+			item.Shortcut = shortcutLabel(e.Value.Keys[0])
+		}
+		items = append(items, item)
+	}
+	p.itemsCache = items
+	return items
+}
+
+func (p *Plugin) baseItems() {
+	items := p.itemsCache[:0]
 	for _, h := range p.msgHits {
 		desc := strings.ReplaceAll(strings.ReplaceAll(h.Snippet, "[", ""), "]", "")
 		items = append(items, commandItem{
@@ -250,25 +291,9 @@ func (p *Plugin) items() []commandItem {
 				Description: desc, Group: groupFolders, Icon: icon, Keywords: []string{"New chat in"}})
 		}
 	}
-	var cmds []commandItem
-	for _, e := range kernel.Items(p.ctx, kernel.Commands) {
-		if e.ID == openID || e.Value.Run == nil {
-			continue
-		}
-		disabled := false
-		if e.Value.Enabled != nil {
-			kernel.Invoke(p.ctx, e, func(cmd kernel.Command) { disabled = !cmd.Enabled() })
-		}
-		item := commandItem{ID: e.ID, Title: e.Value.Title, Group: groupCmds, Disabled: disabled}
-		if e.Value.Menu != "" {
-			item.Keywords = []string{e.Value.Menu}
-		}
-		if len(e.Value.Keys) > 0 {
-			item.Shortcut = shortcutLabel(e.Value.Keys[0])
-		}
-		cmds = append(cmds, item)
-	}
-	return append(items, cmds...)
+	p.itemsCache = items
+	p.itemsBase = len(items)
+	p.itemsDirty = false
 }
 
 func chatsLabel(n int) string {

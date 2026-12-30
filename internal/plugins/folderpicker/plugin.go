@@ -18,6 +18,11 @@ type Plugin struct {
 	chat      chat.Controller
 	workspace workspace.Service
 	picker    onechat.PickerState
+
+	// options caches the picker's workspace choices until the record changes.
+	options      []onechat.Option
+	inboxDir     string
+	optionsReady bool
 }
 
 // New makes the plugin; the kernel makes one for each activation.
@@ -35,6 +40,7 @@ func (p *Plugin) Setup(c *kernel.Context) error {
 	p.ctx = c
 	p.chat = kernel.Require(c, chat.ControllerKey)
 	p.workspace = kernel.Require(c, workspace.ServiceKey)
+	kernel.On(c, workspace.Changed, func(struct{}) { p.optionsReady = false })
 	kernel.Contribute(c, kernel.Commands, "folderpicker.open-folder", 1, kernel.Command{
 		Title: "Add Project…", Menu: "File", Keys: []string{"cmd+o"},
 		Run: func() { p.workspace.ChooseProject(func(w agent.Workspace) { p.chat.NewChat(w.Directory) }) }})

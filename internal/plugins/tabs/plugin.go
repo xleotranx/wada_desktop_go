@@ -60,9 +60,10 @@ type Plugin struct {
 	space     string
 	lastIn    map[string]string
 	switching bool // the space switcher is open
-	// shown is the strip's buffer for the tabs it draws; only the strip
-	// uses it, so a handler running during a frame cannot overwrite it.
-	shown []tabs.Tab
+	// shown is the strip's buffer for the tabs it draws, and fitted its
+	// buffer for the fitted list; only the strip uses them, so a handler
+	// running during a frame cannot overwrite them.
+	shown, fitted []tabs.Tab
 	// paneOn is the pane tab on show and paneKind its kind, so the kind is
 	// told when it goes.
 	paneOn, paneKind string

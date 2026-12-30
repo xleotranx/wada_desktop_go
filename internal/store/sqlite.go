@@ -42,7 +42,12 @@ func Open(ctx context.Context, path, name string, migrations []Migration) (*sql.
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, err
 	}
-	db, err := sql.Open("sqlite", path)
+	// Connection-scoped pragmas go in the DSN so a replacement connection gets
+	// them too. In WAL mode, NORMAL syncs at checkpoints rather than on every
+	// commit; a crash of the app loses nothing, a power cut at most the latest
+	// commits.
+	const pragmas = "?_busy_timeout=5000&_foreign_keys=on&_journal_mode=WAL&_synchronous=NORMAL"
+	db, err := sql.Open("sqlite", path+pragmas)
 	if err != nil {
 		return nil, err
 	}
@@ -50,19 +55,6 @@ func Open(ctx context.Context, path, name string, migrations []Migration) (*sql.
 	fail := func(err error) (*sql.DB, error) {
 		_ = db.Close()
 		return nil, err
-	}
-	for _, pragma := range []string{
-		"PRAGMA journal_mode=WAL",
-		// In WAL mode, NORMAL syncs at checkpoints rather than on every
-		// commit; a crash of the app loses nothing, a power cut at most the
-		// latest commits.
-		"PRAGMA synchronous=NORMAL",
-		"PRAGMA busy_timeout=5000",
-		"PRAGMA foreign_keys=ON",
-	} {
-		if _, err := db.ExecContext(ctx, pragma); err != nil {
-			return fail(err)
-		}
 	}
 	var version int
 	if err := db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {

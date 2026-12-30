@@ -287,30 +287,31 @@ func (e *engine) refreshConversationMeta(ctx context.Context, c *conversation) {
 	_ = e.saveMeta(ctx, c, rec)
 }
 
-func commandOf(args json.RawMessage) string {
-	var v struct {
-		Command string `json:"command"`
-		Code    string `json:"code"`
-		Action  string `json:"action"`
-		Input   struct {
-			Path string `json:"path"`
-		} `json:"input"`
+func commandOf(args ai.JsonObject) string {
+	command, _ := args["command"].(string)
+	if command != "" {
+		return command
 	}
-	_ = json.Unmarshal(args, &v)
-	if v.Command != "" {
-		return v.Command
-	}
-	if v.Code != "" {
-		line, _, _ := strings.Cut(strings.TrimSpace(v.Code), "\n")
+	code, _ := args["code"].(string)
+	if code != "" {
+		line, _, _ := strings.Cut(strings.TrimSpace(code), "\n")
 		if len(line) > 120 {
 			line = line[:120] + "…"
 		}
 		return line
 	}
-	if v.Input.Path != "" {
-		return v.Action + " " + v.Input.Path
+	action, _ := args["action"].(string)
+	path := ""
+	switch input := args["input"].(type) {
+	case ai.JsonObject:
+		path, _ = input["path"].(string)
+	case map[string]any:
+		path, _ = input["path"].(string)
 	}
-	return v.Action
+	if path != "" {
+		return action + " " + path
+	}
+	return action
 }
 
 func modelRef(m *ai.Model) dto.ModelRef {
@@ -337,7 +338,7 @@ func actionKey(name string, args json.RawMessage) string {
 	return name + " " + strings.TrimSpace(string(args))
 }
 
-func toolCommand(args ai.JsonObject) string { data, _ := json.Marshal(args); return commandOf(data) }
+func toolCommand(args ai.JsonObject) string { return commandOf(args) }
 
 // shownOutput unwraps the diagnostics PiG appends to a tool result for the
 // model, "<harness>\n[severity] message…\n</harness>", to their lines.

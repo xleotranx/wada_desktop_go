@@ -39,8 +39,10 @@ type Plugin struct {
 	projects    []agent.Project
 	workspaces  []agent.Workspace // active, in the order of their projects
 	byDir       map[string]int    // directory to position in the ordered active workspaces
+	inboxIndex  int               // 1 + position of the inbox workspace, 0 when none
 	projectRank map[agent.ProjectID]int
 	sessions    map[agent.SessionID]agent.Session
+	byID        map[agent.SessionID]int  // conversation ID to position in list
 	missed      map[agent.SessionID]bool // seen in events, not in a listing since
 	// since holds the updates applied while a full sync runs, to apply again
 	// over the record it read.
@@ -128,15 +130,10 @@ func (p *Plugin) At(dir string) (agent.Workspace, bool) {
 }
 
 func (p *Plugin) inbox() (agent.Workspace, bool) {
-	i := slices.IndexFunc(p.projects, func(pr agent.Project) bool { return pr.Inbox })
-	if i < 0 {
+	if p.inboxIndex == 0 || p.inboxIndex > len(p.workspaces) {
 		return agent.Workspace{}, false
 	}
-	j := slices.IndexFunc(p.workspaces, func(w agent.Workspace) bool { return w.Project == p.projects[i].ID })
-	if j < 0 {
-		return agent.Workspace{}, false
-	}
-	return p.workspaces[j], true
+	return p.workspaces[p.inboxIndex-1], true
 }
 
 func (p *Plugin) Project(id agent.ProjectID) (agent.Project, bool) {
@@ -166,8 +163,8 @@ func (p *Plugin) Name(dir string) string {
 }
 
 func (p *Plugin) Lookup(id agent.SessionID) (workspace.Conversation, bool) {
-	i := slices.IndexFunc(p.list, func(c workspace.Conversation) bool { return c.ID == id })
-	if i < 0 {
+	i, ok := p.byID[id]
+	if !ok || i >= len(p.list) || p.list[i].ID != id {
 		return workspace.Conversation{}, false
 	}
 	return p.list[i], true
@@ -369,8 +366,11 @@ func (p *Plugin) Forget(id agent.SessionID) {
 func (p *Plugin) changed() {
 	p.list = nil // a fresh slice: consumers may still hold the last one
 	for _, s := range p.sessions {
+		if s.Directory == "" {
+			continue
+		}
 		w, ok := p.At(s.Directory)
-		if !ok || s.Directory == "" {
+		if !ok {
 			continue
 		}
 		p.list = append(p.list, workspace.Conversation{ID: s.ID, Workspace: w.ID, Directory: w.Directory,
@@ -379,6 +379,11 @@ func (p *Plugin) changed() {
 	slices.SortFunc(p.list, func(a, b workspace.Conversation) int {
 		return cmp.Or(cmp.Compare(b.Updated, a.Updated), strings.Compare(string(a.ID), string(b.ID)))
 	})
+	byID := make(map[agent.SessionID]int, len(p.list))
+	for i, c := range p.list {
+		byID[c.ID] = i
+	}
+	p.byID = byID
 	kernel.Emit(p.ctx, workspace.Changed, struct{}{})
 }
 
@@ -433,6 +438,19 @@ func (p *Plugin) order() {
 	p.byDir = make(map[string]int, len(p.workspaces))
 	for i := len(p.workspaces) - 1; i >= 0; i-- {
 		p.byDir[p.workspaces[i].Directory] = i
+	}
+	p.inboxIndex = 0
+	for _, pr := range p.projects {
+		if !pr.Inbox {
+			continue
+		}
+		for i, w := range p.workspaces {
+			if w.Project == pr.ID {
+				p.inboxIndex = i + 1
+				break
+			}
+		}
+		break
 	}
 }
 
@@ -514,7 +532,7 @@ func (p *Plugin) statusChanged(st agent.Status) {
 		p.synced = 0
 		p.loaded = false
 		p.projects, p.workspaces = nil, nil
-		p.byDir, p.projectRank = nil, nil
+		p.byDir, p.projectRank, p.inboxIndex = nil, nil, 0
 		p.sessions = map[agent.SessionID]agent.Session{}
 		p.missed = map[agent.SessionID]bool{}
 		p.since = nil

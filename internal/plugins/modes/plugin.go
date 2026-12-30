@@ -25,6 +25,7 @@ type Plugin struct {
 	chat  chat.Controller
 
 	modes   []agent.Mode
+	options []onechat.Option
 	sourced bool   // a provider of agent.ModesKey was there at the last load
 	attempt uint64 // the connection attempt the modes were loaded for
 	load    kernel.Task
@@ -84,13 +85,20 @@ func (p *Plugin) reload() {
 	p.sourced = ok
 	if !ok {
 		p.load.Cancel()
-		p.modes = nil
+		p.modes, p.options = nil, nil
 		return
 	}
 	kernel.Go(p.ctx, &p.load, func(ctx context.Context) ([]agent.Mode, error) {
 		list, _ := modes.Modes(ctx)
 		return list, nil
-	}, func(list []agent.Mode, _ error) { p.modes = list })
+	}, func(list []agent.Mode, _ error) {
+		p.modes = list
+		options := make([]onechat.Option, 0, len(list))
+		for _, m := range list {
+			options = append(options, onechat.Option{ID: m.ID, Label: cmp.Or(m.Name, m.ID), Description: m.Description})
+		}
+		p.options = options
+	})
 	p.session = ""
 	p.follow(p.chat.Current())
 }
@@ -167,10 +175,7 @@ func (p *Plugin) view(c *ui.Context) {
 		return
 	}
 	c.Key("mode")
-	var options []onechat.Option
-	for _, m := range p.modes {
-		options = append(options, onechat.Option{ID: m.ID, Label: cmp.Or(m.Name, m.ID), Description: m.Description})
-	}
+	options := p.options
 	selected := p.selectedMode()
 	if conv.Session != "" {
 		if selected = p.conversationMode(conv.Session); selected == "" {

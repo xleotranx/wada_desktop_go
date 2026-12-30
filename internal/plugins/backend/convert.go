@@ -1,7 +1,6 @@
 package backend
 
 import (
-	"slices"
 	"time"
 
 	"wada-desktop-go/internal/backend/dto"
@@ -21,7 +20,7 @@ func fromProtoModel(m dto.Model) agent.Model {
 	return agent.Model{
 		Ref:      fromProtoModelRef(m.Ref),
 		Name:     m.Name,
-		Variants: slices.Clone(m.Variants),
+		Variants: m.Variants,
 		Free:     m.Free,
 		Context:  m.Context,
 	}
@@ -271,7 +270,7 @@ func fromProtoTool(t *dto.Tool) *agent.Tool {
 		Name:      t.Name,
 		Kind:      fromProtoToolKind(t.Kind),
 		Command:   t.Command,
-		Output:    slices.Clone(t.Output),
+		Output:    t.Output,
 		Status:    t.Status,
 		Exit:      t.Exit,
 		Truncated: t.Truncated,
@@ -380,7 +379,7 @@ func fromProtoInteraction(in *dto.Interaction) *agent.Interaction {
 		Kind:        fromProtoInteractionKind(in.Kind),
 		Title:       in.Title,
 		Message:     in.Message,
-		Options:     slices.Clone(in.Options),
+		Options:     in.Options,
 		Placeholder: in.Placeholder,
 		Prefill:     in.Prefill,
 	}
@@ -395,8 +394,8 @@ func fromProtoApproval(a *dto.Approval) *agent.Approval {
 		ID:        agent.ApprovalID(a.ID),
 		Kind:      fromProtoToolKind(a.Kind),
 		Action:    a.Action,
-		Resources: slices.Clone(a.Resources),
-		Save:      slices.Clone(a.Save),
+		Resources: a.Resources,
+		Save:      a.Save,
 		NoAlways:  a.NoAlways,
 		Settled:   a.Settled,
 	}

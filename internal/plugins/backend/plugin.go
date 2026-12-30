@@ -346,6 +346,9 @@ func (p *Plugin) pump(ctx context.Context, run *kernel.Scope, queue <-chan dto.E
 		return false
 	}
 
+	timer := time.NewTimer(time.Hour)
+	timer.Stop()
+	defer timer.Stop()
 	for {
 		var (
 			batch   []agent.Event
@@ -366,7 +369,7 @@ func (p *Plugin) pump(ctx context.Context, run *kernel.Scope, queue <-chan dto.E
 			batch = append(batch, aev)
 			size := aev.Bytes
 
-			timer := time.NewTimer(time.Second / 60)
+			timer.Reset(time.Second / 60)
 		collect:
 			for len(batch) < 64 && size < 256<<10 {
 				select {

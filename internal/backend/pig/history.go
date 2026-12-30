@@ -30,7 +30,7 @@ func (cache *historyCache) get(c *conversation) *history {
 		}
 		cache.recent = slices.Delete(cache.recent, i, i+1)
 	} else {
-		h = &history{c: c, projection: projection{epoch: uuid.NewString()}, tools: make(map[string]toolPosition)}
+		h = &history{c: c, projection: projection{epoch: uuid.NewString()}}
 		if len(cache.recent) == 8 {
 			cache.recent = slices.Delete(cache.recent, 7, 8)
 		}
@@ -76,7 +76,7 @@ func (e *engine) snapshot(ctx context.Context, c *conversation) (projection, err
 		if err := ctx.Err(); err != nil {
 			return projection{}, err
 		}
-		page, err := c.conv.Entries(ctx, query, 256, cursor)
+		page, err := c.conv.Entries(ctx, query, 512, cursor)
 		if err != nil {
 			return projection{}, err
 		}
@@ -99,18 +99,38 @@ func (e *engine) snapshot(ctx context.Context, c *conversation) (projection, err
 func (h *history) extend(entries []durable.EntryRecord, attachments map[string]attachment) {
 	published := len(h.messages)
 	copied := false
+	partCount := 0
+	for _, entry := range entries {
+		for _, raw := range entry.Model {
+			if msg, ok := raw.(ai.AssistantMessage); ok {
+				partCount += len(msg.Content)
+			}
+		}
+	}
+	var parts []dto.Part
+	if partCount > 0 {
+		parts = make([]dto.Part, 0, partCount)
+	}
 	for _, entry := range entries {
 		h.started = true
 		h.last = entry.Id
-		entryID := strconv.FormatInt(int64(entry.Id), 10)
+		entryID := ""
 		for _, raw := range entry.Model {
 			switch msg := raw.(type) {
 			case ai.UserMessage:
+				if entryID == "" {
+					entryID = strconv.FormatInt(int64(entry.Id), 10)
+				}
 				m := dto.Message{ID: entryID, Role: dto.RoleUser}
-				if meta, ok := attachments[strconv.Itoa(h.users)]; ok {
-					m.Text = meta.Text
-					m.Files = slices.Clone(meta.Files)
-				} else {
+				attached := false
+				if len(attachments) > 0 {
+					if meta, ok := attachments[strconv.Itoa(h.users)]; ok {
+						m.Text = meta.Text
+						m.Files = slices.Clone(meta.Files)
+						attached = true
+					}
+				}
+				if !attached {
 					switch content := msg.Content.(type) {
 					case ai.UserText:
 						m.Text = string(content)
@@ -126,8 +146,20 @@ func (h *history) extend(entries []durable.EntryRecord, attachments map[string]a
 					}
 				}
 				h.users++
+				if len(h.messages) == cap(h.messages) {
+					grow := len(h.messages) + len(entries)
+					if half := len(h.messages) + len(h.messages)/2; half > grow {
+						grow = half
+					}
+					grown := make([]dto.Message, len(h.messages), grow)
+					copy(grown, h.messages)
+					h.messages = grown
+				}
 				h.messages = append(h.messages, m)
 			case ai.AssistantMessage:
+				if entryID == "" {
+					entryID = strconv.FormatInt(int64(entry.Id), 10)
+				}
 				m := dto.Message{
 					ID:    entryID,
 					Role:  dto.RoleAssistant,
@@ -142,12 +174,13 @@ func (h *history) extend(entries []durable.EntryRecord, attachments map[string]a
 					CacheRead:  u.CacheRead,
 					CacheWrite: u.CacheWrite,
 				}
+				start := len(parts)
 				for _, block := range msg.Content {
 					switch b := block.(type) {
 					case ai.TextContent:
-						m.Parts = append(m.Parts, dto.Part{Kind: dto.PartText, Text: b.Text})
+						parts = append(parts, dto.Part{Kind: dto.PartText, Text: b.Text})
 					case ai.ThinkingContent:
-						m.Parts = append(m.Parts, dto.Part{Kind: dto.PartReasoning, Text: b.Thinking})
+						parts = append(parts, dto.Part{Kind: dto.PartReasoning, Text: b.Thinking})
 					case ai.ToolCall:
 						t := &dto.Tool{
 							ID:      b.ID,
@@ -156,9 +189,24 @@ func (h *history) extend(entries []durable.EntryRecord, attachments map[string]a
 							Command: toolCommand(b.Arguments),
 							Status:  "running",
 						}
-						h.tools[b.ID] = toolPosition{len(h.messages), len(m.Parts)}
-						m.Parts = append(m.Parts, dto.Part{Kind: dto.PartTool, Tool: t})
+						if h.tools == nil {
+							h.tools = make(map[string]toolPosition)
+						}
+						h.tools[b.ID] = toolPosition{len(h.messages), len(parts) - start}
+						parts = append(parts, dto.Part{Kind: dto.PartTool, Tool: t})
 					}
+				}
+				if len(parts) > start {
+					m.Parts = parts[start:len(parts):len(parts)]
+				}
+				if len(h.messages) == cap(h.messages) {
+					grow := len(h.messages) + len(entries)
+					if half := len(h.messages) + len(h.messages)/2; half > grow {
+						grow = half
+					}
+					grown := make([]dto.Message, len(h.messages), grow)
+					copy(grown, h.messages)
+					h.messages = grown
 				}
 				h.messages = append(h.messages, m)
 			case ai.ToolResultMessage:

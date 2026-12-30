@@ -50,6 +50,13 @@ type Plugin struct {
 	collapsed map[string]bool // provider groups closed in settings
 
 	modelPicker, effortPicker onechat.PickerState
+
+	// options caches the picker's choices for the catalog and hidden setting.
+	options      []onechat.Option
+	optionsReady bool
+	// keyRef and keyStr cache the selected model's picker ID.
+	keyRef agent.ModelRef
+	keyStr string
 }
 
 // New makes the plugin; the kernel makes one for each activation.
@@ -131,6 +138,7 @@ func (p *Plugin) reload() {
 			return
 		}
 		p.catalog, p.fallback, p.loaded = cat.models, cat.fallback, true
+		p.optionsReady = false
 		if len(cat.models) == 1 && p.newModel.Get().IsZero() {
 			// A provider with a single model has no choice to make; name it
 			// instead of showing "Default model".
@@ -211,6 +219,37 @@ func (p *Plugin) choose(ref agent.ModelRef) {
 
 func modelKey(ref agent.ModelRef) string { return ref.Provider + "/" + ref.ID }
 
+func (p *Plugin) key(ref agent.ModelRef) string {
+	if ref != p.keyRef || p.keyStr == "" {
+		p.keyRef, p.keyStr = ref, modelKey(ref)
+	}
+	return p.keyStr
+}
+
+func (p *Plugin) pickerOptions() []onechat.Option {
+	if p.optionsReady {
+		return p.options
+	}
+	hidden := p.hidden.Get()
+	options := make([]onechat.Option, 0, len(p.catalog))
+	for _, m := range p.catalog {
+		key := modelKey(m.Ref)
+		if slices.Contains(hidden, key) {
+			continue
+		}
+		o := onechat.Option{ID: key, Label: m.Name, Group: m.Ref.Provider}
+		if o.Label == "" {
+			o.Label = m.Ref.ID
+		}
+		if m.Free {
+			o.Detail = "Free"
+		}
+		options = append(options, o)
+	}
+	p.options, p.optionsReady = options, true
+	return options
+}
+
 func (p *Plugin) label(ref agent.ModelRef) string {
 	if m := p.find(ref); m != nil && m.Name != "" {
 		return m.Name
@@ -241,21 +280,7 @@ func (p *Plugin) view(c *ui.Context) {
 			MinWidth(70).MaxWidth(280).Tooltip("Model: " + label + ", set by " + start.Profile)
 		return
 	}
-	options := make([]onechat.Option, 0, len(p.catalog))
-	hidden := p.hiddenSet()
-	for _, m := range p.catalog {
-		if hidden[modelKey(m.Ref)] {
-			continue
-		}
-		o := onechat.Option{ID: modelKey(m.Ref), Label: m.Name, Group: m.Ref.Provider}
-		if o.Label == "" {
-			o.Label = m.Ref.ID
-		}
-		if m.Free {
-			o.Detail = "Free"
-		}
-		options = append(options, o)
-	}
+	options := p.pickerOptions()
 	empty := "No models match"
 	switch {
 	case !p.loaded:
@@ -263,14 +288,16 @@ func (p *Plugin) view(c *ui.Context) {
 	case len(options) == 0 && len(p.catalog) > 0:
 		empty = "Every model is turned off in Settings → Models"
 	}
+	label := p.label(ref)
+	selected := p.key(ref)
 	ui.Row(c).AlignItems(ui.Center).Gap(6).MinWidth(0).Children(func() {
 		{
 			c.Key("model")
 			picked, trigger := onechat.Picker(c, &p.modelPicker, onechat.PickerOptions{
-				Label: p.label(ref), SearchLabel: "Search models", EmptyText: empty,
-				Icon: lucide.Cpu, Options: options, Selected: modelKey(ref), Width: 300,
+				Label: label, SearchLabel: "Search models", EmptyText: empty,
+				Icon: lucide.Cpu, Options: options, Selected: selected, Width: 300,
 			})
-			trigger.MinWidth(70).MaxWidth(240).Background(pal.Selected).Tooltip("Model: " + p.label(ref))
+			trigger.MinWidth(70).MaxWidth(240).Background(pal.Selected).Tooltip("Model: " + label)
 			if picked != "" {
 				i := slices.IndexFunc(p.catalog, func(m agent.Model) bool { return modelKey(m.Ref) == picked })
 				if i >= 0 {
@@ -336,6 +363,7 @@ func (p *Plugin) show(on bool, refs ...agent.ModelRef) {
 	}
 	keys := slices.Sorted(maps.Keys(set))
 	p.hidden.Set(keys)
+	p.optionsReady = false
 }
 
 // section lists the catalog as a compact checklist, grouped by provider.

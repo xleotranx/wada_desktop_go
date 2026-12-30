@@ -120,6 +120,10 @@ func (idx *fileIndex) find(ctx context.Context, root, query string, limit int) (
 	if err != nil {
 		return nil, err
 	}
+	resolved, err := directory(root)
+	if err != nil {
+		return nil, err
+	}
 	query = strings.ToLower(query)
 	out := []dto.FileEntry{}
 	for _, entry := range entries {
@@ -129,7 +133,7 @@ func (idx *fileIndex) find(ctx context.Context, root, query string, limit int) (
 		if !strings.Contains(entry.lower, query) {
 			continue
 		}
-		if _, err := contained(root, entry.Path); err == nil {
+		if _, err := containedResolved(resolved, entry.Path); err == nil {
 			out = append(out, entry.FileEntry)
 			if len(out) == limit {
 				break

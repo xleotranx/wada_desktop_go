@@ -2841,7 +2841,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ========================================================================
-github.com/aws/aws-sdk-go-v2 v1.51.2
+github.com/aws/aws-sdk-go-v2 v1.51.4
 
 --- LICENSE.txt ---
 
@@ -3053,7 +3053,7 @@ Copyright 2015 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 Copyright 2014-2015 Stripe, Inc.
 
 ========================================================================
-github.com/aws/aws-sdk-go-v2/aws/protocol/eventstream v1.8.2
+github.com/aws/aws-sdk-go-v2/aws/protocol/eventstream v1.8.4
 
 --- LICENSE.txt ---
 
@@ -3260,7 +3260,7 @@ github.com/aws/aws-sdk-go-v2/aws/protocol/eventstream v1.8.2
    limitations under the License.
 
 ========================================================================
-github.com/aws/aws-sdk-go-v2/credentials v1.22.3
+github.com/aws/aws-sdk-go-v2/credentials v1.22.5
 
 --- LICENSE.txt ---
 
@@ -3467,7 +3467,7 @@ github.com/aws/aws-sdk-go-v2/credentials v1.22.3
    limitations under the License.
 
 ========================================================================
-github.com/aws/aws-sdk-go-v2/feature/ec2/imds v1.20.17
+github.com/aws/aws-sdk-go-v2/feature/ec2/imds v1.20.19
 
 --- LICENSE.txt ---
 
@@ -3674,7 +3674,7 @@ github.com/aws/aws-sdk-go-v2/feature/ec2/imds v1.20.17
    limitations under the License.
 
 ========================================================================
-github.com/aws/smithy-go v1.32.1
+github.com/aws/smithy-go v1.33.1
 
 --- LICENSE ---
 
@@ -3857,7 +3857,7 @@ github.com/aws/smithy-go v1.32.1
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 
 ========================================================================
-github.com/charmbracelet/x/ansi v0.12.2
+github.com/charmbracelet/x/ansi v0.12.4
 
 --- LICENSE ---
 MIT License
@@ -5095,7 +5095,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ========================================================================
-github.com/ncruces/go-strftime v1.2.2
+github.com/ncruces/go-strftime v1.3.0
 
 --- LICENSE ---
 MIT License
@@ -6048,7 +6048,7 @@ rights granted to you under this License for this implementation of Go
 shall terminate as of the date such litigation is filed.
 
 ========================================================================
-modernc.org/libc v1.83.5
+modernc.org/libc v1.83.6
 
 --- AUTHORS ---
 # This file lists authors for copyright purposes.  This file is distinct from
